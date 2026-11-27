@@ -732,9 +732,8 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not selected:
             return
         try:
-            from System import Int64
             ids = List[DB.ElementId]([
-                DB.ElementId(Int64(int(r.id))) for r in selected
+                element_id_from_int(r.id) for r in selected
                 if r.id and str(r.id).lstrip('-').isdigit()
             ])
             if ids:
@@ -1064,10 +1063,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not self._fl_rows:
             return
         try:
-            from System import Int64
-            ids = List[DB.ElementId]([
-                DB.ElementId(Int64(int(r['id']))) for r in self._fl_rows
-            ])
+            ids = List[DB.ElementId]([element_id_from_int(r['id']) for r in self._fl_rows])
             revit.uidoc.Selection.SetElementIds(ids)
             self.FL_TxtStatus.Text = u'{} element(s) selected.'.format(len(ids))
         except Exception as e:

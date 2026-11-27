@@ -8,7 +8,7 @@ supports per-category density estimation and phase filtering.
 import math, io, csv
 from collections import defaultdict
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value, element_name
+from nosa_utils.revit_helpers import get_id_value, element_name, level_id_of
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'structuralschedulepro'
@@ -67,16 +67,6 @@ def _ps(el, bip, default=''):
     return default
 
 
-def _pi(el, bip, default=0):
-    try:
-        p = el.get_Parameter(bip)
-        if p and p.HasValue:
-            return p.AsInteger()
-    except Exception:
-        log_swallowed(_LOG, u'_pi')
-    return default
-
-
 def _collect(doc, bic):
     return list(DB.FilteredElementCollector(doc)
                 .OfCategory(bic)
@@ -91,8 +81,8 @@ def _is_steel(el, doc):
     # 1. StructuralMaterialType property on FamilyInstance
     try:
         if isinstance(el, DB.FamilyInstance):
-            mt = el.StructuralMaterialType
-            if mt == DB.Structure.StructuralMaterialType.Steel:
+            from Autodesk.Revit.DB.Structure import StructuralMaterialType
+            if el.StructuralMaterialType == StructuralMaterialType.Steel:
                 return True
     except Exception:
         log_swallowed(_LOG, u'_is_steel')
@@ -127,18 +117,10 @@ def get_phases(doc):
 
 
 def _level_name(el, doc, level_map):
-    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                DB.BuiltInParameter.LEVEL_PARAM,
-                DB.BuiltInParameter.SCHEDULE_LEVEL_PARAM,
-                DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-        try:
-            p = el.get_Parameter(bip)
-            if p and p.HasValue:
-                lvid = get_id_value(p.AsElementId())
-                if lvid in level_map:
-                    return level_map[lvid]
-        except Exception:
-            log_swallowed(_LOG, u'_level_name')
+    try:
+        return level_map.get(get_id_value(level_id_of(el)), u'No level')
+    except Exception:
+        log_swallowed(_LOG, u'_level_name')
     return u'No level'
 
 
@@ -223,17 +205,12 @@ def _length_m(el):
 # ── rebar weight index ─────────────────────────────────────────────────────────
 
 def _build_rebar_index(doc):
-    idx = defaultdict(float)
-    try:
-        rebar_class = DB.Structure.Rebar
-    except AttributeError:
-        try:
-            rebar_class = DB.Rebar
-        except AttributeError:
-            return idx
+    # DB.Structure is not an attribute until its namespace is imported (IronPython)
+    from Autodesk.Revit.DB.Structure import Rebar
 
+    idx = defaultdict(float)
     for rebar in (DB.FilteredElementCollector(doc)
-                  .OfClass(rebar_class)
+                  .OfClass(Rebar)
                   .WhereElementIsNotElementType()
                   .ToElements()):
         try:
@@ -247,17 +224,7 @@ def _build_rebar_index(doc):
 
             area_m2_bar = math.pi * (dia_mm / 2000.0) ** 2
 
-            total_len_ft = _pd(rebar, DB.BuiltInParameter.REBAR_TOTAL_LENGTH_PER_TYPE)
-            if total_len_ft <= 0:
-                bar_len_ft = _pd(rebar, DB.BuiltInParameter.REBAR_ELEM_LENGTH_PER_TYPE)
-                if bar_len_ft <= 0:
-                    bar_len_ft = _pd(rebar, DB.BuiltInParameter.CURVE_ELEM_LENGTH)
-                n_bars = 1
-                try:
-                    n_bars = max(rebar.NumberOfBarPositions, 1)
-                except Exception:
-                    n_bars = max(_pi(rebar, DB.BuiltInParameter.REBAR_NUMBER_OF_SETS), 1)
-                total_len_ft = bar_len_ft * n_bars
+            total_len_ft = _pd(rebar, DB.BuiltInParameter.REBAR_ELEM_TOTAL_LENGTH) or rebar.TotalLength
 
             idx[host_id] += total_len_ft * FT_M * area_m2_bar * STEEL_DENSITY_KG_M3
         except Exception:
@@ -388,21 +355,8 @@ def collect_bom(doc, options):
                         log_swallowed(_LOG, u'collect_bom')
 
                 # Level filter
-                if filter_lv_id is not None:
-                    lv_match = False
-                    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                                DB.BuiltInParameter.LEVEL_PARAM,
-                                DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-                        try:
-                            p = el.get_Parameter(bip)
-                            if p and p.HasValue:
-                                if get_id_value(p.AsElementId()) == filter_lv_id:
-                                    lv_match = True
-                                    break
-                        except Exception:
-                            log_swallowed(_LOG, u'collect_bom')
-                    if not lv_match:
-                        continue
+                if filter_lv_id is not None and get_id_value(level_id_of(el)) != filter_lv_id:
+                    continue
 
                 steel    = _is_steel(el, doc)
                 el_type  = u'Steel' if steel else u'Concrete'

@@ -2,7 +2,6 @@
 from Autodesk.Revit import DB
 import os, sys
 import System.Windows
-from System import Int64
 from System.Collections.ObjectModel import ObservableCollection
 from System.Collections.Generic import List
 from pyrevit import forms, revit
@@ -14,7 +13,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import element_id_from_int, get_id_value
 
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
@@ -292,7 +291,7 @@ class ScheduleProWindow(NOSAWindow):
                 ids.extend(r.el_ids or [])
         if ids:
             try:
-                eid_list = List[DB.ElementId]([DB.ElementId(Int64(int(i))) for i in ids])
+                eid_list = List[DB.ElementId]([element_id_from_int(i) for i in ids])
                 revit.uidoc.Selection.SetElementIds(eid_list)
             except Exception:
                 log_swallowed(_LOG, u'ScheduleProWindow.BOM_Grid_SelectionChanged')

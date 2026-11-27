@@ -50,6 +50,26 @@ def _double(el, bip_name):
     return 0.0
 
 
+HOST_COVER_PARAMS = ('CLEAR_COVER_TOP', 'CLEAR_COVER_BOTTOM', 'CLEAR_COVER_EXTERIOR', 'CLEAR_COVER_INTERIOR',
+                     'CLEAR_COVER_OTHER')
+
+
+def host_cover_mm(doc, host):
+    """Smallest nominal cover set on the faces of a rebar host, in mm; None when it has no cover settings."""
+    covers = []
+    for bip_name in HOST_COVER_PARAMS:
+        p = _param(host, bip_name)
+        if p is None:
+            continue
+        try:
+            cover_type = doc.GetElement(p.AsElementId())
+            if cover_type is not None:
+                covers.append(cover_type.CoverDistance * FT_TO_MM)
+        except Exception:
+            log_swallowed(_LOG, u'host_cover_mm')
+    return min(covers) if covers else None
+
+
 def rebar_mark(rebar):
     """BS bar mark: Schedule Mark (RebarAutomate copies its mark there), else NOSA_Rebar_Mark, else Mark."""
     return (_text(rebar, 'REBAR_ELEM_SCHEDULE_MARK') or _text(rebar, name='NOSA_Rebar_Mark')

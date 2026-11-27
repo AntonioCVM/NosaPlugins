@@ -53,6 +53,23 @@ def coerce_element_id(val):
     return element_id_from_int(val)
 
 
+# Where columns, beams, floors, walls and foundations keep the level they sit on
+LEVEL_PARAMS = ('FAMILY_BASE_LEVEL_PARAM', 'FAMILY_LEVEL_PARAM', 'INSTANCE_REFERENCE_LEVEL_PARAM',
+                'LEVEL_PARAM', 'WALL_BASE_CONSTRAINT', 'SCHEDULE_LEVEL_PARAM')
+
+
+def level_id_of(element):
+    """Id of the level a structural element sits on; None when it has none."""
+    from Autodesk.Revit.DB import BuiltInParameter
+    for name in LEVEL_PARAMS:
+        parameter = element.get_Parameter(getattr(BuiltInParameter, name))
+        if parameter is not None and parameter.HasValue:
+            level_id = parameter.AsElementId()
+            if get_id_value(level_id) > 0:
+                return level_id
+    return None
+
+
 def element_name(element):
     """Return an element's name, u'' if unreadable (.Name fails on some types in IronPython/pythonnet)."""
     if element is None:
