@@ -140,6 +140,13 @@ _CONFIGS_ROOT = os.path.join(
     'pyRevit', 'Extensions', 'NOSA.extension', 'NOSA_Configs'
 )
 
+_MIN_RESTORED_SIZE = 300.0
+
+
+def is_usable_window_size(width, height):
+    """True when a saved window size is large enough to restore."""
+    return width >= _MIN_RESTORED_SIZE and height >= _MIN_RESTORED_SIZE
+
 
 class NOSAWindow(WPFWindow):
     """
@@ -309,7 +316,7 @@ class NOSAWindow(WPFWindow):
             cfg = self.LoadConfig()
             w = float(cfg.get('win_w', 0))
             h = float(cfg.get('win_h', 0))
-            if w >= 400 and h >= 300:
+            if is_usable_window_size(w, h):
                 sw = System.Windows.SystemParameters.PrimaryScreenWidth
                 sh = System.Windows.SystemParameters.PrimaryScreenHeight
                 self.Width  = min(w, sw)
@@ -325,9 +332,13 @@ class NOSAWindow(WPFWindow):
         if not self._is_resizable():
             return
         try:
+            w, h = float(self.ActualWidth), float(self.ActualHeight)
+            # A window closed before it was ever shown reports 0 x 0
+            if not is_usable_window_size(w, h):
+                return
             cfg = self.LoadConfig()
-            cfg['win_w'] = float(self.ActualWidth)
-            cfg['win_h'] = float(self.ActualHeight)
+            cfg['win_w'] = w
+            cfg['win_h'] = h
             self.SaveConfig(cfg)
         except Exception:
             log_swallowed(_LOG, u'_nosa_save_window_size')
