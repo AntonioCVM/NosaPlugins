@@ -6,6 +6,7 @@ views without a template. Each finding says whether Revit could purge the elemen
 """
 import re
 
+from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
 
 _LOG = u'nosa_utils.standards_audit'
@@ -77,7 +78,7 @@ def purgeable_ids(doc):
         ids = set()
         for m in messages:
             for eid in m.GetFailingElements():
-                ids.add(eid.IntegerValue)
+                ids.add(get_id_value(eid))
         return ids
     except Exception:
         log_swallowed(_LOG, u'purgeable_ids')
@@ -99,7 +100,7 @@ def audit(doc, check_purge=True):
     out = []
 
     def add(area, el, issue):
-        out.append(Finding(area, _name(el), issue, el.Id, el.Id.IntegerValue in unused))
+        out.append(Finding(area, _name(el), issue, el.Id, get_id_value(el.Id) in unused))
 
     def collect(cls):
         return list(DB.FilteredElementCollector(doc).OfClass(cls))
@@ -138,15 +139,15 @@ def audit(doc, check_purge=True):
     for v in collect(DB.View):
         try:
             for fid in v.GetFilters():
-                used_filters.add(fid.IntegerValue)
+                used_filters.add(get_id_value(fid))
         except Exception:
             log_swallowed(_LOG, u'audit')
     for f in collect(DB.ParameterFilterElement):
-        if f.Id.IntegerValue not in used_filters:
+        if get_id_value(f.Id) not in used_filters:
             out.append(Finding(u'View filter', _name(f), u'Not used by any view or template', f.Id, True))
 
     import os
-    placed = set(i.GetTypeId().IntegerValue for i in collect(DB.ImageInstance))
+    placed = set(get_id_value(i.GetTypeId()) for i in collect(DB.ImageInstance))
     for it in collect(DB.ImageType):
         path = u''
         try:
@@ -156,10 +157,11 @@ def audit(doc, check_purge=True):
         problems = []
         if path and not os.path.exists(path):
             problems.append(u'linked file not found ({})'.format(path))
-        if it.Id.IntegerValue not in placed:
+        unplaced = get_id_value(it.Id) not in placed
+        if unplaced:
             problems.append(u'not placed anywhere')
         if problems:
-            out.append(Finding(u'Image', _name(it), u'; '.join(problems), it.Id, it.Id.IntegerValue not in placed))
+            out.append(Finding(u'Image', _name(it), u'; '.join(problems), it.Id, unplaced))
 
     names = {}
     it = doc.ParameterBindings.ForwardIterator()
@@ -182,5 +184,5 @@ def audit(doc, check_purge=True):
         if n and looks_like_copy(n):
             cat = el.Category.Name if el.Category is not None else el.GetType().Name
             out.append(Finding(u'Type', u'{}: {}'.format(cat, n), u'Looks like a copy ("(1)", " 2", "Copy of")',
-                               el.Id, el.Id.IntegerValue in unused))
+                               el.Id, get_id_value(el.Id) in unused))
     return out

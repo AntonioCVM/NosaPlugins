@@ -6,13 +6,14 @@ from nosa_utils.dmu_lifecycle import (
     unregister as _unregister,
     PILE_UNJOIN_GUID_STR,
 )
+from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.pile_unjoin_dmu'
 
 
 def _is_foundation(el):
     cat = el.Category
-    return cat is not None and cat.Id.IntegerValue == int(DB.BuiltInCategory.OST_StructuralFoundation)
+    return cat is not None and get_id_value(cat.Id) == int(DB.BuiltInCategory.OST_StructuralFoundation)
 
 
 def unjoin_pairs(doc, caps):
@@ -22,6 +23,7 @@ def unjoin_pairs(doc, caps):
         try:
             sub_ids = list(cap.GetSubComponentIds())
         except Exception:
+            log_swallowed(_LOG, u'unjoin_pairs')
             continue
         for sid in sub_ids:
             try:

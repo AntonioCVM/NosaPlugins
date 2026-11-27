@@ -37,6 +37,7 @@ from nosa_utils.dmu_lifecycle import (
     COMMENTS_GUID_STR,
 )
 from nosa_utils.json_io import read_json, write_json
+from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'elementcommentshub'
 
@@ -133,8 +134,7 @@ def _sync_element_comment(doc, elc_logic, el, cat_key, fam_name, type_name):
     p = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
     if p is None or p.IsReadOnly:
         return
-    type_id_int = int(el.GetTypeId().Value if hasattr(el.GetTypeId(), 'Value')
-                       else el.GetTypeId().IntegerValue)
+    type_id_int = get_id_value(el.GetTypeId())
     stored = _read_last_type_id(el)
     if stored == type_id_int:
         return

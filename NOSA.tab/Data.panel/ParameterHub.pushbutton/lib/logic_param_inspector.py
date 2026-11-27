@@ -37,6 +37,18 @@ def _is_builtin(param):
         return not param.IsShared
 
 
+def _group_label(definition):
+    """Name of the parameter group as the Properties palette shows it."""
+    try:
+        group = definition.GetGroupTypeId()
+        if group is None or group.Empty():
+            return u'Other'
+        return DB.LabelUtils.GetLabelForGroup(group)
+    except Exception:
+        log_swallowed(_LOG, u'_group_label')
+        return u''
+
+
 def _param_value_str(param):
     """Return a human-readable string for a parameter's current value."""
     if param is None or not param.HasValue:
@@ -87,12 +99,8 @@ def collect_params(doc, elements):
                 try:
                     name = param.Definition.Name
                     if name not in param_map:
-                        try:
-                            group_label = str(param.Definition.ParameterGroup).split('.')[-1]
-                        except Exception:
-                            group_label = ''
                         param_map[name] = {
-                            'group':    group_label,
+                            'group':    _group_label(param.Definition),
                             'storage':  _STORAGE_LABELS.get(param.StorageType, '?'),
                             'builtin':  _is_builtin(param),
                             'shared':   param.IsShared,

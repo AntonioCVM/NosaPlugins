@@ -221,7 +221,12 @@ def ensure_varying_submarks(doc):
     try:
         settings = DBS.ReinforcementSettings.GetReinforcementSettings(doc)
         changed = False
-        if settings.NumberVaryingLengthRebarsIndividually:
+        if hasattr(settings, 'NumberingMethod'):    # 2026+; the old switch is gone in 2027
+            method = DBS.ReinforcementNumberingMethod
+            if settings.NumberingMethod == method.NumberBarsIndividually:
+                settings.NumberingMethod = method.AssignUniqueNumberPerSet
+                changed = True
+        elif settings.NumberVaryingLengthRebarsIndividually:
             settings.NumberVaryingLengthRebarsIndividually = False
             changed = True
         if settings.RebarVaryingLengthNumberSuffix != SUBMARK_SUFFIX:
