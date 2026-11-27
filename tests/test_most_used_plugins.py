@@ -155,23 +155,25 @@ class PileMasterCoordinateTests(unittest.TestCase):
 
 class QRCodeTests(unittest.TestCase):
 
-    def test_render_has_the_target_size_and_orange_finders(self):
-        try:
-            import PIL  # noqa: F401
-        except ImportError:
-            self.skipTest('Pillow not installed')
+    def test_layout_keeps_the_sizes_dots_orange_finders_and_logo(self):
         n = 21
         matrix = [[(r + c) % 2 == 0 for c in range(n)] for r in range(n)]
-        img = qr._render_pil(matrix, n, 24, 300)
-        self.assertEqual(img.size, (283, 283))          # 24 mm at 300 dpi
-        # the top-left finder ring (between 2.5 and 3.3 modules from its centre) is NOSA orange
-        render_px = max(480, int(round(24 / 25.4 * 600)))
-        pad = max(8, render_px // 40)
-        module = (render_px - 2 * pad) / float(n)
-        scale = 283.0 / render_px
-        centre = (pad + 3.5 * module) * scale
-        r, g, b, _a = img.getpixel((int(centre + 2.9 * module * scale), int(centre)))
-        self.assertTrue(r > 200 and 60 < g < 160 and b < 80, (r, g, b))
+        shapes = qr.layout(matrix, 24, 1200)
+        self.assertEqual((shapes['canvas'], shapes['target']), (2268, 1134))   # 24 mm, 2x
+        pad = 2268 // 40
+        module = (2268 - 2 * pad) / float(n)
+        orange = [c for c in shapes['circles'] if c[3] == qr.ORANGE]
+        self.assertEqual(len(orange), 3)                                      # one per finder
+        for x, y, radius, _colour in orange:
+            self.assertAlmostEqual(radius, 3.3 * module)
+        self.assertAlmostEqual(orange[0][0], pad + 3.5 * module)
+        dots = [c for c in shapes['circles'] if c[3] == qr.BLACK and c[2] < 0.5 * module]
+        data = sum(1 for r in range(n) for c in range(n) if matrix[r][c]
+                   and not ((r < 7 and (c < 7 or c >= n - 7)) or (r >= n - 7 and c < 7)))
+        self.assertEqual(len(dots), data)
+        x, y, side = shapes['logo']
+        self.assertEqual(side, int(round(7 * module * 0.88)))
+        self.assertAlmostEqual(x + side / 2.0, 1134.0, delta=1.0)
 
 
 class SheetExportNamingTests(unittest.TestCase):

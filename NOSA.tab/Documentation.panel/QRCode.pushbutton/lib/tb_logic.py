@@ -1,466 +1,322 @@
 # -*- coding: utf-8 -*-
 """
-tb_logic.py  v11
-Replace the QR-code image inside every unique titleblock family.
-Compatible: Revit 2024 / 2025 / 2026 / 2027.
-Vector mode removed — PNG only.
+tb_logic.py  v12
+Replace the QR code image of every titleblock family in the project.
+
+The QR image is recognised by name only: an image whose type name contains "QR", placed
+in the titleblock family, or the image of a nested family whose name contains "QR".
+Logos and other images are never touched.
 """
 
 import os
+import re
 import tempfile
+import traceback
 
 from Autodesk.Revit import DB
-from nosa_utils import unit_conversion as _uc10
-from nosa_utils.telemetry import log_swallowed
-_LOG = u'qrcode'
-_VERSION = 'v11'
-
-_QR_SIZE_MM = 24.0
-_QR_SIZE_FT = _QR_SIZE_MM * _uc10.MM_TO_FT
-
-# Module-level debug buffer populated by _get_unique_titleblock_families.
-_loop_debug = []
-
-
-from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils import unit_conversion
+from nosa_utils.revit_helpers import element_name, get_id_value
+from nosa_utils.telemetry import log_error, log_swallowed
+
+_LOG = u'qrcode'
+_QR_SIZE_FT = 24.0 * unit_conversion.MM_TO_FT
+_VECTOR_PREFIX = u'NOSA_QR_'  # FilledRegion types of the earlier vector QR codes
+# "QR" at the start of a word: matches "NOSA Img QR", "qrchimp" and "NosaQR", not "SQR".
+_QR_WORD = re.compile(u'(?<![A-Za-z])[Qq][Rr]|(?<![A-Z])QR')
+_NOT_FOUND = u'No QR image found (an image or a nested family with "QR" in its name)'
+
+_LOAD_OPTIONS_CLASS = []
 
 
-def _eid(element_id):
-    return get_id_value(element_id)
+def is_qr_name(name):
+    return bool(_QR_WORD.search(name or u''))
 
 
-# ---------------------------------------------------------------------------
-# IFamilyLoadOptions
-# ---------------------------------------------------------------------------
+def _load_options():
+    """IFamilyLoadOptions that overwrites the loaded family (built on first use)."""
+    if not _LOAD_OPTIONS_CLASS:
+        class _LoadOptions(DB.IFamilyLoadOptions):
+            def OnFamilyFound(self, familyInUse, overwriteParameterValues):
+                try:
+                    overwriteParameterValues.Value = True
+                except (AttributeError, TypeError):
+                    log_swallowed(_LOG, u'OnFamilyFound')
+                return True
 
-class _LoadOptions(DB.IFamilyLoadOptions):
-    def OnFamilyFound(self, familyInUse, overwriteParameterValues):
-        try:
-            overwriteParameterValues.Value = True
-        except (AttributeError, TypeError):
-            log_swallowed(_LOG, u'OnFamilyFound')
-        return True
-
-    def OnSharedFamilyFound(self, sharedFamily, familyInUse,
-                            source, overwriteParameterValues):
-        try:
-            source.Value = DB.FamilySource.Family
-            overwriteParameterValues.Value = True
-        except (AttributeError, TypeError):
-            log_swallowed(_LOG, u'OnSharedFamilyFound')
-        return True
-
-
-# ---------------------------------------------------------------------------
-# Reload helpers
-# ---------------------------------------------------------------------------
-
-def _reload_in_memory(fam_doc, doc):
-    fam_doc.LoadFamily(doc, _LoadOptions())
+            def OnSharedFamilyFound(self, sharedFamily, familyInUse,
+                                    source, overwriteParameterValues):
+                try:
+                    source.Value = DB.FamilySource.Family
+                    overwriteParameterValues.Value = True
+                except (AttributeError, TypeError):
+                    log_swallowed(_LOG, u'OnSharedFamilyFound')
+                return True
+        _LOAD_OPTIONS_CLASS.append(_LoadOptions)
+    return _LOAD_OPTIONS_CLASS[0]()
 
 
-def _reload_via_file(fam_doc, doc):
-    tmp = None
+def _elements(doc, element_class):
+    return list(DB.FilteredElementCollector(doc).OfClass(element_class).ToElements())
+
+
+def _change(doc, name, action):
+    """Run action() in a transaction; raise when Revit does not accept the change."""
+    with nosa_tx.guard(DB.Transaction(doc, name)) as t:
+        t.Start()
+        action()
+        status = t.Commit()
+    if status != DB.TransactionStatus.Committed:
+        raise RuntimeError(u'Revit did not accept the change "{}".'.format(name))
+
+
+def _close(family_doc):
     try:
-        fd, tmp = tempfile.mkstemp(suffix='.rfa', prefix='nosa_tb_')
-        os.close(fd)
-        save_opts = DB.SaveAsOptions()
-        save_opts.OverwriteExistingFile = True
-        fam_doc.SaveAs(tmp, save_opts)
-        fam_doc.Close(False)
-        with nosa_tx.guard(DB.Transaction(doc, u'NOSA – Reload Family')) as t:
-            t.Start()
-            result = doc.LoadFamily(tmp, _LoadOptions())
-            t.Commit()
-        if isinstance(result, (list, tuple)):
-            ok = bool(result[0])
-        else:
-            ok = (result is not None)
-        if not ok:
-            raise RuntimeError('doc.LoadFamily returned False/None')
-    finally:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except Exception:
-                log_swallowed(_LOG, u'_reload_via_file')
+        family_doc.Close(False)
+    except Exception:
+        log_swallowed(_LOG, u'_close')
 
 
-def _load_family(fam_doc, doc):
-    try:
-        _reload_in_memory(fam_doc, doc)
-        try:
-            fam_doc.Close(False)
-        except Exception:
-            log_swallowed(_LOG, u'_load_family')
-    except Exception as e1:
-        try:
-            _reload_via_file(fam_doc, doc)
-        except Exception as e2:
-            raise RuntimeError(
-                u'LoadFamily failed.\n  In-memory: {}\n  File-based: {}'.format(e1, e2)
-            )
+def _forget(open_docs, closed_doc):
+    """Drop a closed document by identity: list.remove compares it, which Revit refuses."""
+    open_docs[:] = [item for item in open_docs if item is not closed_doc]
 
 
 # ---------------------------------------------------------------------------
-# Find unique titleblock families
+# Finding the QR code
 # ---------------------------------------------------------------------------
 
-def _get_unique_titleblock_families(doc):
-    global _loop_debug
-    _loop_debug = []
+def _titleblock_families(doc):
     families = {}
-
-    try:
-        tb_elems = (DB.FilteredElementCollector(doc)
-                    .OfCategory(DB.BuiltInCategory.OST_TitleBlocks)
-                    .ToElements())
-        n = len(tb_elems)
-        _loop_debug.append(u'n={}'.format(n))
-
-        for i in range(n):
-            step = u'[{}]'.format(i)
-            try:
-                elem = tb_elems[i]
-                step += u':got_elem'
-
-                fam = None
-                fam_err = None
-                try:
-                    fam = elem.Family
-                    step += u':fam={}'.format(
-                        u'null' if fam is None else fam.Name)
-                except Exception as e1:
-                    fam_err = e1
-                    step += u':fam_err={}'.format(e1)
-
-                if fam is None:
-                    try:
-                        fam = elem.Symbol.Family
-                        step += u':sym_fam={}'.format(
-                            u'null' if fam is None else fam.Name)
-                    except Exception as e2:
-                        step += u':sym_err={}'.format(e2)
-
-                if fam is None:
-                    try:
-                        te = doc.GetElement(elem.GetTypeId())
-                        if te is not None:
-                            fam = te.Family
-                            step += u':tid_fam={}'.format(
-                                u'null' if fam is None else fam.Name)
-                    except Exception as e3:
-                        step += u':tid_err={}'.format(e3)
-
-                if fam is not None:
-                    fid = _eid(fam.Id)
-                    if fid not in families:
-                        families[fid] = fam
-                    step += u':added({})'.format(fid)
-                else:
-                    step += u':no_fam'
-
-            except Exception as e_elem:
-                step += u':OUTER_ERR={}'.format(e_elem)
-
-            if i < 4:
-                _loop_debug.append(step)
-
-    except Exception as e_all:
-        _loop_debug.append(u'COLLECTOR_ERR:{}'.format(e_all))
-
-    if not families:
-        _loop_debug.append(u'trying_sheet_fallback')
-        try:
-            sheets = (DB.FilteredElementCollector(doc)
-                      .OfClass(DB.ViewSheet)
-                      .ToElements())
-            ns = len(sheets)
-            for si in range(ns):
-                try:
-                    sheet = sheets[si]
-                    if getattr(sheet, 'IsPlaceholder', False):
-                        continue
-                    tbs = (DB.FilteredElementCollector(doc, sheet.Id)
-                           .OfCategory(DB.BuiltInCategory.OST_TitleBlocks)
-                           .ToElements())
-                    for ti in range(len(tbs)):
-                        try:
-                            tb  = tbs[ti]
-                            sym = doc.GetElement(tb.GetTypeId())
-                            fam = sym.Family
-                            fid = _eid(fam.Id)
-                            if fid not in families:
-                                families[fid] = fam
-                        except Exception:
-                            log_swallowed(_LOG, u'_get_unique_titleblock_families')
-                except Exception:
-                    log_swallowed(_LOG, u'_get_unique_titleblock_families')
-        except Exception:
-            log_swallowed(_LOG, u'_get_unique_titleblock_families')
-        _loop_debug.append(u'sheet_fallback_found:{}'.format(len(families)))
-
-    return list(families.values())
-
-
-# ---------------------------------------------------------------------------
-# Find QR placeholder images inside a family document
-# ---------------------------------------------------------------------------
-
-def _find_qr_images(fam_doc):
-    all_imgs = (DB.FilteredElementCollector(fam_doc)
-                .OfClass(DB.ImageInstance)
+    elements = (DB.FilteredElementCollector(doc)
+                .OfCategory(DB.BuiltInCategory.OST_TitleBlocks)
                 .ToElements())
-    candidates = []
-    n = len(all_imgs)
-    for i in range(n):
+    for element in elements:
         try:
-            img = all_imgs[i]
-            owner_id = img.OwnerViewId
-            if owner_id == DB.ElementId.InvalidElementId:
-                continue
-            view = fam_doc.GetElement(owner_id)
-            if view is None:
-                continue
-            bb = img.get_BoundingBox(view)
-            if bb is None:
-                continue
-            w = abs(bb.Max.X - bb.Min.X)
-            h = abs(bb.Max.Y - bb.Min.Y)
-            if w < 1e-9 or h < 1e-9:
-                continue
-            if not (0.40 < w / h < 2.50):
-                continue
-            try:
-                centre = img.GetLocation(DB.BoxPlacement.Center)
-            except Exception:
-                centre = None
-            if centre is None:
-                centre = DB.XYZ(
-                    (bb.Min.X + bb.Max.X) / 2.0,
-                    (bb.Min.Y + bb.Max.Y) / 2.0,
-                    (bb.Min.Z + bb.Max.Z) / 2.0,
-                )
-            candidates.append((img, view, centre, w, h))
+            symbol = element if hasattr(element, 'Family') else doc.GetElement(element.GetTypeId())
+            family = symbol.Family
+            families[get_id_value(family.Id)] = family
         except Exception:
-            log_swallowed(_LOG, u'_find_qr_images')
-
-    if not candidates:
-        return [], None, None, None, None
-
-    candidates.sort(key=lambda t: t[3] * t[4], reverse=True)
-    img_list           = [c[0] for c in candidates]
-    _, view, pos, w, h = candidates[0]
-    return img_list, view, pos, w, h
+            log_swallowed(_LOG, u'_titleblock_families')
+    return sorted(families.values(), key=element_name)
 
 
-# ---------------------------------------------------------------------------
-# ImageType + ImageInstance creation
-# ---------------------------------------------------------------------------
+def _qr_images(family_doc, dedicated=False):
+    """
+    [(ImageType, [ImageInstance])] for the QR images placed in family_doc.
 
-def _load_image_type(fam_doc, png_path):
-    opts = DB.ImageTypeOptions(png_path, False, DB.ImageTypeSource.Import)
-    return DB.ImageType.Create(fam_doc, opts)
-
-
-def _set_size(img, width_ft, height_ft):
-    try:
-        img.LockProportions = False
-    except Exception:
-        log_swallowed(_LOG, u'_set_size')
-    try:
-        img.Width  = width_ft
-        img.Height = height_ft
-        return
-    except Exception:
-        log_swallowed(_LOG, u'_set_size')
-    for bip, val in [
-        (DB.BuiltInParameter.RASTER_SYMBOL_SIZEX, width_ft),
-        (DB.BuiltInParameter.RASTER_SYMBOL_SIZEY, height_ft),
-    ]:
-        try:
-            p = img.get_Parameter(bip)
-            if p and not p.IsReadOnly:
-                p.Set(val)
-        except Exception:
-            log_swallowed(_LOG, u'_set_size')
+    In a dedicated QR family a single image counts even when its name says nothing.
+    """
+    placed = {}
+    for image in _elements(family_doc, DB.ImageInstance):
+        image_type = family_doc.GetElement(image.GetTypeId())
+        key = get_id_value(image_type.Id)
+        placed.setdefault(key, (image_type, []))[1].append(image)
+    named = [group for group in placed.values() if is_qr_name(element_name(group[0]))]
+    if named:
+        return named
+    if dedicated and len(placed) == 1:
+        return list(placed.values())
+    return []
 
 
-def _place_image(fam_doc, view, img_type_id, centre_xyz, width_ft, height_ft):
-    opts    = DB.ImagePlacementOptions(centre_xyz, DB.BoxPlacement.Center)
-    new_img = DB.ImageInstance.Create(fam_doc, view, img_type_id, opts)
-    _set_size(new_img, width_ft, height_ft)
-    return new_img
+def _nested_qr_families(family_doc):
+    """Nested families named "QR" that have at least one instance placed."""
+    families = {}
+    for instance in _elements(family_doc, DB.FamilyInstance):
+        family = family_doc.GetElement(instance.GetTypeId()).Family
+        if is_qr_name(element_name(family)):
+            families[get_id_value(family.Id)] = family
+    return sorted(families.values(), key=element_name)
 
 
-# ---------------------------------------------------------------------------
-# Cleanup helpers for any pre-existing NOSA_QR_* vector elements
-# (left over from earlier vector-mode attempts)
-# ---------------------------------------------------------------------------
-
-def _find_vector_qr_elements(fam_doc):
-    """Return FilledRegions that belong to NOSA_QR_* types."""
-    qr_type_ids = set()
-    for frt in DB.FilteredElementCollector(fam_doc).OfClass(DB.FilledRegionType).ToElements():
-        try:
-            if element_name(frt).startswith('NOSA_QR_'):
-                qr_type_ids.add(frt.Id)
-        except Exception:
-            log_swallowed(_LOG, u'_find_vector_qr_elements')
-    if not qr_type_ids:
+def _vector_qr_regions(family_doc):
+    type_ids = [region_type.Id for region_type in _elements(family_doc, DB.FilledRegionType)
+                if element_name(region_type).startswith(_VECTOR_PREFIX)]
+    if not type_ids:
         return []
-    return [fr for fr in DB.FilteredElementCollector(fam_doc).OfClass(DB.FilledRegion).ToElements()
-            if fr.GetTypeId() in qr_type_ids]
-
-
-def _vector_anchor_from_frs(fam_doc, frs):
-    """Compute (view, pos_XYZ, w_ft, h_ft) from existing NOSA_QR_ FilledRegions."""
-    views = list(DB.FilteredElementCollector(fam_doc).OfClass(DB.View).ToElements())
-    owner_view = None
-    mn = [float('inf'), float('inf')]
-    mx = [float('-inf'), float('-inf')]
-    for v in views:
-        found_any = False
-        for fr in frs:
-            try:
-                bb = fr.GetBoundingBox(v)
-                if bb:
-                    mn[0] = min(mn[0], bb.Min.X)
-                    mn[1] = min(mn[1], bb.Min.Y)
-                    mx[0] = max(mx[0], bb.Max.X)
-                    mx[1] = max(mx[1], bb.Max.Y)
-                    found_any = True
-            except Exception:
-                log_swallowed(_LOG, u'_vector_anchor_from_frs')
-        if found_any:
-            owner_view = v
-            break
-    if owner_view is None or mn[0] == float('inf'):
-        return None, None, None, None
-    cx = (mn[0] + mx[0]) / 2.0
-    cy = (mn[1] + mx[1]) / 2.0
-    return owner_view, DB.XYZ(cx, cy, 0), mx[0] - mn[0], mx[1] - mn[1]
+    return [region for region in _elements(family_doc, DB.FilledRegion)
+            if region.GetTypeId() in type_ids]
 
 
 # ---------------------------------------------------------------------------
-# Per-family update (PNG mode)
+# Replacing it
+# ---------------------------------------------------------------------------
+
+def _image_options(png_path):
+    return DB.ImageTypeOptions(png_path, False, DB.ImageTypeSource.Import)
+
+
+def _restore(image, side, centre):
+    """Give a reloaded QR image its previous size (kept square) and position."""
+    pinned = image.Pinned
+    if pinned:
+        image.Pinned = False
+    locked = image.LockProportions
+    image.LockProportions = False
+    image.Width = side
+    image.Height = side
+    image.LockProportions = locked
+    image.SetLocation(centre, DB.BoxPlacement.Center)
+    if pinned:
+        image.Pinned = True
+
+
+def _reload_images(family_doc, groups, png_path):
+    """Reload the image types in place, so position and draw order are kept."""
+    def action():
+        for image_type, images in groups:
+            before = [(image, min(image.Width, image.Height),
+                       image.GetLocation(DB.BoxPlacement.Center)) for image in images]
+            image_type.ReloadFrom(_image_options(png_path))
+            family_doc.Regenerate()
+            for image, side, centre in before:
+                _restore(image, side, centre)
+    _change(family_doc, u'NOSA - Replace QR image', action)
+
+
+def _replace_vector_qr(family_doc, regions, png_path):
+    """Swap an earlier vector QR code for a 24 mm image at the same centre."""
+    for view in _elements(family_doc, DB.View):
+        boxes = [box for box in (region.get_BoundingBox(view) for region in regions
+                                 if region.OwnerViewId == view.Id) if box is not None]
+        if boxes:
+            break
+    else:
+        return False
+    centre = DB.XYZ((min(b.Min.X for b in boxes) + max(b.Max.X for b in boxes)) / 2.0,
+                    (min(b.Min.Y for b in boxes) + max(b.Max.Y for b in boxes)) / 2.0, 0)
+
+    def action():
+        for region in regions:
+            family_doc.Delete(region.Id)
+        image_type = DB.ImageType.Create(family_doc, _image_options(png_path))
+        placement = DB.ImagePlacementOptions(centre, DB.BoxPlacement.Center)
+        image = DB.ImageInstance.Create(family_doc, view, image_type.Id, placement)
+        _restore(image, _QR_SIZE_FT, centre)
+    _change(family_doc, u'NOSA - Replace QR image', action)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Loading the edited families back
+# ---------------------------------------------------------------------------
+
+def _load_back(family_doc, target_doc, family_name):
+    """
+    Load an edited family into target_doc under its own name, and close it.
+
+    If Revit refuses the direct load, the family goes through a temporary file that has
+    exactly the family name, so it replaces the original instead of adding a copy.
+    """
+    try:
+        family_doc.LoadFamily(target_doc, _load_options())
+    except Exception as direct_error:
+        log_swallowed(_LOG, u'_load_back')
+        folder = tempfile.mkdtemp(prefix='nosa_qr_')
+        path = os.path.join(folder, family_name + u'.rfa')
+        try:
+            family_doc.SaveAs(path, DB.SaveAsOptions())
+            family_doc.Close(False)
+
+            def action():
+                result = target_doc.LoadFamily(path, _load_options())
+                loaded = result[0] if isinstance(result, (list, tuple)) else result
+                if not loaded:
+                    raise RuntimeError(u'Revit could not load the family "{}" ({}).'
+                                       .format(family_name, direct_error))
+            _change(target_doc, u'NOSA - Reload family', action)
+        finally:
+            _delete_temporary(folder)
+        return
+    _close(family_doc)
+
+
+def _delete_temporary(folder):
+    try:
+        for name in os.listdir(folder):
+            os.remove(os.path.join(folder, name))
+        os.rmdir(folder)
+    except OSError:
+        log_swallowed(_LOG, u'_delete_temporary')
+
+
+# ---------------------------------------------------------------------------
+# Per titleblock family
 # ---------------------------------------------------------------------------
 
 def _update_family(doc, family, png_path):
-    """Returns ('ok'|'skip'|'error', message)."""
-    fam_doc = None
-    step    = 'EditFamily'
+    """Return ('ok' | 'skip' | 'error', message)."""
+    name = element_name(family)
+    open_docs = []
+    step = u'open the family'
     try:
-        fam_doc = doc.EditFamily(family)
+        if not family.IsEditable:
+            return 'skip', u'The family cannot be edited'
+        family_doc = doc.EditFamily(family)
+        open_docs.append(family_doc)
+        replaced = []
 
-        step = 'FindImages'
-        qr_imgs, owner_view, pos, w_ft, h_ft = _find_qr_images(fam_doc)
+        step = u'replace the QR image'
+        direct = _qr_images(family_doc)
+        if direct:
+            _reload_images(family_doc, direct, png_path)
+            replaced.extend(element_name(image_type) for image_type, _images in direct)
 
-        # Fallback: use bounding box of any leftover NOSA_QR_* vector elements
-        # as the placement anchor, then remove those elements.
-        vec_els = []
-        if owner_view is None:
-            vec_els = _find_vector_qr_elements(fam_doc)
-            if vec_els:
-                owner_view, pos, w_ft, h_ft = _vector_anchor_from_frs(fam_doc, vec_els)
+        for nested in _nested_qr_families(family_doc):
+            nested_name = element_name(nested)
+            step = u'open the nested family "{}"'.format(nested_name)
+            nested_doc = family_doc.EditFamily(nested)
+            open_docs.append(nested_doc)
+            groups = _qr_images(nested_doc, dedicated=True)
+            if groups:
+                step = u'replace the image in "{}"'.format(nested_name)
+                _reload_images(nested_doc, groups, png_path)
+                step = u'load "{}" into the titleblock'.format(nested_name)
+                _load_back(nested_doc, family_doc, nested_name)
+                _forget(open_docs, nested_doc)
+                replaced.append(nested_name)
 
-        if owner_view is None:
-            fam_doc.Close(False)
-            return 'skip', u'No image placeholder (skipped)'
+        if not replaced:
+            step = u'replace the vector QR code'
+            regions = _vector_qr_regions(family_doc)
+            if regions and _replace_vector_qr(family_doc, regions, png_path):
+                replaced.append(u'vector QR code')
 
-        step = 'Transaction'
-        with nosa_tx.guard(DB.Transaction(fam_doc, u'NOSA – Replace QR Image')) as t:
-            t.Start()
-            for img in qr_imgs:
-                try:
-                    fam_doc.Delete(img.Id)
-                except Exception:
-                    log_swallowed(_LOG, u'_update_family')
-            for el in vec_els:
-                try:
-                    fam_doc.Delete(el.Id)
-                except Exception:
-                    log_swallowed(_LOG, u'_update_family')
-            img_type = _load_image_type(fam_doc, png_path)
-            _place_image(fam_doc, owner_view, img_type.Id, pos,
-                         _QR_SIZE_FT, _QR_SIZE_FT)
-            t.Commit()
+        if not replaced:
+            return 'skip', _NOT_FOUND
 
-        step = 'LoadFamily'
-        _load_family(fam_doc, doc)
+        step = u'load the titleblock into the project'
+        _load_back(family_doc, doc, name)
+        _forget(open_docs, family_doc)
+        return 'ok', u'QR replaced: {}'.format(u', '.join(replaced))
 
-        return 'ok', u'OK'
+    except Exception as error:
+        log_error(u'QRCode/PlaceTitleblocks',
+                  u'{}: could not {}: {}'.format(name, step, error),
+                  traceback.format_exc(), doc.Application.VersionNumber)
+        return 'error', u'Could not {}: {}'.format(step, error)
 
-    except Exception as e:
-        if fam_doc:
-            try:
-                fam_doc.Close(False)
-            except Exception:
-                log_swallowed(_LOG, u'_update_family')
-        return 'error', u'[{}] {}'.format(step, e)
-
-
-# ---------------------------------------------------------------------------
-# Diagnostic
-# ---------------------------------------------------------------------------
-
-def _diagnose(doc):
-    parts = [u'code:' + _VERSION]
-    if _loop_debug:
-        parts.append(u'loop:[' + u' | '.join(_loop_debug) + u']')
-    try:
-        n_tb = (DB.FilteredElementCollector(doc)
-                .OfCategory(DB.BuiltInCategory.OST_TitleBlocks)
-                .GetElementCount())
-        parts.append(u'OST_TB:{}'.format(n_tb))
-    except Exception as e:
-        parts.append(u'OST_TB:ERR({})'.format(e))
-    return u'  '.join(parts)
+    finally:
+        for family_doc in reversed(open_docs):
+            _close(family_doc)
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
-def _is_qr_family(name):
-    return 'QR' in name.upper()
-
-
-def get_png_path(qr_result):
-    if isinstance(qr_result, str):
-        return qr_result, False
-    tmp = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
-    tmp.close()
-    qr_result.save(tmp.name, dpi=(300, 300))
-    return tmp.name, True
-
-
-def run(doc, qr_data, mode='png'):
+def run(doc, png_path):
     """
-    Replace the QR in every unique titleblock family whose name contains 'QR'.
-    Returns list of (family_name, status, message)  status: 'ok' | 'skip' | 'error'
+    Replace the QR code in every titleblock family of the project.
+    Returns a list of (family_name, status, message), status 'ok' | 'skip' | 'error'.
     """
-    png_path, owned = get_png_path(qr_data)
+    families = _titleblock_families(doc)
+    if not families:
+        return [(u'(none)', 'error', u'No titleblock families are loaded in this project.')]
     results = []
-    try:
-        families = _get_unique_titleblock_families(doc)
-        if not families:
-            diag = _diagnose(doc)
-            return [('(none)', 'error',
-                     u'No titleblock families found.  [{}]'.format(diag))]
-        for fam in families:
-            name = getattr(fam, 'Name', None) or u'(unnamed)'
-            if not _is_qr_family(name):
-                results.append((name, 'skip', u'Name does not contain "QR" — skipped'))
-                continue
-            status, msg = _update_family(doc, fam, png_path)
-            results.append((name, status, msg))
-    finally:
-        if owned:
-            try:
-                os.unlink(png_path)
-            except Exception:
-                log_swallowed(_LOG, u'run')
+    for family in families:
+        name = element_name(family) or u'(unnamed)'
+        status, message = _update_family(doc, family, png_path)
+        results.append((name, status, message))
     return results
-
