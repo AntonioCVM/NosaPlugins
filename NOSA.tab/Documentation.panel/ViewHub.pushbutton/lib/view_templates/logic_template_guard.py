@@ -5,8 +5,8 @@ Checks views/sheets against configurable NOSA rules (rules.json).
 """
 import os
 import re
-import json
 from Autodesk.Revit import DB
+from nosa_utils.json_io import read_json
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.collectors import collect_views, has_view_template
 from nosa_utils.telemetry import log_swallowed
@@ -53,11 +53,9 @@ _RULE_LABELS = {
 def load_rules():
     try:
         if os.path.exists(_RULES_FILE):
-            with open(_RULES_FILE, 'r') as f:
-                data = json.load(f)
-                merged = _DEFAULT_RULES.copy()
-                merged.update(data)
-                return merged
+            merged = _DEFAULT_RULES.copy()
+            merged.update(read_json(_RULES_FILE))
+            return merged
     except Exception:
         log_swallowed(_LOG, u'load_rules')
     return _DEFAULT_RULES.copy()

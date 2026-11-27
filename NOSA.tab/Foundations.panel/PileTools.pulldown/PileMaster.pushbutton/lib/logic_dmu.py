@@ -11,11 +11,10 @@ Configuration is read from NOSA_Configs/live_coords.json on every Execute()
 so that param names / coord mode changes take effect immediately.
 """
 import os
-import io
-import json
 import sys
 
 from Autodesk.Revit import DB
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.dmu_lifecycle import make_updater_id, unregister as _lifecycle_unregister
 from nosa_utils.telemetry import log_swallowed
@@ -56,8 +55,7 @@ _IMPORT_WARNED = False
 def read_config():
     try:
         if os.path.exists(_CFG_PATH):
-            with io.open(_CFG_PATH, encoding='utf-8') as f:
-                data = json.load(f)
+            data = read_json(_CFG_PATH)
             cfg = dict(_DEFAULTS)
             cfg.update(data)
             return cfg
@@ -68,11 +66,7 @@ def read_config():
 
 def write_config(cfg):
     try:
-        d = os.path.dirname(_CFG_PATH)
-        if not os.path.exists(d):
-            os.makedirs(d)
-        with io.open(_CFG_PATH, 'w', encoding='utf-8') as f:
-            json.dump(cfg, f, indent=2)
+        write_json(_CFG_PATH, cfg)
     except Exception:
         log_swallowed(_LOG, u'write_config')
 

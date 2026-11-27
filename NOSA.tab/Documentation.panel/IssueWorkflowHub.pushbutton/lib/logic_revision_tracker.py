@@ -6,9 +6,10 @@ Section 1: Revit Revision management (DB.Revision API)
 Section 2: Sheet-Revision relationships
 Section 3: Structural Snapshot Diff (preserved from v1.0)
 """
-import io, os, json, datetime
+import os, datetime
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.json_io import read_json, write_json
 from pyrevit import revit
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
@@ -162,8 +163,7 @@ def load_auto_rules(doc_title=''):
     """Return list of {prefix, revision_desc} dicts for the given document."""
     try:
         if os.path.exists(_AUTO_RULES_FILE):
-            with open(_AUTO_RULES_FILE, 'r') as f:
-                data = json.load(f)
+            data = read_json(_AUTO_RULES_FILE)
             return data.get(doc_title, [])
     except Exception:
         log_swallowed(_LOG, u'load_auto_rules')
@@ -173,16 +173,14 @@ def load_auto_rules(doc_title=''):
 def save_auto_rules(rules, doc_title=''):
     """Persist auto-rules list for the given document."""
     try:
-        os.makedirs(_AUTO_RULES_DIR, exist_ok=True)
         existing = {}
         if os.path.exists(_AUTO_RULES_FILE):
-            with open(_AUTO_RULES_FILE, 'r') as f:
-                existing = json.load(f)
+            existing = read_json(_AUTO_RULES_FILE)
         existing[doc_title] = rules
-        with open(_AUTO_RULES_FILE, 'w') as f:
-            json.dump(existing, f, indent=2)
+        write_json(_AUTO_RULES_FILE, existing)
         return True
     except Exception:
+        log_swallowed(_LOG, u'save_auto_rules')
         return False
 
 
@@ -342,8 +340,7 @@ def take_snapshot(doc, label=None):
     fname = 'snapshot_{}.json'.format(
         datetime.datetime.now().strftime('%Y%m%d_%H%M%S'))
     path = os.path.join(_SNAP_DIR, fname)
-    with io.open(path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=2)
+    write_json(path, data)
     return path, label, len(elements)
 
 
@@ -354,8 +351,7 @@ def list_snapshots():
         if not fn.endswith('.json'):
             continue
         try:
-            with io.open(os.path.join(_SNAP_DIR, fn), encoding='utf-8') as f:
-                d = json.load(f)
+            d = read_json(os.path.join(_SNAP_DIR, fn))
             snaps.append({
                 'file':  fn,
                 'label': d.get('label', fn),
@@ -369,8 +365,7 @@ def list_snapshots():
 
 def load_snapshot(fname):
     path = os.path.join(_SNAP_DIR, fname)
-    with io.open(path, encoding='utf-8') as f:
-        return json.load(f)
+    return read_json(path)
 
 
 def delete_snapshot(fname):

@@ -7,8 +7,8 @@ Carga catálogos de formas normativas desde data/shape_catalogs/<standard_code>/
 """
 from __future__ import absolute_import, print_function, unicode_literals
 import os
-import json
 from .compat import text_type
+from .json_io import read_json
 
 _CATALOGS = {}
 
@@ -40,8 +40,7 @@ def load(standard_code):
         return None
 
     try:
-        with open(catalog_path, 'r') as f:
-            catalog = json.load(f)
+        catalog = read_json(catalog_path)
         _CATALOGS[normalized_code] = catalog
         return catalog
     except (IOError, ValueError) as e:

@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
 import datetime
-import io
-import json
 import os
 import sys
 
@@ -11,6 +9,7 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
@@ -120,8 +119,7 @@ def take_snapshot(doc, link):
     _ensure_dir()
     payload = _snapshot_payload(link, link_doc)
     path = _snap_path(payload['link_id'])
-    with io.open(path, 'w', encoding='utf-8') as f:
-        json.dump(payload, f, indent=2)
+    write_json(path, payload)
     return path, payload
 
 
@@ -132,8 +130,7 @@ def list_snapshots():
         if not fn.endswith('.json'):
             continue
         try:
-            with io.open(os.path.join(_SNAP_DIR, fn), encoding='utf-8') as f:
-                d = json.load(f)
+            d = read_json(os.path.join(_SNAP_DIR, fn))
             snaps.append({
                 'file': fn,
                 'link_name': d.get('link_name', fn),
@@ -149,8 +146,7 @@ def load_snapshot_for_link(link_id_val):
     path = _snap_path(link_id_val)
     if not os.path.exists(path):
         return None
-    with io.open(path, encoding='utf-8') as f:
-        return json.load(f)
+    return read_json(path)
 
 
 class ChangeItem(object):

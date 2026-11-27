@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 import os
-import json
 import datetime
 from Autodesk.Revit import DB
 from config import Config
 from utils import Utils
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.revit_helpers import element_id_from_int
@@ -36,8 +36,7 @@ class ViewSetManager:
                 'sheet_ids': [str(Utils._get_element_id_value(sid)) for sid in sheet_ids],
                 'created': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             }
-            with open(filepath, 'w') as f:
-                json.dump(data, f, indent=2)
+            write_json(filepath, data)
             return True
         except Exception:
             return False
@@ -47,9 +46,8 @@ class ViewSetManager:
         try:
             filepath = os.path.join(Config.VIEWSETS_DIR, "{}.json".format(name))
             if os.path.exists(filepath):
-                with open(filepath, 'r') as f:
-                    data = json.load(f)
-                    return [element_id_from_int(sid) for sid in data.get('sheet_ids', [])]
+                data = read_json(filepath)
+                return [element_id_from_int(sid) for sid in data.get('sheet_ids', [])]
         except Exception:
             log_swallowed(_LOG, u'load_set')
         return []
@@ -72,13 +70,11 @@ class ViewSetManager:
             new_path = os.path.join(Config.VIEWSETS_DIR, "{}.json".format(new_name))
 
             if os.path.exists(old_path):
-                with open(old_path, 'r') as f:
-                    data = json.load(f)
+                data = read_json(old_path)
 
                 data['name'] = new_name
 
-                with open(new_path, 'w') as f:
-                    json.dump(data, f, indent=2)
+                write_json(new_path, data)
 
                 os.remove(old_path)
                 return True
@@ -111,8 +107,7 @@ class NamingProfileManager:
                 'naming': naming_builder.to_dict(),
                 'created': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             }
-            with open(filepath, 'w') as f:
-                json.dump(data, f, indent=2)
+            write_json(filepath, data)
             return True
         except Exception:
             return False
@@ -122,9 +117,7 @@ class NamingProfileManager:
         try:
             filepath = os.path.join(Config.NAMING_PROFILES_DIR, "{}.json".format(name))
             if os.path.exists(filepath):
-                with open(filepath, 'r') as f:
-                    data = json.load(f)
-                    return data.get('naming', None)
+                return read_json(filepath).get('naming', None)
         except Exception:
             log_swallowed(_LOG, u'load_profile')
         return None
@@ -147,13 +140,11 @@ class NamingProfileManager:
             new_path = os.path.join(Config.NAMING_PROFILES_DIR, "{}.json".format(new_name))
 
             if os.path.exists(old_path):
-                with open(old_path, 'r') as f:
-                    data = json.load(f)
+                data = read_json(old_path)
 
                 data['name'] = new_name
 
-                with open(new_path, 'w') as f:
-                    json.dump(data, f, indent=2)
+                write_json(new_path, data)
 
                 os.remove(old_path)
                 return True
@@ -199,8 +190,7 @@ class ExportPresetManager:
                 'dwg_setup_name': dwg_setup_name,
                 'combined_pdf_name': combined_pdf_name,
             }
-            with open(filepath, 'w') as f:
-                json.dump(data, f, indent=2)
+            write_json(filepath, data)
             return True
         except Exception as e:
             logger.error("Error saving export preset", e)
@@ -211,8 +201,7 @@ class ExportPresetManager:
         try:
             filepath = os.path.join(Config.EXPORT_PRESETS_DIR, "{}.json".format(name))
             if os.path.exists(filepath):
-                with open(filepath, 'r') as f:
-                    return json.load(f)
+                return read_json(filepath)
         except Exception as e:
             logger.error("Error loading export preset", e)
         return None
@@ -236,9 +225,7 @@ class LanguageManager:
     def load_language():
         try:
             if os.path.exists(Config.LANGUAGE_FILE):
-                with open(Config.LANGUAGE_FILE, 'r') as f:
-                    data = json.load(f)
-                    return data.get('language', 'en-GB')
+                return read_json(Config.LANGUAGE_FILE).get('language', 'en-GB')
         except Exception:
             log_swallowed(_LOG, u'load_language')
         return 'en-GB'
@@ -246,12 +233,7 @@ class LanguageManager:
     @staticmethod
     def save_language(language_code):
         try:
-            directory = os.path.dirname(Config.LANGUAGE_FILE)
-            if not os.path.exists(directory):
-                os.makedirs(directory)
-
-            with open(Config.LANGUAGE_FILE, 'w') as f:
-                json.dump({'language': language_code}, f)
+            write_json(Config.LANGUAGE_FILE, {'language': language_code})
             return True
         except Exception:
             return False
@@ -267,8 +249,7 @@ class RecentExportsManager:
             history = []
             if os.path.exists(Config.RECENT_EXPORTS_FILE):
                 try:
-                    with open(Config.RECENT_EXPORTS_FILE, 'r') as f:
-                        history = json.load(f)
+                    history = read_json(Config.RECENT_EXPORTS_FILE)
                 except Exception:
                     history = []
 
@@ -284,8 +265,7 @@ class RecentExportsManager:
             history.insert(0, export_data)
             history = history[:20]
 
-            with open(Config.RECENT_EXPORTS_FILE, 'w') as f:
-                json.dump(history, f, indent=2)
+            write_json(Config.RECENT_EXPORTS_FILE, history)
 
         except Exception as e:
             logger.warning("Error saving export history", e)
@@ -294,8 +274,7 @@ class RecentExportsManager:
     def get_recent_exports():
         try:
             if os.path.exists(Config.RECENT_EXPORTS_FILE):
-                with open(Config.RECENT_EXPORTS_FILE, 'r') as f:
-                    return json.load(f)
+                return read_json(Config.RECENT_EXPORTS_FILE)
         except Exception:
             log_swallowed(_LOG, u'get_recent_exports')
         return []

@@ -11,11 +11,11 @@ Provides:
 """
 import os
 import sys
-import json
 
 from pyrevit.forms import WPFWindow
 import System.Windows
 
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.theme import ThemeManager
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
@@ -395,17 +395,15 @@ class NOSAWindow(WPFWindow):
     def SaveConfig(self, data):
         """Persist dict to plugin config file."""
         try:
-            with open(self._config_file, 'w') as f:
-                json.dump(data, f, indent=2)
-        except (OSError, IOError, TypeError) as e:
+            write_json(self._config_file, data)
+        except (OSError, IOError, TypeError, ValueError) as e:
             logger.debug("NOSAWindow.SaveConfig ({}): {}".format(self._plugin_key, e))
 
     def LoadConfig(self):
         """Load plugin config dict; returns {} on any error."""
         try:
             if os.path.exists(self._config_file):
-                with open(self._config_file, 'r') as f:
-                    return json.load(f)
+                return read_json(self._config_file)
         except Exception as e:
             logger.debug("NOSAWindow.LoadConfig ({}): {}".format(self._plugin_key, e))
         return {}

@@ -4,9 +4,9 @@ PilecapLoadChecker Logic — rule-based geometric consistency checks for pilecap
 Supports phase filters, element-type selection, and editable rules (JSON-persisted).
 """
 import math
-import json
 import os
 from Autodesk.Revit import DB
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils import geometry as _geometry
 from nosa_utils import unit_conversion as _uc10
@@ -34,8 +34,7 @@ def load_rules():
     """Load rules from JSON, falling back to defaults for missing keys."""
     try:
         if os.path.exists(_RULES_FILE):
-            with open(_RULES_FILE, 'r') as f:
-                data = json.load(f)
+            data = read_json(_RULES_FILE)
             rules = dict(_DEFAULT_RULES)
             rules.update({k: v for k, v in data.items() if k in _DEFAULT_RULES})
             return rules
@@ -47,10 +46,10 @@ def load_rules():
 def save_rules(rules):
     """Persist rules dict to JSON. Returns True on success."""
     try:
-        with open(_RULES_FILE, 'w') as f:
-            json.dump(rules, f, indent=2)
+        write_json(_RULES_FILE, rules)
         return True
     except Exception:
+        log_swallowed(_LOG, u'save_rules')
         return False
 
 

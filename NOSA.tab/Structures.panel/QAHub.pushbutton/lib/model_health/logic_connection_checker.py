@@ -130,7 +130,8 @@ def check_beam_joins(doc):
     return issues
 
 # ── Custom rules engine ───────────────────────────────────────────────────────
-import io, json, os
+import os
+from nosa_utils.json_io import read_json, write_json
 
 _RULES_DIR  = os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'NOSA_Configs')
 _RULES_FILE = os.path.join(_RULES_DIR, 'connection_checker_rules.json')
@@ -145,21 +146,14 @@ def load_custom_rules():
     """Return list of custom rule dicts."""
     try:
         if os.path.isfile(_RULES_FILE):
-            with io.open(_RULES_FILE, encoding='utf-8') as f:
-                return json.load(f)
+            return read_json(_RULES_FILE)
     except Exception:
         log_swallowed(_LOG, u'load_custom_rules')
     return []
 
 
 def save_custom_rules(rules):
-    try:
-        os.makedirs(_RULES_DIR, exist_ok=True)
-    except TypeError:
-        if not os.path.isdir(_RULES_DIR):
-            os.makedirs(_RULES_DIR)
-    with io.open(_RULES_FILE, 'w', encoding='utf-8') as f:
-        json.dump(rules, f, indent=2, ensure_ascii=False)
+    write_json(_RULES_FILE, rules)
 
 
 def _bic_for_cat(cat_label):

@@ -1,36 +1,12 @@
 # -*- coding: utf-8 -*-
 """'Done' marks for clashes, kept in a small JSON file next to the report (shared with the team)."""
 import datetime
-import io
-import json
 import os
+
+from nosa_utils.json_io import read_json, write_json
 
 _SUFFIX = u'.clashreview.json'
 _VERSION = 2
-
-
-def _json_safe(value):
-    """IronPython 2.7 returns non-ASCII Windows text (user names, paths) that json cannot encode."""
-    try:
-        json.dumps(value)
-        return value
-    except UnicodeDecodeError:
-        return value.encode('utf-8')
-
-
-def _deep_safe(value):
-    """Make every string in a loaded structure serialisable again (text re-read from disk breaks IronPython 2.7)."""
-    if isinstance(value, dict):
-        return dict((_deep_safe(k), _deep_safe(v)) for k, v in value.items())
-    if isinstance(value, (list, tuple)):
-        return [_deep_safe(v) for v in value]
-    if isinstance(value, (type(u''), bytes)):
-        return _json_safe(value)
-    return value
-
-
-def _text(value):
-    return value if isinstance(value, type(u'')) else value.decode('ascii', 'replace')
 
 
 class ReviewStore(object):
@@ -115,8 +91,7 @@ class ReviewStore(object):
         for candidate in (self.path, self.fallback_path):
             if candidate and os.path.isfile(candidate):
                 try:
-                    with io.open(candidate, 'r', encoding='utf-8') as fh:
-                        data = json.load(fh)
+                    data = read_json(candidate)
                     self._marks = dict(data.get('done', {}))
                     self._notes = dict(data.get('notes', {}))
                     return
@@ -126,17 +101,8 @@ class ReviewStore(object):
         self._notes = {}
 
     def _write(self, path):
-        folder = os.path.dirname(path)
-        if folder and not os.path.isdir(folder):
-            os.makedirs(folder)
-        payload = _deep_safe({u'version': _VERSION, u'done': self._marks, u'notes': self._notes})
-        text = json.dumps(payload, indent=1, sort_keys=True)
-        tmp = path + u'.tmp'
-        with io.open(tmp, 'w', encoding='utf-8') as fh:
-            fh.write(_text(text))
-        if os.path.isfile(path):
-            os.remove(path)
-        os.rename(tmp, path)
+        payload = {u'version': _VERSION, u'done': self._marks, u'notes': self._notes}
+        write_json(path, payload, indent=1, sort_keys=True)
 
     def _save(self):
         try:

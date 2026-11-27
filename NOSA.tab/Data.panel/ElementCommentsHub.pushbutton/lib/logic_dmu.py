@@ -26,8 +26,6 @@ Execute() call so UI toggles take effect immediately, matching the Pile
 Live Coordinates DMU pattern (logic_dmu.py under PileMaster).
 """
 import os
-import io
-import json
 import sys
 
 import System
@@ -38,6 +36,7 @@ from nosa_utils.dmu_lifecycle import (
     unregister as _lifecycle_unregister,
     COMMENTS_GUID_STR,
 )
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'elementcommentshub'
 
@@ -162,8 +161,7 @@ def _sync_element_comment(doc, elc_logic, el, cat_key, fam_name, type_name):
 def read_config():
     try:
         if os.path.exists(_CFG_PATH):
-            with io.open(_CFG_PATH, encoding='utf-8') as f:
-                data = json.load(f)
+            data = read_json(_CFG_PATH)
             cfg = dict(_DEFAULTS)
             cfg.update(data)
             return cfg
@@ -174,11 +172,7 @@ def read_config():
 
 def write_config(cfg):
     try:
-        d = os.path.dirname(_CFG_PATH)
-        if not os.path.exists(d):
-            os.makedirs(d)
-        with io.open(_CFG_PATH, 'w', encoding='utf-8') as f:
-            json.dump(cfg, f, indent=2)
+        write_json(_CFG_PATH, cfg)
     except Exception:
         log_swallowed(_LOG, u'write_config')
 

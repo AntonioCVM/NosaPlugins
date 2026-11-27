@@ -7,10 +7,10 @@ bars are optional. Records are JSON files under NOSA_Configs/rc_register/<model>
 """
 from __future__ import absolute_import, division, print_function, unicode_literals
 
-import io
-import json
 import os
 import re
+
+from nosa_utils.json_io import read_json, write_json
 
 FIELDS = (u'mark', u'size', u'shape', u'length', u'count')
 LABELS = {u'mark': u'mark', u'size': u'size', u'shape': u'shape', u'length': u'length', u'count': u'number'}
@@ -61,10 +61,7 @@ def folder(model, drawing, root=None):
 
 def save(model, drawing, revision, record, root=None):
     path = folder(model, drawing, root)
-    if not os.path.isdir(path):
-        os.makedirs(path)
-    with io.open(os.path.join(path, _safe(revision) + u'.json'), 'w', encoding='utf-8') as f:
-        f.write(json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True))
+    write_json(os.path.join(path, _safe(revision) + u'.json'), record, indent=1, sort_keys=True)
 
 
 def last(model, drawing, before=None, root=None):
@@ -77,8 +74,7 @@ def last(model, drawing, before=None, root=None):
     revs = [f[:-5] for f in sorted(files, key=lambda f: (os.path.getmtime(os.path.join(path, f)), f))]
     if not revs:
         return None, {}
-    with io.open(os.path.join(path, revs[-1] + u'.json'), encoding='utf-8') as f:
-        return revs[-1], json.loads(f.read())
+    return revs[-1], read_json(os.path.join(path, revs[-1] + u'.json'))
 
 
 # ---------------------------------------------------------------------------------------------------------------

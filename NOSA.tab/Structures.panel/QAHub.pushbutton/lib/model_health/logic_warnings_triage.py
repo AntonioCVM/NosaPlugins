@@ -4,11 +4,11 @@ WarningsTriage Logic — Classify Revit model warnings by structural impact.
 Uses warning_rules.json to map descriptions to severity + action.
 """
 import os
-import json
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.json_io import read_json
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'ModelHealthHub/warnings_triage'
 _RULES_FILE = os.path.join(os.path.dirname(__file__), 'warning_rules.json')
@@ -19,8 +19,7 @@ _RULES_FILE = os.path.join(os.path.dirname(__file__), 'warning_rules.json')
 def load_warning_rules():
     try:
         if os.path.exists(_RULES_FILE):
-            with open(_RULES_FILE, 'r') as f:
-                return json.load(f)
+            return read_json(_RULES_FILE)
     except Exception:
         log_swallowed(_LOG, u'load_warning_rules')
     return {"rules": [], "default_severity": "Low",

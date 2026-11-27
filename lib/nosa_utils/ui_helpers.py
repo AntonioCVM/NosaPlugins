@@ -6,7 +6,7 @@ Provides common user interface functions and helpers.
 
 from pyrevit import forms, script
 import os
-import json
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.ui_helpers'
 
@@ -208,10 +208,10 @@ class ConfigHelper:
             bool: True if successful
         """
         try:
-            with open(self.config_file, 'w') as f:
-                json.dump(config_dict, f, indent=2)
+            write_json(self.config_file, config_dict)
             return True
         except Exception:
+            log_swallowed(_LOG, u'ConfigHelper.save')
             return False
     
     def load(self, defaults=None):
@@ -229,8 +229,7 @@ class ConfigHelper:
         
         try:
             if os.path.exists(self.config_file):
-                with open(self.config_file, 'r') as f:
-                    return json.load(f)
+                return read_json(self.config_file)
         except Exception:
             log_swallowed(_LOG, u'ConfigHelper.load')
         

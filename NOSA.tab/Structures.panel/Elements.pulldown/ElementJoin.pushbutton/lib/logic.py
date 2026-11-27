@@ -1,7 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
 """Element Join logic: priority-aware join, unjoin and swap, with a preview and per-pair rollback."""
-import io
-import json
 import os
 import sys
 
@@ -12,6 +10,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils.bootstrap import load_module
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import solids as _solids
@@ -50,8 +49,7 @@ def _joinable_bics():
 def _read_config():
     try:
         if os.path.exists(_CONFIG_FILE):
-            with io.open(_CONFIG_FILE, 'r', encoding='utf-8') as f:
-                return json.loads(f.read())
+            return read_json(_CONFIG_FILE)
     except Exception:
         log_swallowed(_LOG, u'read_config')
     return {}
@@ -66,15 +64,9 @@ def load_priority():
 
 def save_priority(priority_list):
     try:
-        if not os.path.exists(_CONFIGS_ROOT):
-            os.makedirs(_CONFIGS_ROOT)
         data = _read_config()
         data['priority'] = list(priority_list)
-        text = json.dumps(data, indent=2)
-        if isinstance(text, bytes):
-            text = text.decode('utf-8')
-        with io.open(_CONFIG_FILE, 'w', encoding='utf-8') as f:
-            f.write(text)
+        write_json(_CONFIG_FILE, data)
     except Exception:
         log_swallowed(_LOG, u'save_priority')
 

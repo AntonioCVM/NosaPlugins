@@ -10,10 +10,10 @@ Usage in any plugin:
 """
 
 import os
-import json
 import datetime
 import traceback
 import sys
+from nosa_utils.json_io import read_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.error_registry'
 
@@ -190,10 +190,9 @@ class ErrorRegistry:
         """Load extra entries from known_errors.json if present."""
         try:
             if os.path.exists(_REGISTRY_FILE):
-                with open(_REGISTRY_FILE, 'r') as f:
-                    extra = json.load(f)
-                    if isinstance(extra, list):
-                        self._catalogue.extend(extra)
+                extra = read_json(_REGISTRY_FILE)
+                if isinstance(extra, list):
+                    self._catalogue.extend(extra)
         except Exception:
             log_swallowed(_LOG, u'_load_custom')
 

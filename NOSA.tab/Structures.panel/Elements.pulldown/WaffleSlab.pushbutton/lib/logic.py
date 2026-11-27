@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
-import json
 import traceback
 
 from Autodesk.Revit import DB
@@ -18,6 +17,7 @@ if _ext_lib not in sys.path:
     sys.path.insert(0, _ext_lib)
 
 from nosa_utils import geometry
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
@@ -38,11 +38,9 @@ DEFAULT_CONFIG = {
 def load_config(output):
     try:
         if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, 'r') as f:
-                saved = json.load(f)
-                result = DEFAULT_CONFIG.copy()
-                result.update(saved)
-                return result
+            result = DEFAULT_CONFIG.copy()
+            result.update(read_json(CONFIG_PATH))
+            return result
     except (IOError, OSError, ValueError) as ex:
         output.print_md("⚠ Could not read config file, using defaults: {}".format(str(ex)))
     return DEFAULT_CONFIG.copy()
@@ -50,8 +48,7 @@ def load_config(output):
 
 def save_config(config, output):
     try:
-        with open(CONFIG_PATH, 'w') as f:
-            json.dump(config, f, indent=2)
+        write_json(CONFIG_PATH, config)
     except (IOError, OSError, TypeError, ValueError) as ex:
         output.print_md("⚠ Could not save config: {}".format(str(ex)))
 

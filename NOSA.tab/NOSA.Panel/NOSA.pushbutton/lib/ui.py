@@ -246,13 +246,12 @@ class NOSADashboardWindow(NOSAWindow):
         _dmu_active = False
         _dmu_detail = 'live_coords.json not found (open PileMaster first)'
         try:
-            import json as _json
+            from nosa_utils.json_io import read_json
             _cfg = os.path.join(os.getenv('APPDATA', ''),
                                 'pyRevit', 'Extensions', 'NOSA.extension',
                                 'NOSA_Configs', 'live_coords.json')
             if os.path.exists(_cfg):
-                with open(_cfg, 'r') as _f:
-                    _dmu_active = _json.load(_f).get('active', False)
+                _dmu_active = read_json(_cfg).get('active', False)
                 _dmu_detail = 'active={} (live_coords.json)'.format(_dmu_active)
         except Exception:
             _dmu_detail = 'error reading live_coords.json'

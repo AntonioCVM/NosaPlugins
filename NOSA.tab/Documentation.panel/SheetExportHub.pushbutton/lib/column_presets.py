@@ -11,11 +11,11 @@ with a subset of parameters is how a user builds a smaller/custom column
 set without touching a built-in one.
 """
 import os
-import json
 import datetime
 
 from config import Config
 from nosa_utils import sheet_protocol as _sp
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.logging import Logger
 _LOG = u'SheetExportHub/column_presets'
@@ -64,9 +64,7 @@ class ColumnPresetManager(object):
         try:
             filepath = os.path.join(Config.COLUMN_PRESETS_DIR, "{}.json".format(name))
             if os.path.exists(filepath):
-                with open(filepath, 'r') as f:
-                    data = json.load(f)
-                    return list(data.get('columns', []))
+                return list(read_json(filepath).get('columns', []))
         except Exception as e:
             logger.error("Error loading column preset '{}'".format(name), e)
         return None
@@ -83,8 +81,7 @@ class ColumnPresetManager(object):
                 'columns': list(columns),
                 'created': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             }
-            with open(filepath, 'w') as f:
-                json.dump(data, f, indent=2)
+            write_json(filepath, data)
             return True
         except Exception as e:
             logger.error("Error saving column preset '{}'".format(name), e)

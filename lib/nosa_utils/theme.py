@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import os
-import json
 import clr
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.theme'
 
@@ -48,9 +48,7 @@ class ThemeManager:
         try:
             target_file = config_file if config_file else ThemeManager._get_default_config_file()
             if os.path.exists(target_file):
-                with open(target_file, 'r') as f:
-                    data = json.load(f)
-                    return data.get('dark_mode', False)
+                return read_json(target_file).get('dark_mode', False)
         except Exception:
             log_swallowed(_LOG, u'load_theme')
         return False
@@ -59,12 +57,7 @@ class ThemeManager:
     def save_theme(dark_mode, config_file=None):
         try:
             target_file = config_file if config_file else ThemeManager._get_default_config_file()
-            directory = os.path.dirname(target_file)
-            if not os.path.exists(directory):
-                os.makedirs(directory)
-                
-            with open(target_file, 'w') as f:
-                json.dump({'dark_mode': dark_mode}, f)
+            write_json(target_file, {'dark_mode': dark_mode})
         except Exception:
             log_swallowed(_LOG, u'save_theme')
     

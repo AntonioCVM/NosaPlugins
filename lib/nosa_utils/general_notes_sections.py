@@ -8,6 +8,8 @@ from __future__ import absolute_import, division, print_function, unicode_litera
 import json
 import re
 
+from nosa_utils import json_io
+
 STATE_PARAM = u'NOSA_GN_Sections'
 COLUMN_TOLERANCE_MM = 25.0      # headings of one column
 ITEM_LEFT_TOLERANCE_MM = 5.0    # an item may start this much left of its column's heading
@@ -120,7 +122,7 @@ def dump_state(hidden, shift, members=None, geometry=None):
         data[u'members'] = dict((k, sorted(v)) for k, v in members.items() if k in keep and v)
     if geometry:
         data[u'geometry'] = dict((k, [round(x, 3) for x in v]) for k, v in geometry.items() if k in hidden)
-    return json.dumps(data, sort_keys=True)
+    return json_io.dumps(data, indent=None, sort_keys=True)
 
 
 def home_layout(headings, items, state):

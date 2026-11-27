@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import datetime
 import io
-import json
 import os
 import re
 import shutil
@@ -66,15 +65,6 @@ _ALL_CATEGORIES = u'All categories'
 _ALL_MODELS = u'All models'
 _REVIEW_ALL, _REVIEW_OPEN, _REVIEW_DONE = u'All', u'Open', u'Done'
 _UNASSIGNED = u'(unassigned)'
-
-
-def _json_text(value):
-    """JSON-safe text: IronPython 2.7 returns non-ASCII paths (a profile with an accent) json cannot encode."""
-    try:
-        json.dumps(value)
-        return value
-    except UnicodeDecodeError:
-        return value.encode('utf-8')
 
 
 def _brush(rgb):
@@ -294,7 +284,7 @@ class ClashViewerWindow(NOSAWindow):
     def _save_options(self):
         cfg = self.LoadConfig()
         cfg.update({
-            'last_file': _json_text(self.report.path) if self.report else cfg.get('last_file', u''),
+            'last_file': self.report.path if self.report else cfg.get('last_file', u''),
             'statuses': [n for n, c in self._status_checks().items() if c.IsChecked],
             'test': self._combo_value(self.CboTest, _ALL_TESTS),
             'assigned': self._combo_value(self.CboAssigned, _ALL_PEOPLE),
@@ -411,7 +401,7 @@ class ClashViewerWindow(NOSAWindow):
         self._fill_filters()
         self._rebuild_tree()
         cfg = self.LoadConfig()
-        cfg['last_file'] = _json_text(path)
+        cfg['last_file'] = path
         self.SaveConfig(cfg)
 
     def _fill_summary(self):

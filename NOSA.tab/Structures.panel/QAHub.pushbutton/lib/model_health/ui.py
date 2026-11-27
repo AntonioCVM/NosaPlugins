@@ -19,6 +19,7 @@ from nosa_utils.base_window import NOSAWindow
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.logging import Logger
 from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.json_io import read_json, write_json
 _LOG = u'ModelHealthHub/ui'
 
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -828,9 +829,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         path = forms.pick_file(file_ext='json')
         if not path: return
         try:
-            import json as _json
-            with io.open(path, encoding='utf-8') as f:
-                imported = _json.load(f)
+            imported = read_json(path)
             self._cc_custom_rules = imported
             self._cc_refresh_rules_list()
             forms.alert(u'Imported {} rule(s).'.format(len(imported)))
@@ -841,9 +840,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         path = forms.save_file(file_ext='json')
         if not path: return
         try:
-            import json as _json
-            with io.open(path, 'w', encoding='utf-8') as f:
-                _json.dump(self._cc_custom_rules, f, indent=2, ensure_ascii=False)
+            write_json(path, self._cc_custom_rules)
             forms.alert(u'Exported to:\n{}'.format(path))
         except Exception as e:
             forms.alert(u'Export failed: {}'.format(e))
