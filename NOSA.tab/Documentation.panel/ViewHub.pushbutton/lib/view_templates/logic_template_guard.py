@@ -67,6 +67,7 @@ def _view_type_name(view):
     try:
         return str(view.ViewType).replace('ViewType.', '')
     except Exception:
+        log_swallowed(_LOG, u'_view_type_name')
         return 'Unknown'
 
 
@@ -96,6 +97,7 @@ def _get_scale(view):
         if p: return p.AsInteger()
         return view.Scale
     except Exception:
+        log_swallowed(_LOG, u'_get_scale')
         return None
 
 
@@ -104,6 +106,7 @@ def _detail_level_name(view):
         dl = view.DetailLevel
         return str(dl).split('.')[-1]  # 'Fine' / 'Medium' / 'Coarse'
     except Exception:
+        log_swallowed(_LOG, u'_detail_level_name')
         return None
 
 
@@ -120,6 +123,7 @@ def _has_manual_overrides(view):
                 log_swallowed(_LOG, u'_has_manual_overrides')
         return False
     except Exception:
+        log_swallowed(_LOG, u'_has_manual_overrides#2')
         return False
 
 
@@ -129,6 +133,7 @@ def _has_manual_overrides(view):
 
 def check_views_without_template(doc, rules):
     required_types = rules.get('required_view_types_with_template', [])
+    sheets = _sheet_numbers_by_view(doc)
     issues = []
     for v in _collect_views(doc):
         vtype = _view_type_name(v)
@@ -138,7 +143,7 @@ def check_views_without_template(doc, rules):
             if not has_view_template(v):
                 issues.append({
                     'id':    get_id_value(v.Id),
-                    'sheet': _sheet_for_view(doc, v),
+                    'sheet': _sheet_for_view(sheets, v),
                     'view':  v.Name,
                     'type':  vtype,
                     'rule':  'no_template',
@@ -151,13 +156,14 @@ def check_views_without_template(doc, rules):
 
 def check_wrong_scale(doc, rules):
     allowed = rules.get('allowed_scales', [])
+    sheets = _sheet_numbers_by_view(doc)
     issues = []
     for v in _collect_views(doc):
         scale = _get_scale(v)
         if scale and allowed and scale not in allowed:
             issues.append({
                 'id':    get_id_value(v.Id),
-                'sheet': _sheet_for_view(doc, v),
+                'sheet': _sheet_for_view(sheets, v),
                 'view':  v.Name,
                 'type':  _view_type_name(v),
                 'rule':  'wrong_scale',
@@ -196,13 +202,14 @@ def check_sheet_naming(doc, rules):
 def check_viewport_overrides(doc, rules):
     if not rules.get('flag_manual_overrides', True):
         return []
+    sheets = _sheet_numbers_by_view(doc)
     issues = []
     for v in _collect_views(doc):
         try:
             if _has_manual_overrides(v):
                 issues.append({
                     'id':    get_id_value(v.Id),
-                    'sheet': _sheet_for_view(doc, v),
+                    'sheet': _sheet_for_view(sheets, v),
                     'view':  v.Name,
                     'type':  _view_type_name(v),
                     'rule':  'manual_overrides',
@@ -216,24 +223,16 @@ def check_viewport_overrides(doc, rules):
 def check_crop_region(doc, rules):
     if not rules.get('require_crop_on_sheet_views', True):
         return []
+    sheets = _sheet_numbers_by_view(doc)
     issues = []
-    sheets = _collect_sheets(doc)
-    sheet_view_ids = set()
-    for s in sheets:
-        for vid in s.GetAllViewports():
-            try:
-                vp = doc.GetElement(vid)
-                sheet_view_ids.add(get_id_value(vp.ViewId))
-            except Exception:
-                log_swallowed(_LOG, u'check_crop_region')
     for v in _collect_views(doc):
-        if get_id_value(v.Id) not in sheet_view_ids:
+        if get_id_value(v.Id) not in sheets:
             continue
         try:
             if not v.CropBoxActive:
                 issues.append({
                     'id':    get_id_value(v.Id),
-                    'sheet': _sheet_for_view(doc, v),
+                    'sheet': _sheet_for_view(sheets, v),
                     'view':  v.Name,
                     'type':  _view_type_name(v),
                     'rule':  'crop_missing',
@@ -246,6 +245,7 @@ def check_crop_region(doc, rules):
 
 def check_detail_level(doc, rules):
     allowed_map = rules.get('allowed_detail_levels', {})
+    sheets = _sheet_numbers_by_view(doc)
     issues = []
     for v in _collect_views(doc):
         vtype = _view_type_name(v)
@@ -256,7 +256,7 @@ def check_detail_level(doc, rules):
         if dl and dl not in allowed:
             issues.append({
                 'id':    get_id_value(v.Id),
-                'sheet': _sheet_for_view(doc, v),
+                'sheet': _sheet_for_view(sheets, v),
                 'view':  v.Name,
                 'type':  vtype,
                 'rule':  'wrong_detail_level',
@@ -265,17 +265,21 @@ def check_detail_level(doc, rules):
     return issues
 
 
-def _sheet_for_view(doc, view):
-    """Return sheet number if this view is placed on a sheet, else '—'."""
-    try:
-        param = view.get_Parameter(DB.BuiltInParameter.VIEW_ASSOCIATED_SHEET)
-        if param:
-            sheet = doc.GetElement(param.AsElementId())
-            if sheet:
-                return sheet.SheetNumber
-    except Exception:
-        log_swallowed(_LOG, u'_sheet_for_view')
-    return '—'
+def _sheet_numbers_by_view(doc):
+    """{view id: number of the sheet the view is placed on}."""
+    numbers = {}
+    for sheet in _collect_sheets(doc):
+        try:
+            for view_id in sheet.GetAllPlacedViews():
+                numbers[get_id_value(view_id)] = sheet.SheetNumber
+        except Exception:
+            log_swallowed(_LOG, u'_sheet_numbers_by_view')
+    return numbers
+
+
+def _sheet_for_view(sheets, view):
+    """Sheet number of a placed view, else '—'."""
+    return sheets.get(get_id_value(view.Id), u'—')
 
 
 # ─────────────────────────────────────────────────

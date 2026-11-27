@@ -85,6 +85,7 @@ def _bbox_dims(el):
         h = abs(bb.Max.Z - bb.Min.Z) * _FT_TO_MM
         return {'w': w, 'd': d, 'h': h, 'bb': bb}
     except Exception:
+        log_swallowed(_LOG, u'_bbox_dims')
         return None
 
 
@@ -96,6 +97,7 @@ def _pile_diameter_mm(pile):
         dia = min(abs(bb.Max.X - bb.Min.X), abs(bb.Max.Y - bb.Min.Y)) * _FT_TO_MM
         return max(dia, 100.0)
     except Exception:
+        log_swallowed(_LOG, u'_pile_diameter_mm')
         return 300.0
 
 
@@ -146,6 +148,7 @@ def _piles_on_pilecap(pilecap, foundations):
                 result.append(p)
         return result
     except Exception:
+        log_swallowed(_LOG, u'_piles_on_pilecap')
         return []
 
 
@@ -192,6 +195,7 @@ def get_analytical_loads(doc, el):
     try:
         return _try()
     except Exception:
+        log_swallowed(_LOG, u'get_analytical_loads')
         return None
 
 
@@ -351,6 +355,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                     cap_name = getattr(el, 'Name', str(el.Id))
                 except Exception:
                     cap_name = str(el.Id)
+                    log_swallowed(_LOG, u'check_all_pilecaps#name')
                 loads      = get_analytical_loads(doc, el)
                 cap_kN     = rules.get('pile_bearing_capacity_kN', 2000.0)
                 N_kN       = loads['N']  if loads else None
@@ -385,6 +390,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                     el_name = getattr(el, 'Name', str(el.Id))
                 except Exception:
                     el_name = str(el.Id)
+                    log_swallowed(_LOG, u'check_all_pilecaps#name')
                 results.append({
                     'id': get_id_value(el.Id), 'name': el_name,
                     'pile_count': 0, 'issues': issues,
@@ -412,6 +418,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                     el_name = getattr(el, 'Name', str(el.Id))
                 except Exception:
                     el_name = str(el.Id)
+                    log_swallowed(_LOG, u'check_all_pilecaps#name')
                 results.append({
                     'id': get_id_value(el.Id), 'name': el_name,
                     'pile_count': 0, 'issues': issues,
@@ -447,8 +454,8 @@ def get_editable_params(doc, cap_id):
         # BuiltInParameter candidates (lengths stored in feet)
         bip_candidates = [
             ('Thickness',   DB.BuiltInParameter.STRUCTURAL_FOUNDATION_THICKNESS),
-            ('Width',       DB.BuiltInParameter.STRUCTURAL_BEAM_WIDTH_PARAM),
-            ('Depth',       DB.BuiltInParameter.STRUCTURAL_BEAM_DEPTH_PARAM),
+            ('Width',       DB.BuiltInParameter.STRUCTURAL_FOUNDATION_WIDTH),
+            ('Length',      DB.BuiltInParameter.STRUCTURAL_FOUNDATION_LENGTH),
         ]
         for label, bip in bip_candidates:
             try:

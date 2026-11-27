@@ -82,8 +82,26 @@ def get_sheets_with_status(doc, revision_id):
             has = target_id_val in rev_id_vals
         except Exception:
             has = False
+            log_swallowed(_LOG, u'get_sheets_with_status')
         results.append((sheet, has))
     return sorted(results, key=lambda x: x[0].SheetNumber or '')
+
+
+def _set_sheet_revision(sheet, revision_id, present):
+    """Add the revision to the sheet's own list, or drop it. True when the list changed."""
+    from System.Collections.Generic import List
+    target = get_id_value(revision_id)
+    current = list(sheet.GetAdditionalRevisionIds())
+    kept = [rid for rid in current if get_id_value(rid) != target]
+    if present == (len(kept) != len(current)):
+        return False
+    if present:
+        kept.append(revision_id)
+    ids = List[DB.ElementId]()
+    for rid in kept:
+        ids.Add(rid)
+    sheet.SetAdditionalRevisionIds(ids)
+    return True
 
 
 def add_revision_to_sheets(doc, revision_id, sheet_ids):
@@ -93,8 +111,7 @@ def add_revision_to_sheets(doc, revision_id, sheet_ids):
         for sid in sheet_ids:
             try:
                 sheet = doc.GetElement(sid)
-                if sheet:
-                    sheet.AddRevision(revision_id)
+                if sheet and _set_sheet_revision(sheet, revision_id, True):
                     count += 1
             except Exception:
                 log_swallowed(_LOG, u'add_revision_to_sheets')
@@ -108,8 +125,7 @@ def remove_revision_from_sheets(doc, revision_id, sheet_ids):
         for sid in sheet_ids:
             try:
                 sheet = doc.GetElement(sid)
-                if sheet:
-                    sheet.RemoveRevision(revision_id)
+                if sheet and _set_sheet_revision(sheet, revision_id, False):
                     count += 1
             except Exception:
                 log_swallowed(_LOG, u'remove_revision_from_sheets')
@@ -140,6 +156,7 @@ def auto_assign_by_prefix(doc, revision_id, prefix):
                 to_add.append(sheet.Id)
         except Exception:
             to_add.append(sheet.Id)
+            log_swallowed(_LOG, u'auto_assign_by_prefix')
 
     if to_add:
         add_revision_to_sheets(doc, revision_id, to_add)
@@ -293,6 +310,7 @@ def _param_value(el, bip):
             el2 = p.Element.Document.GetElement(eid)
             return el2.Name if el2 and hasattr(el2, 'Name') else get_id_value(eid)
     except Exception:
+        log_swallowed(_LOG, u'_param_value')
         return None
 
 

@@ -87,6 +87,7 @@ def pile_type_section(doc, type_id):
             if p.StorageType == DB.StorageType.Double and p.Definition.GetDataType() == DB.SpecTypeId.Length:
                 lengths[p.Definition.Name] = p.AsDouble() / _MM_TO_FT
         except Exception:
+            log_swallowed(_LOG, u'pile_type_section')
             continue
     return pile_section(getattr(sym, 'FamilyName', u''), lengths)
 
@@ -136,42 +137,26 @@ def _create_cap_slab_rect(doc, cx, cy, cz, width_mm, height_mm, cap_type_id, lev
     half_h = height_mm * _MM_TO_FT / 2.0
     p = [DB.XYZ(cx + sx * half_w, cy + sy * half_h, cz)
          for sx, sy in [(-1,-1),(1,-1),(1,1),(-1,1)]]
-    level    = doc.GetElement(level_id)
-    cap_type = doc.GetElement(cap_type_id)
-    try:
-        from System.Collections.Generic import List as _L
-        loop = DB.CurveLoop()
-        for i in range(4):
-            loop.Append(DB.Line.CreateBound(p[i], p[(i+1)%4]))
-        loops = _L[DB.CurveLoop]()
-        loops.Add(loop)
-        return DB.Floor.Create(doc, loops, cap_type_id, level_id)
-    except Exception:
-        arr = DB.CurveArray()
-        for i in range(4):
-            arr.Append(DB.Line.CreateBound(p[i], p[(i+1)%4]))
-        return doc.Create.NewFloor(arr, cap_type, level, True)
+    from System.Collections.Generic import List as _L
+    loop = DB.CurveLoop()
+    for i in range(4):
+        loop.Append(DB.Line.CreateBound(p[i], p[(i+1)%4]))
+    loops = _L[DB.CurveLoop]()
+    loops.Add(loop)
+    return DB.Floor.Create(doc, loops, cap_type_id, level_id)
 
 
 def _create_cap_slab_polygon(doc, pts_mm, cx, cy, cz, cap_type_id, level_id):
     """Create a cap slab from an arbitrary CCW polygon (list of (x_mm, y_mm))."""
-    level    = doc.GetElement(level_id)
-    cap_type = doc.GetElement(cap_type_id)
+    from System.Collections.Generic import List as _L
     verts = [DB.XYZ(cx + x * _MM_TO_FT, cy + y * _MM_TO_FT, cz) for x, y in pts_mm]
     n = len(verts)
-    try:
-        from System.Collections.Generic import List as _L
-        loop = DB.CurveLoop()
-        for i in range(n):
-            loop.Append(DB.Line.CreateBound(verts[i], verts[(i+1) % n]))
-        loops = _L[DB.CurveLoop]()
-        loops.Add(loop)
-        return DB.Floor.Create(doc, loops, cap_type_id, level_id)
-    except Exception:
-        arr = DB.CurveArray()
-        for i in range(n):
-            arr.Append(DB.Line.CreateBound(verts[i], verts[(i+1) % n]))
-        return doc.Create.NewFloor(arr, cap_type, level, True)
+    loop = DB.CurveLoop()
+    for i in range(n):
+        loop.Append(DB.Line.CreateBound(verts[i], verts[(i+1) % n]))
+    loops = _L[DB.CurveLoop]()
+    loops.Add(loop)
+    return DB.Floor.Create(doc, loops, cap_type_id, level_id)
 
 
 def _group_pilecap_elements(doc, element_ids, group_name):
@@ -198,6 +183,7 @@ def _group_pilecap_elements(doc, element_ids, group_name):
             log_swallowed(_LOG, u'_group_pilecap_elements')
         return group
     except Exception:
+        log_swallowed(_LOG, u'_group_pilecap_elements#group')
         return None
 
 
@@ -212,6 +198,7 @@ def _create_pile(doc, cx, cy, cz, pile_type_id, level_id):
         from Autodesk.Revit.DB.Structure import StructuralType
         return doc.Create.NewFamilyInstance(pt, symbol, level, StructuralType.Footing)
     except Exception:
+        log_swallowed(_LOG, u'_create_pile')
         return doc.Create.NewFamilyInstance(pt, symbol, level,
                                             DB.Structure.StructuralType.Footing)
 
@@ -267,6 +254,7 @@ def _floor_thickness_mm(doc, floor_type_id):
                    if cs.GetLayerFunction(i) == DB.MaterialFunctionAssignment.Structure)
         return (core or cs.GetWidth()) / _MM_TO_FT
     except Exception:
+        log_swallowed(_LOG, u'_floor_thickness_mm')
         p = ft.get_Parameter(DB.BuiltInParameter.FLOOR_ATTR_DEFAULT_THICKNESS_PARAM) if ft else None
         return p.AsDouble() / _MM_TO_FT if p is not None else 900.0
 

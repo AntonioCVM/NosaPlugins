@@ -92,49 +92,16 @@ class SheetLogic:
                 # Instance Binding
                 binding = app.Create.NewInstanceBinding(cats)
                 
-                # Determine Parameter Type (Revit 2022+ support)
-                # Revit 2022 removed ParameterType.YesNo in favor of SpecTypeId.Boolean.YesNo
-                use_spec_type_id = False
-                try:
-                    # check if ExternalDefinitionCreationOptions accepts SpecTypeId (2 arguments, 2nd is ForgeTypeId)
-                    # or check if we are in 2022+
-                    # A safe check:
-                    try:
-                        ptype = DB.SpecTypeId.Boolean.YesNo
-                        use_spec_type_id = True
-                    except AttributeError:
-                        # Pre-2022
-                        ptype = DB.ParameterType.YesNo
-                except Exception:
-                     # Fallback
-                     ptype = DB.ParameterType.YesNo
-
                 for name in missing:
                     # Check if def exists in group to avoid cleanup errors
                     defn = grp.Definitions.get_Item(name)
                     if not defn:
-                        # Create generic options
-                        if use_spec_type_id:
-                             opt = DB.ExternalDefinitionCreationOptions(name, ptype)
-                        else:
-                             opt = DB.ExternalDefinitionCreationOptions(name, ptype)
-                        
+                        opt = DB.ExternalDefinitionCreationOptions(name, DB.SpecTypeId.Boolean.YesNo)
                         defn = grp.Definitions.Create(opt)
                     
                     # Bind
                     if not self.doc.ParameterBindings.Contains(defn):
-                        # Revit 2024+ check for GroupTypeId
-                        try:
-                            # Revit 2024+ uses GroupTypeId
-                            # Try to get GroupTypeId.Visibility
-                            # Note: GroupTypeId is a static class with static properties in 2024+
-                            # But sometimes accessible via DB.GroupTypeId
-                            group_id = DB.GroupTypeId.Visibility
-                        except AttributeError:
-                            # Pre-2024
-                            group_id = DB.BuiltInParameterGroup.PG_VISIBILITY
-                            
-                        self.doc.ParameterBindings.Insert(defn, binding, group_id)
+                        self.doc.ParameterBindings.Insert(defn, binding, DB.GroupTypeId.Visibility)
                     
         except Exception as e:
             return 0, str(e)
@@ -188,9 +155,7 @@ class SheetLogic:
                          try:
                              idef = p.Definition
                              if isinstance(idef, DB.InternalDefinition):
-                                 # Checking GetAllowVaryBetweenGroups can sometimes throw if not applicable, 
-                                 # but setting it logic is safer.
-                                 if not idef.GetAllowVaryBetweenGroups(self.doc):
+                                 if not idef.VariesAcrossGroups:
                                      idef.SetAllowVaryBetweenGroups(self.doc, True)
                          except Exception as e:
                              # print("Could not set vary by group for {}: {}".format(pname, e))

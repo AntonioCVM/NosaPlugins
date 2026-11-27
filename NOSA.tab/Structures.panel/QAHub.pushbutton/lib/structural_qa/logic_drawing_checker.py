@@ -7,7 +7,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.collectors import has_view_template, placed_view_ids
-from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.revit_helpers import element_id_from_int, get_id_value
 _LOG = u'StructuralQA/drawing_checker'
 
 def _struct_cats():
@@ -119,7 +119,8 @@ def check_untagged_structural(doc, active_view=None):
                 .ToElements())
         for t in tags:
             try:
-                tag_ids.add(t.TaggedLocalElementId)
+                for tagged_id in t.GetTaggedLocalElementIds():
+                    tag_ids.add(get_id_value(tagged_id))
             except Exception:
                 log_swallowed(_LOG, u'check_untagged_structural')
     except Exception:
@@ -134,7 +135,7 @@ def check_untagged_structural(doc, active_view=None):
                    .ToElements())
             for el in col:
                 try:
-                    if el.Id not in tag_ids:
+                    if get_id_value(el.Id) not in tag_ids:
                         name = getattr(el, 'Name', None) or u'id:{}'.format(el.Id)
                         issues.append(name)
                 except Exception:
@@ -225,6 +226,7 @@ def _templateguard_checks(doc):
     try:
         rules = tg.load_rules()
     except Exception:
+        log_swallowed(_LOG, u'_templateguard_checks#rules')
         return []
     labels = {
         'wrong_scale':        u'Non-standard scales (Template Guard rules)',
@@ -245,6 +247,7 @@ def _templateguard_checks(doc):
         try:
             issues = checkers[key](doc, rules)
         except Exception:
+            log_swallowed(_LOG, u'_templateguard_checks#' + key)
             continue
         details = []
         for iss in issues[:50]:

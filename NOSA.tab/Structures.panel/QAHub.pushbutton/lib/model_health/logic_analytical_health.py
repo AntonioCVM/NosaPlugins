@@ -83,6 +83,7 @@ def _type_label(el):
         }
         return m.get(cat_id, 'Element')
     except Exception:
+        log_swallowed(_LOG, u'_type_label')
         return 'Element'
 
 
@@ -103,10 +104,10 @@ def check_analytical_disabled(doc):
     for bic in _struct_bics():
         for el in _collect_bic(doc, bic):
             try:
-                # STRUCTURAL_ANALYTICAL_MODEL_ENABLED = 1 (enabled), 0 (disabled)
+                # "Enable Analytical Model": 1 enabled, 0 disabled; absent counts as enabled
                 enabled = _param_int(
                     el,
-                    DB.BuiltInParameter.STRUCTURAL_ANALYTICAL_MODEL_ENABLED,
+                    DB.BuiltInParameter.STRUCTURAL_ANALYTICAL_MODEL,
                     default=1,
                 )
                 if enabled == 0:
@@ -156,8 +157,8 @@ def check_unsupported_columns(doc):
             anal = None
             try:
                 anal = col.GetAnalyticalModel()
-            except Exception:  # nosa-lint: disable=NOSA006 - GetAnalyticalModel() was removed in Revit 2023+; fails by design on 2024-2027
-                pass
+            except Exception:  # GetAnalyticalModel() does not exist on 2024-2027
+                log_swallowed(_LOG, u'GetAnalyticalModel')
 
             if anal is not None:
                 try:
@@ -217,6 +218,7 @@ def check_structural_warnings(doc):
     try:
         warnings = list(doc.GetWarnings())
     except Exception:
+        log_swallowed(_LOG, u'check_structural_warnings#read')
         return rows
 
     bic_ints = _bic_ints()
@@ -300,8 +302,8 @@ def check_beam_connectivity(doc):
             anal = None
             try:
                 anal = beam.GetAnalyticalModel()
-            except Exception:  # nosa-lint: disable=NOSA006 - GetAnalyticalModel() was removed in Revit 2023+; fails by design on 2024-2027
-                pass
+            except Exception:  # GetAnalyticalModel() does not exist on 2024-2027
+                log_swallowed(_LOG, u'GetAnalyticalModel')
 
             if anal is None:
                 continue

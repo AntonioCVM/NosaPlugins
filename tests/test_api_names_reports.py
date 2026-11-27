@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Reports that came out empty because they asked the API for names that do not exist (B1-B5)."""
+"""Tools that did nothing because they asked the API for names that do not exist (B1-B14)."""
 import os
 import sys
 
@@ -7,6 +7,12 @@ import pytest
 
 _ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(_ROOT, 'lib'))
+
+
+def _button(*parts):
+    return os.path.join(_ROOT, 'NOSA.tab', *parts)
+
+
 _SCHEDULE_LIB = os.path.join(_ROOT, 'NOSA.tab', 'Structures.panel', 'Quantities.pulldown',
                              'StructuralSchedulePro.pushbutton', 'lib')
 _QA_LIB = os.path.join(_ROOT, 'NOSA.tab', 'Structures.panel', 'QAHub.pushbutton', 'lib')
@@ -21,6 +27,25 @@ with revit_stubs.permissive_imports():
     cover = revit_stubs.load_module('names_cover', os.path.join(_QA_LIB, 'model_health', 'logic_cover_compliance.py'))
     impact = revit_stubs.load_module('names_impact', os.path.join(_QA_LIB, 'structural_qa', 'logic_schedule_impact.py'))
     auditor = revit_stubs.load_module('names_auditor', os.path.join(_HUB_LIB, 'logic_rebar_auditor.py'))
+    connections = revit_stubs.load_module('names_connections', os.path.join(
+        _QA_LIB, 'model_health', 'logic_connection_checker.py'))
+    analytical = revit_stubs.load_module('names_analytical', os.path.join(
+        _QA_LIB, 'model_health', 'logic_analytical_health.py'))
+    drawing = revit_stubs.load_module('names_drawing', os.path.join(
+        _QA_LIB, 'structural_qa', 'logic_drawing_checker.py'))
+    loads = revit_stubs.load_module('names_loads', _button(
+        'Foundations.panel', 'PileTools.pulldown', 'PilecapLoadChecker.pushbutton', 'lib', 'logic.py'))
+    pilecap = revit_stubs.load_module('names_pilecap', _button(
+        'Foundations.panel', 'PileTools.pulldown', 'CreatePilecapType.pushbutton', 'lib', 'logic.py'))
+    sheets_logic = revit_stubs.load_module('names_sheets', _button(
+        'Foundations.panel', 'PileTools.pulldown', 'PileMaster.pushbutton', 'lib', 'logic_sheets.py'))
+    guard = revit_stubs.load_module('names_guard', _button(
+        'Documentation.panel', 'ViewHub.pushbutton', 'lib', 'view_templates', 'logic_template_guard.py'))
+    annotation = revit_stubs.load_module('names_annotation', _button(
+        'Documentation.panel', 'Annotations.pulldown', 'AnnotationSuite.pushbutton', 'lib',
+        'logic_annotation_batch.py'))
+    revisions = revit_stubs.load_module('names_revisions', _button(
+        'Documentation.panel', 'IssueWorkflowHub.pushbutton', 'lib', 'logic_revision_tracker.py'))
 
 from nosa_utils.rebar_read import host_cover_mm  # noqa: E402
 from nosa_utils.revit_helpers import level_id_of  # noqa: E402
@@ -195,3 +220,190 @@ def test_auditor_reads_cover_from_the_host(monkeypatch):
     bar = _Element(2, GetHostId=lambda: _id(1))
     _install(monkeypatch, BuiltInParameter=_bips(*_COVER_BIPS))
     assert round(auditor._cover_mm(bar, _Doc(host, _cover_type(10, 30))), 6) == 30
+
+
+# ── B6-B14 ────────────────────────────────────────────────────────────────────
+
+class _IntParam(_Param):
+    IsReadOnly = False
+    StorageType = 'double'
+
+    def AsInteger(self):
+        return self.value
+
+
+class _Transaction(object):
+    def __init__(self, log, name):
+        self.log, self.name = log, name
+
+    def __enter__(self):
+        self.log.append(self.name)
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _NetList(list):
+    def Add(self, item):
+        self.append(item)
+
+
+class _GenericList(object):
+    def __getitem__(self, item_type):
+        return _NetList
+
+
+def _by_category(monkeypatch, module, elements, **db_attrs):
+    categories = dict((name, name) for name in ('OST_StructuralColumns', 'OST_StructuralFraming',
+                                                 'OST_StructuralFoundation', 'OST_Walls', 'OST_Floors'))
+    db_attrs.setdefault('FilteredElementCollector', lambda doc, view_id=None: _Collector(elements))
+    monkeypatch.setattr(module, 'DB', Namespace(BuiltInCategory=Namespace(**categories),
+                                                ElementId=Namespace(InvalidElementId=_id(-1)), **db_attrs))
+
+
+def test_connection_checker_flags_beams_without_a_usage(monkeypatch):
+    _install(monkeypatch)
+    sys.modules['Autodesk.Revit.DB.Structure'].StructuralInstanceUsage = Namespace(Undefined=0, Girder=1)
+    beams = [_Element(1, Name=u'B1', StructuralUsage=0, LevelId=_id(-1)),
+             _Element(2, Name=u'B2', StructuralUsage=1, LevelId=_id(-1))]
+    _by_category(monkeypatch, connections, {'OST_StructuralFraming': beams})
+    assert [r['id'] for r in connections.check_structural_usage(_Doc())] == [1]
+
+
+def test_connection_checker_reads_column_attachment(monkeypatch):
+    column = _Element(1, {'COLUMN_BASE_ATTACHED_PARAM': _IntParam(0), 'COLUMN_TOP_ATTACHED_PARAM': _IntParam(1)},
+                      Name=u'C1', LevelId=_id(-1))
+    _by_category(monkeypatch, connections, {'OST_StructuralColumns': [column]},
+                 BuiltInParameter=_bips('COLUMN_BASE_ATTACHED_PARAM', 'COLUMN_TOP_ATTACHED_PARAM'))
+    assert [r['check'] for r in connections.check_column_attachment(_Doc())] == [u'Column base not attached']
+
+
+def test_analytical_health_reads_the_enable_flag(monkeypatch):
+    column = _Element(1, {'STRUCTURAL_ANALYTICAL_MODEL': _IntParam(0)}, Category=None)
+    _by_category(monkeypatch, analytical, {'OST_StructuralColumns': [column]},
+                 BuiltInParameter=_bips('STRUCTURAL_ANALYTICAL_MODEL', 'ALL_MODEL_MARK', 'FAMILY_LEVEL_PARAM',
+                                        'LEVEL_PARAM', 'SCHEDULE_LEVEL_PARAM'))
+    assert [r['id'] for r in analytical.check_analytical_disabled(_Doc())] == [1]
+
+
+def test_drawing_checker_skips_tagged_elements(monkeypatch):
+    tag = Namespace(GetTaggedLocalElementIds=lambda: [_id(1)])
+    elements = {'tag': [tag], 'OST_StructuralColumns': [_Element(1, Name=u'Tagged'), _Element(2, Name=u'Bare')]}
+    _by_category(monkeypatch, drawing, elements, IndependentTag='tag')
+    result = drawing.check_untagged_structural(_Doc(), Namespace(Id=_id(9)))
+    assert (result.count, result.detail) == (1, [u'Bare'])
+
+
+def test_load_checker_lists_the_foundation_dimensions(monkeypatch):
+    cap = _Element(1, {'STRUCTURAL_FOUNDATION_THICKNESS': _IntParam(900 * MM),
+                       'STRUCTURAL_FOUNDATION_WIDTH': _IntParam(2000 * MM)})
+    monkeypatch.setattr(loads, 'element_id_from_int', _id)
+    monkeypatch.setattr(loads, 'DB', Namespace(
+        BuiltInParameter=_bips('STRUCTURAL_FOUNDATION_THICKNESS', 'STRUCTURAL_FOUNDATION_WIDTH',
+                               'STRUCTURAL_FOUNDATION_LENGTH'),
+        StorageType=Namespace(Double='double')))
+    rows = loads.get_editable_params(_Doc(cap), 1)
+    assert [(r['name'], r['value']) for r in rows] == [('Thickness', 900.0), ('Width', 2000.0)]
+
+
+def test_template_guard_names_the_sheet_of_a_view(monkeypatch):
+    class Sheet(_Element):
+        pass
+
+    sheet = Sheet(20, SheetNumber=u'S-001', GetAllPlacedViews=lambda: [_id(5)])
+    placed = _Element(5, Name=u'Plan', ViewType='FloorPlan', CropBoxActive=False)
+    loose = _Element(6, Name=u'Spare', ViewType='FloorPlan', CropBoxActive=False)
+    monkeypatch.setattr(guard, 'DB', Namespace(ViewSheet=Sheet,
+                                               FilteredElementCollector=lambda doc: _Collector({Sheet: [sheet]})))
+    monkeypatch.setattr(guard, '_collect_views', lambda doc: [placed, loose])
+    assert [(r['view'], r['sheet']) for r in guard.check_crop_region(_Doc(), {})] == [(u'Plan', u'S-001')]
+    sheets = guard._sheet_numbers_by_view(_Doc())
+    assert guard._sheet_for_view(sheets, loose) == u'—'
+
+
+def test_annotation_batch_filters_spot_elevation_types(monkeypatch):
+    elevation, slope = Namespace(StyleType='elevation'), Namespace(StyleType='slope')
+    monkeypatch.setattr(annotation, 'DB', Namespace(
+        SpotDimensionType='spot', DimensionStyleType=Namespace(SpotElevation='elevation'),
+        FilteredElementCollector=lambda doc: _Collector({'spot': [elevation, slope]})))
+    assert annotation.get_spot_elevation_types(_Doc()) == [elevation]
+
+
+def test_annotation_batch_places_spot_elevations_in_a_transaction(monkeypatch):
+    log, placed = [], []
+    box = Namespace(Min=Namespace(X=0.0, Y=0.0, Z=0.0), Max=Namespace(X=2.0, Y=2.0, Z=3.0))
+    column = _Element(1, get_BoundingBox=lambda view: box)
+    _by_category(monkeypatch, annotation, {'OST_StructuralColumns': [column]},
+                 ViewType=Namespace(FloorPlan='plan', CeilingPlan='ceiling'),
+                 XYZ=lambda x, y, z: (x, y, z), Reference=lambda element: element)
+    monkeypatch.setattr(annotation, 'nosa_tx', Namespace(
+        nosa_transaction=lambda doc, name: _Transaction(log, name)))
+    doc = Namespace(Create=Namespace(NewSpotElevation=lambda *args: placed.append(args)))
+    view = Namespace(Id=_id(9), ViewType='plan')
+    assert annotation.batch_spot_elevations(doc, [view]) == {'created': 1, 'skipped': 0, 'failed': 0}
+    assert len(placed) == 1 and log == [u'NOSA — Spot Elevations']
+
+
+def test_revision_tracker_edits_the_additional_revisions(monkeypatch):
+    class Sheet(_Element):
+        def GetAdditionalRevisionIds(self):
+            return list(self.revisions)
+
+        def SetAdditionalRevisionIds(self, ids):
+            self.revisions = list(ids)
+
+    sheet = Sheet(20, revisions=[_id(1)])
+    monkeypatch.setitem(sys.modules, 'System', revit_stubs.stub_module('System'))
+    monkeypatch.setitem(sys.modules, 'System.Collections', revit_stubs.stub_module('System.Collections'))
+    monkeypatch.setitem(sys.modules, 'System.Collections.Generic',
+                        revit_stubs.stub_module('System.Collections.Generic', {'List': _GenericList()}))
+    monkeypatch.setattr(revisions, 'DB', Namespace(ElementId='id'))
+    monkeypatch.setattr(revisions, 'nosa_tx', Namespace(revit_transaction=lambda name: _Transaction([], name)))
+    doc = _Doc(sheet)
+    assert revisions.add_revision_to_sheets(doc, _id(2), [_id(20)]) == 1
+    assert revisions.add_revision_to_sheets(doc, _id(2), [_id(20)]) == 0
+    assert [r.Value for r in sheet.revisions] == [1, 2]
+    assert revisions.remove_revision_from_sheets(doc, _id(1), [_id(20)]) == 1
+    assert revisions.remove_revision_from_sheets(doc, _id(1), [_id(20)]) == 0
+    assert [r.Value for r in sheet.revisions] == [2]
+
+
+@pytest.mark.parametrize('varies, calls', [(False, 1), (True, 0)])
+def test_sheet_visibility_enables_group_variance_once(monkeypatch, varies, calls):
+    class Definition(object):
+        VariesAcrossGroups = varies
+        changed = []
+
+        def SetAllowVaryBetweenGroups(self, doc, allow):
+            self.changed.append(allow)
+
+    definition = Definition()
+    definition.changed = []
+    element = _Element(1, LookupParameter=lambda name: Namespace(Definition=definition))
+    element.get_BoundingBox = lambda view: None
+    monkeypatch.setattr(sheets_logic, 'DB', Namespace(InternalDefinition=Definition))
+    monkeypatch.setattr(sheets_logic, 'nosa_tx', Namespace(revit_transaction=lambda name: _Transaction([], name)))
+    logic = sheets_logic.SheetLogic(_Doc())
+    monkeypatch.setattr(logic, 'ensure_parameters', lambda names, categories: (0, None))
+    logic.update_visibility([element], {u'A': Namespace(get_BoundingBox=lambda view: None)})
+    assert len(definition.changed) == calls
+
+
+@pytest.mark.parametrize('create', ['_create_cap_slab_rect', '_create_cap_slab_polygon'])
+def test_cap_slab_reports_the_floor_error(monkeypatch, create):
+    def fail(*args):
+        raise ValueError(u'curve loop is not planar')
+
+    monkeypatch.setitem(sys.modules, 'System', revit_stubs.stub_module('System'))
+    monkeypatch.setitem(sys.modules, 'System.Collections', revit_stubs.stub_module('System.Collections'))
+    monkeypatch.setitem(sys.modules, 'System.Collections.Generic',
+                        revit_stubs.stub_module('System.Collections.Generic', {'List': _GenericList()}))
+    monkeypatch.setattr(pilecap, 'DB', Namespace(
+        XYZ=lambda x, y, z: (x, y, z), Line=Namespace(CreateBound=lambda a, b: (a, b)),
+        CurveLoop=lambda: Namespace(Append=lambda line: None), Floor=Namespace(Create=fail)))
+    args = (_Doc(), 0.0, 0.0, 0.0, 1000, 1000, _id(1), _id(2))
+    if create == '_create_cap_slab_polygon':
+        args = (_Doc(), [(0, 0), (1000, 0), (0, 1000)], 0.0, 0.0, 0.0, _id(1), _id(2))
+    with pytest.raises(ValueError):
+        getattr(pilecap, create)(*args)
