@@ -1,16 +1,1 @@
-# C3 (analytical API removed in Revit 2023): waiting for a design to be approved.
-NOSA.tab/Foundations.panel/PileTools.pulldown/PilecapLoadChecker.pushbutton/lib/logic.py Autodesk.Revit.DB.Structure.AnalyticalModelStick
-NOSA.tab/Foundations.panel/PileTools.pulldown/PilecapLoadChecker.pushbutton/lib/logic.py GetAnalyticalModel
-NOSA.tab/Foundations.panel/PileTools.pulldown/PilecapLoadChecker.pushbutton/lib/logic.py GetAnalyticalModelBoundaryConditions
-NOSA.tab/Foundations.panel/PileTools.pulldown/PilecapLoadChecker.pushbutton/lib/logic.py GetReactions
-NOSA.tab/Foundations.panel/PileTools.pulldown/PileMaster.pushbutton/lib/logic_report.py GetAnalyticalModel
-NOSA.tab/Foundations.panel/PileTools.pulldown/PileMaster.pushbutton/lib/logic_report.py GetAnalyticalModelNodes
-NOSA.tab/Foundations.panel/PileTools.pulldown/PileMaster.pushbutton/lib/logic_report.py GetRestraintCondition
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_analytical_health.py Autodesk.Revit.DB.Structure.StructuralReactionType
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_analytical_health.py GetAnalyticalModel
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_analytical_health.py GetReleases
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_analytical_health.py HasSupport
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_foundation_loads.py Autodesk.Revit.DB.Structure.AnalyticalModelStick
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_foundation_loads.py GetAnalyticalModel
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_foundation_loads.py GetAnalyticalModelBoundaryConditions
-NOSA.tab/Structures.panel/QAHub.pushbutton/lib/model_health/logic_foundation_loads.py GetReactions
+# Names that exist in some Revit versions only and are still being migrated: 'relative/path.py name' per line.

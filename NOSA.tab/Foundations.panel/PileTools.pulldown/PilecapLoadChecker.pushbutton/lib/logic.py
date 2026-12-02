@@ -8,6 +8,7 @@ import os
 from Autodesk.Revit import DB
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils import analytical as _analytical
 from nosa_utils import geometry as _geometry
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.revit_helpers import element_id_from_int
@@ -24,10 +25,6 @@ _DEFAULT_RULES = {
     'min_cutoff_embedment_mm':     75,
     'pile_bearing_capacity_kN':    2000.0,  # single-pile bearing capacity for load check
 }
-
-# ── Analytical load constants ─────────────────────────────────────────────────
-_FT2KN    = _uc10.FT_TO_M * 4.44822   # ft·lbf → kN
-_FTLB2KNM = _FT2KN * _uc10.FT_TO_M    # ft·lbf → kN·m
 
 
 def load_rules():
@@ -154,46 +151,10 @@ def _piles_on_pilecap(pilecap, foundations):
 
 # ── analytical loads ─────────────────────────────────────────────────────────
 
-def get_analytical_loads(doc, el):
-    """
-    Extract governing reactions (N, Mx, My) from the element's analytical model.
-    Returns dict with keys 'N_kN', 'Mx_kNm', 'My_kNm' (float or None).
-    """
-    def _try():
-        am = None
-        try:
-            am = DB.Structure.AnalyticalModelStick.GetAnalyticalModelStick(el)
-        except Exception:
-            log_swallowed(_LOG, u'_try')
-        if am is None:
-            try: am = el.GetAnalyticalModel()
-            except Exception: log_swallowed(_LOG, u'_try')
-        if am is None:
-            return None
-        bcs = None
-        try: bcs = list(am.GetAnalyticalModelBoundaryConditions())
-        except Exception: log_swallowed(_LOG, u'_try')
-        if not bcs:
-            return None
-        reactions = []
-        for bc in bcs:
-            try:
-                r = bc.GetReactions()
-                reactions.append({
-                    'N':  r.Force.Z  * _FT2KN,
-                    'Vx': r.Force.X  * _FT2KN,
-                    'Vy': r.Force.Y  * _FT2KN,
-                    'Mx': r.Moment.X * _FTLB2KNM,
-                    'My': r.Moment.Y * _FTLB2KNM,
-                })
-            except Exception:
-                log_swallowed(_LOG, u'_try')
-        if not reactions:
-            return None
-        gov = max(reactions, key=lambda r: abs(r.get('N', 0) or 0))
-        return gov
+def get_analytical_loads(el, columns, manual_table):
+    """Loads (kN, kN.m) from column member forces in the model, else from the loads sheet, else None."""
     try:
-        return _try()
+        return _analytical.foundation_loads(el, columns, manual_table)
     except Exception:
         log_swallowed(_LOG, u'get_analytical_loads')
         return None
@@ -321,6 +282,8 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
         selected_bics = set(selected_bics)
 
     results = []
+    load_context = None
+    without_loads = 0
 
     # Foundations collected once and shared between 'caps' and 'strips'
     # (previously each branch ran its own identical collector over the
@@ -356,7 +319,11 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                 except Exception:
                     cap_name = str(el.Id)
                     log_swallowed(_LOG, u'check_all_pilecaps#name')
-                loads      = get_analytical_loads(doc, el)
+                if load_context is None:
+                    load_context = (_analytical.column_members(doc), _analytical.safe_manual_loads())
+                loads      = get_analytical_loads(el, load_context[0], load_context[1])
+                if loads is None:
+                    without_loads += 1
                 cap_kN     = rules.get('pile_bearing_capacity_kN', 2000.0)
                 N_kN       = loads['N']  if loads else None
                 Mx_kNm     = loads['Mx'] if loads else None
@@ -430,7 +397,9 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
 
     ok   = sum(1 for r in results if r['status'] == 'OK')
     fail = sum(1 for r in results if r['status'] == 'FAIL')
-    return {'results': results, 'total': len(results), 'ok': ok, 'fail': fail}
+    note = _analytical.NO_FORCES_MESSAGE if without_loads else u''
+    return {'results': results, 'total': len(results), 'ok': ok, 'fail': fail,
+            'without_loads': without_loads, 'loads_note': note}
 
 
 # ── parameter editor ──────────────────────────────────────────────────────────

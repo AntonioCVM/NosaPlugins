@@ -25,7 +25,8 @@ def _db():
 def association_manager(doc):
     """The document's AnalyticalToPhysicalAssociationManager, or None (logged) when it is not available."""
     try:
-        return _db().Structure.AnalyticalToPhysicalAssociationManager.GetAnalyticalToPhysicalAssociationManager(doc)
+        DB = _db()
+        return DB.Structure.AnalyticalToPhysicalAssociationManager.GetAnalyticalToPhysicalAssociationManager(doc)
     except Exception:
         log_swallowed(_LOG, u'association_manager')
         return None
@@ -305,3 +306,49 @@ def manual_loads_for(table, element_id, mark):
     if table is None:
         return None
     return table['id'].get(element_id) or (table['mark'].get(mark) if mark else None)
+
+
+NO_FORCES_MESSAGE = u'No forces in model: write member forces from an analysis program or fill NOSA_Configs\\foundation_loads.xlsx'
+
+
+def _mark_of(element):
+    try:
+        param = element.get_Parameter(_db().BuiltInParameter.ALL_MODEL_MARK)
+        if param is not None and param.HasValue:
+            return param.AsString() or u''
+    except Exception:
+        log_swallowed(_LOG, u'_mark_of')
+    return u''
+
+
+def foundation_loads(element, columns, manual_table):
+    """Loads of a foundation: member forces of the columns on it, else the loads sheet, else None.
+
+    Returns {'N','Vx','Vy','Mx','My' (kN, kN.m; moments may be None), 'source': 'model'|'file'}.
+    """
+    forces = forces_on_foundation(element, columns)
+    if forces is not None:
+        result = dict((key, forces[key]) for key in _REACTION_KEYS)
+        result['source'] = u'model'
+        result['members'] = forces['members']
+        return result
+    try:
+        element_id = get_id_value(element.Id)
+    except Exception:
+        log_swallowed(_LOG, u'foundation_loads.Id')
+        element_id = None
+    typed = manual_loads_for(manual_table, element_id, _mark_of(element))
+    if typed is not None and typed.get('N') is not None:
+        result = dict(typed)
+        result['source'] = u'file'
+        return result
+    return None
+
+
+def safe_manual_loads(path=None):
+    """load_manual_loads that logs and returns an empty table when the sheet cannot be read."""
+    try:
+        return load_manual_loads(path)
+    except Exception:
+        log_swallowed(_LOG, u'safe_manual_loads')
+        return {'mark': {}, 'id': {}}

@@ -9,6 +9,7 @@ import math, io, csv
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils import analytical as _analytical
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'pilemaster'
 FT2MM  = _uc10.FT_TO_MM
@@ -114,23 +115,20 @@ def _pile_endpoints(el):
     return None, None
 
 
-def _load_status(el, doc):
-    """
-    Return load status string: 'Loaded', 'Unloaded', or 'Unknown'.
-    Checks analytical model for support conditions.
-    """
+def _analytical_context(doc):
+    return {'manager': _analytical.association_manager(doc), 'supports': _analytical.support_index(doc)}
+
+
+def _load_status(el, doc, context):
+    """'Loaded' (analytical member with a support), 'Unloaded', 'No analytical model' or 'Unknown'."""
     try:
-        am = el.GetAnalyticalModel()
-        if am is None:
+        if context['manager'] is None:
+            return u'Unknown'
+        member = _analytical.analytical_for(doc, el, context['manager'])
+        if member is None:
             return u'No analytical model'
-        # Check if there are any analytical node supports
-        for node in am.GetAnalyticalModelNodes():
-            try:
-                supp = am.GetRestraintCondition(node)
-                if supp is not None:
-                    return u'Loaded'
-            except Exception:
-                log_swallowed(_LOG, u'_load_status')
+        if _analytical.has_support(member, el, context['supports']):
+            return u'Loaded'
         return u'Unloaded'
     except Exception:
         log_swallowed(_LOG, u'_load_status')
@@ -228,6 +226,7 @@ def collect_report(doc, options):
             DB.BuiltInCategory.OST_StructuralFraming]
 
     rows = []
+    analytical_context = _analytical_context(doc)
 
     for bic in bics:
         for el in (DB.FilteredElementCollector(doc)
@@ -288,7 +287,7 @@ def collect_report(doc, options):
                     length_mm      = length_mm,
                     diam_mm        = _diameter_mm(el, doc),
                     inclination_deg= incl_deg,
-                    load_status    = _load_status(el, doc),
+                    load_status    = _load_status(el, doc, analytical_context),
                     comments       = _ps(el, DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS),
                 ))
             except Exception:

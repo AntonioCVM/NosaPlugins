@@ -29,8 +29,8 @@ Versiones objetivo: Revit 2024, 2025, 2026 y 2027. Motor: IronPython 2.7. Nada e
 
 ## Pruebas
 
-882 superadas: 544 (`tests`) + 278 (RebarAutomate) + 47 (ClashViewer) + 13 (ElementJoin). El comprobador de nombres
-de API da 0 problemas y 0 entradas obsoletas (las 15 entradas de la API analítica están en `pending.txt` para C3).
+894 superadas: 556 (`tests`) + 278 (RebarAutomate) + 47 (ClashViewer) + 13 (ElementJoin). El comprobador de nombres
+de API da 0 problemas y 0 entradas obsoletas; `pending.txt` queda vacío.
 
 ## Sin verificar en vivo
 
@@ -43,8 +43,12 @@ de API da 0 problemas y 0 entradas obsoletas (las 15 entradas de la API analíti
 
 ## Pendiente / decisiones
 
-- C3 (API analítica): propuesta de diseño antes de implementar; espera aprobación.
 - `C:\Program Files\Autodesk\Revit\Addins\2027\Bibim.Core.addin` no se pudo borrar (requiere administrador).
-- Incidencias previas ajenas: `rename_set`/`rename_profile` de SheetExportHub borra el archivo si el nombre nuevo
-  es igual al antiguo; `batch_grid_bubbles` de AnnotationSuite usa `End0` para mostrar y ocultar.
-- Dos snapshots JSON inválidos (`snapshot_20260509_154605.json` y `..._154614.json`) quedan sin tocar.
+- Arreglados después: `rename_set`/`rename_profile` ya no borran el archivo; `batch_grid_bubbles` actúa en ambos extremos; los dos snapshots inválidos se eliminaron.
+- La hoja de cargas manuales (`NOSA_Configs\foundation_loads.xlsx`) no tiene botón de importación en la interfaz.
+
+## API analítica (C3, opción A)
+
+- `lib/nosa_utils/analytical.py`: asociación físico→analítico (`AnalyticalToPhysicalAssociationManager`), apoyos (`BoundaryConditions`), liberaciones por extremo, fuerzas de miembro (`GetMemberForces`, kN y kN·m con `UnitUtils`) y hoja de cargas manuales.
+- Migrados QAHub (salud analítica y cargas de cimentación), PileMaster (estado de carga) y PilecapLoadChecker. Sin fuerzas en el modelo ni en la hoja se avisa «No forces in model».
+- Sin verificar en vivo: convención de ejes y signo de `MemberForces` (N = eje local X), comportamiento real de la asociación y de los apoyos en 2024–2027.

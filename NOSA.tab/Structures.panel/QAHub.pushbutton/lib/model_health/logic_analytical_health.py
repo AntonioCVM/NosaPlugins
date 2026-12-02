@@ -11,6 +11,7 @@ Checks:
 """
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils import analytical as _analytical
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'ModelHealthHub/analytical_health'
@@ -151,34 +152,17 @@ def check_unsupported_columns(doc):
         except Exception:
             log_swallowed(_LOG, u'check_unsupported_columns#2')
 
+    manager = _analytical.association_manager(doc)
+    supports = _analytical.support_index(doc)
+
     for col in cols:
         try:
-            # Try analytical model check first (Revit 2020-2022)
-            anal = None
-            try:
-                anal = col.GetAnalyticalModel()
-            except Exception:  # GetAnalyticalModel() does not exist on 2024-2027
-                log_swallowed(_LOG, u'GetAnalyticalModel')
+            member = _analytical.analytical_for(doc, col, manager)
+            supported = member is not None and _analytical.has_support(member, col, supports)
+            if supported:
+                continue
 
-            if anal is not None:
-                try:
-                    # Check if start release has a support
-                    # AnalyticalModelStick.GetReleases returns point releases
-                    has_support = anal.HasSupport if hasattr(anal, 'HasSupport') else None
-                    if has_support is False:
-                        rows.append({
-                            'id':       get_id_value(col.Id),
-                            'etype':     'Column',
-                            'mark':     _mark(col),
-                            'level':    _level_name(col, doc),
-                            'issue':    u'Column unsupported at base (analytical model)',
-                            'severity': u'ERROR',
-                        })
-                    continue
-                except Exception:
-                    log_swallowed(_LOG, u'check_unsupported_columns#3')
-
-            # Fallback: check if column base Z is near a known foundation/floor elevation
+            # A column with no support point is only an error when nothing physical is under it either
             try:
                 loc = col.Location
                 if isinstance(loc, DB.LocationPoint):
@@ -190,9 +174,17 @@ def check_unsupported_columns(doc):
                 else:
                     continue
 
-                # If no foundation/floor within 200mm of column base → flag
                 nearby = any(abs(fz - base_z_mm) <= 200 for fz in found_elevations)
-                if not nearby and found_elevations:
+                if not nearby and found_elevations and member is not None:
+                    rows.append({
+                        'id':       get_id_value(col.Id),
+                        'etype':     'Column',
+                        'mark':     _mark(col),
+                        'level':    _level_name(col, doc),
+                        'issue':    u'Column unsupported at base (analytical model)',
+                        'severity': u'ERROR',
+                    })
+                elif not nearby and found_elevations:
                     rows.append({
                         'id':       get_id_value(col.Id),
                         'etype':     'Column',
@@ -297,51 +289,25 @@ def check_beam_connectivity(doc):
     rows = []
     beams = _collect_bic(doc, DB.BuiltInCategory.OST_StructuralFraming)
 
+    manager = _analytical.association_manager(doc)
+    selector = DB.Structure.AnalyticalElementSelector
+    ends = ((selector.StartOrBase, u'Start'), (selector.EndOrTop, u'End'))
+
     for beam in beams:
         try:
-            anal = None
-            try:
-                anal = beam.GetAnalyticalModel()
-            except Exception:  # GetAnalyticalModel() does not exist on 2024-2027
-                log_swallowed(_LOG, u'GetAnalyticalModel')
-
-            if anal is None:
+            member = _analytical.analytical_for(doc, beam, manager)
+            if member is None:
                 continue
-
-            # Check releases at both ends
-            try:
-                # AnalyticalModelStick.GetReleases(AnalyticalElementSelector)
-                for end in [DB.Structure.AnalyticalElementSelector.StartOrBase,
-                             DB.Structure.AnalyticalElementSelector.EndOrTop]:
-                    try:
-                        releases = anal.GetReleases(end)
-                        # All 6 DOFs released = disconnected
-                        dof_vals = [
-                            releases.TranslationX,
-                            releases.TranslationY,
-                            releases.TranslationZ,
-                            releases.RotationX,
-                            releases.RotationY,
-                            releases.RotationZ,
-                        ]
-                        all_released = all(
-                            str(v) == 'Released' or v == DB.Structure.StructuralReactionType.Free
-                            for v in dof_vals
-                        )
-                        if all_released:
-                            end_label = u'start' if 'Start' in str(end) else u'end'
-                            rows.append({
-                                'id':       get_id_value(beam.Id),
-                                'etype':     'Beam',
-                                'mark':     _mark(beam),
-                                'level':    _level_name(beam, doc),
-                                'issue':    u'{} end disconnected (all DOFs released)'.format(end_label).capitalize(),
-                                'severity': u'WARNING',
-                            })
-                    except Exception:
-                        log_swallowed(_LOG, u'check_beam_connectivity')
-            except Exception:
-                log_swallowed(_LOG, u'check_beam_connectivity#2')
+            for end, label in ends:
+                if _analytical.is_fully_released(_analytical.end_release(member, end)):
+                    rows.append({
+                        'id':       get_id_value(beam.Id),
+                        'etype':     'Beam',
+                        'mark':     _mark(beam),
+                        'level':    _level_name(beam, doc),
+                        'issue':    u'{} end disconnected (all DOFs released)'.format(label),
+                        'severity': u'WARNING',
+                    })
         except Exception:
             log_swallowed(_LOG, u'check_beam_connectivity#3')
     return rows

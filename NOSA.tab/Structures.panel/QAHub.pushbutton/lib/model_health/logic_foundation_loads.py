@@ -8,11 +8,10 @@ import math, io, csv
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils import analytical as _analytical
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'ModelHealthHub/foundation_loads'
 FT2M  = _uc10.FT_TO_M
-FT2KN = FT2M * 4.44822   # ft·lbf → kN  (1 lbf = 4.44822 N)
-FTLB2KNM = FT2KN * FT2M    # ft·lbf → kN·m
 
 
 
@@ -59,63 +58,6 @@ def _collect_walls_structural(doc):
         except Exception: log_swallowed(_LOG, u'_collect_walls_structural')
     return walls
 
-def _get_analytical_reactions(doc, el):
-    """
-    Attempt to extract analytical node reactions from structural element.
-    Returns list of {'node': XYZ, 'N': float, 'Mx': float, 'My': float,
-                      'Vx': float, 'Vy': float} in SI units (kN / kN·m).
-    """
-    results = []
-    try:
-        # Try AnalyticalModel API (Revit 2022+)
-        am = None
-        try:
-            am = DB.Structure.AnalyticalModelStick.GetAnalyticalModelStick(el)
-        except Exception: pass  # nosa-lint: disable=NOSA006 - per-version API probe (AnalyticalModelStick vs GetAnalyticalModel)
-        if am is None:
-            try:
-                am = el.GetAnalyticalModel()
-            except Exception: pass  # nosa-lint: disable=NOSA006 - GetAnalyticalModel() was removed in Revit 2023+; fails by design on 2024-2027
-        if am is None:
-            return results
-
-        # GetAnalyticalModelBoundaryConditions gives supports
-        bcs = None
-        try:
-            bcs = list(am.GetAnalyticalModelBoundaryConditions())
-        except Exception: log_swallowed(_LOG, u'_get_analytical_reactions')
-        if not bcs:
-            return results
-
-        for bc in bcs:
-            try:
-                pt = None
-                try:
-                    pt = bc.Point
-                except Exception: log_swallowed(_LOG, u'_get_analytical_reactions#2')
-                # Reactions are not always available; provide zeros if missing
-                N = Vx = Vy = Mx = My = 0.0
-                try:
-                    r = bc.GetReactions()
-                    N  = r.Force.Z  * FT2KN
-                    Vx = r.Force.X  * FT2KN
-                    Vy = r.Force.Y  * FT2KN
-                    Mx = r.Moment.X * FTLB2KNM
-                    My = r.Moment.Y * FTLB2KNM
-                except Exception: pass  # nosa-lint: disable=NOSA006 - reactions are often unavailable; zeros are the intended fallback
-                results.append({'node': pt, 'N': N, 'Vx': Vx, 'Vy': Vy,
-                                 'Mx': Mx, 'My': My})
-            except Exception: log_swallowed(_LOG, u'_get_analytical_reactions#3')
-    except Exception: log_swallowed(_LOG, u'_get_analytical_reactions#4')
-    return results
-
-def _envelope(reactions):
-    """Return governing (max abs N, associated moments/shears)."""
-    if not reactions:
-        return {'N': None, 'Vx': None, 'Vy': None, 'Mx': None, 'My': None}
-    governing = max(reactions, key=lambda r: abs(r.get('N', 0) or 0))
-    return {k: governing.get(k) for k in ('N', 'Vx', 'Vy', 'Mx', 'My')}
-
 def _fmt(v, decimals=1):
     if v is None: return '—'
     return round(v, decimals)
@@ -127,6 +69,8 @@ def get_foundation_loads(doc):
     """
     rows = []
     elements = _collect_foundations(doc) + _collect_walls_structural(doc)
+    columns = _analytical.column_members(doc)
+    manual = _analytical.safe_manual_loads()
 
     for el in elements:
         try:
@@ -142,8 +86,8 @@ def get_foundation_loads(doc):
                                                      lp.Point.Y * FT2M)
             except Exception: log_swallowed(_LOG, u'get_foundation_loads')
 
-            reacts = _get_analytical_reactions(doc, el)
-            env    = _envelope(reacts)
+            env = _analytical.foundation_loads(el, columns, manual) or {}
+            nodes = env.get('members', 1 if env else 0)
 
             rows.append({
                 'id':     eid,
@@ -151,12 +95,13 @@ def get_foundation_loads(doc):
                 'etype':   tname,
                 'level':  level,
                 'loc':    loc,
-                'N_kN':   _fmt(env['N']),
-                'Vx_kN':  _fmt(env['Vx']),
-                'Vy_kN':  _fmt(env['Vy']),
-                'Mx_kNm': _fmt(env['Mx']),
-                'My_kNm': _fmt(env['My']),
-                'nodes':  len(reacts),
+                'N_kN':   _fmt(env.get('N')),
+                'Vx_kN':  _fmt(env.get('Vx')),
+                'Vy_kN':  _fmt(env.get('Vy')),
+                'Mx_kNm': _fmt(env.get('Mx')),
+                'My_kNm': _fmt(env.get('My')),
+                'nodes':  nodes,
+                'source': env.get('source', u''),
             })
         except Exception: log_swallowed(_LOG, u'get_foundation_loads#2')
 
@@ -218,9 +163,9 @@ def export_pdf_report(rows, path, project_name=''):
 <h1>NOSA — Foundation Load Report</h1>
 <p class="sub">{project} &nbsp;|&nbsp; Generated: {now}</p>
 <div class="note">
-  Loads extracted from Revit analytical model reactions.
-  Values are envelope (max absolute) of all available load cases.
-  Elements highlighted in orange have no analytical data.
+  Loads are the member forces at the base of the columns on each foundation (analytical model),
+  or the values typed in NOSA_Configs\\foundation_loads.xlsx. Revit does not calculate reactions.
+  Elements highlighted in orange have no forces in the model and no entry in the file.
 </div>
 <div class="stat">Total foundations: <span>{total}</span></div>
 <div class="stat">With reactions: <span>{with_data}</span></div>

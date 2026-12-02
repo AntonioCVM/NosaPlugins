@@ -1052,9 +1052,11 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         self.FL_GridLoads.ItemsSource = src
 
         no_data = sum(1 for r in rows if r.get('N_kN') == u'—')
-        self.FL_TxtStatus.Text = (
-            u'{} foundations found. {} with analytical reactions; {} without.'.format(
-                len(rows), len(rows) - no_data, no_data))
+        text = u'{} foundations found. {} with loads; {} without.'.format(
+            len(rows), len(rows) - no_data, no_data)
+        if rows and no_data == len(rows):
+            text += u' No forces in model: fill NOSA_Configs\\foundation_loads.xlsx.'
+        self.FL_TxtStatus.Text = text
         self.FL_BtnExport.IsEnabled    = bool(rows)
         self.FL_BtnSelect.IsEnabled    = bool(rows)
         self.FL_BtnExportPDF.IsEnabled = bool(rows)
