@@ -937,9 +937,10 @@ def realign_closed_loop(doc, rebar, curves, tol_mm=0.05):
         # off the supports) stays where it was put (2026-10-26: refit_loops took B1-B2's zones back to where they
         # were first made, 12@100 starting 1225 mm in and 16@200 across the middle support)
         delta = delta - n.Multiply(delta.DotProduct(n))
-    if delta.GetLength() * _MM_PER_FT > tol_mm:
+    moved = delta.GetLength() * _MM_PER_FT > tol_mm
+    if moved:
         DB.ElementTransformUtils.MoveElement(doc, rebar.Id, delta)
-    _fit_closed_loop(doc, rebar, curves, tol_mm)
+    _fit_closed_loop(doc, rebar, curves, tol_mm, fresh=not moved)
     LOOPS.append((rebar.Id, list(curves), tol_mm))
 
 
@@ -993,11 +994,12 @@ def refit_loops(doc):
     return moved
 
 
-def _fit_closed_loop(doc, rebar, curves, tol_mm):
+def _fit_closed_loop(doc, rebar, curves, tol_mm, fresh=False):
     """
     The loop brought to the size it was asked: Revit's re-fit leaves it half a bar short on two sides (4-storey test
     2026-10-26: column links 355 x 355 for 360 x 360, beam links 204 x 464 for 212 x 468). ScaleToBox, with the box
     corrected by each side's miss (nosa_utils.loop_fit), lands on the asked lines in two or three tries.
+    `fresh`: the document was regenerated after the last change, so the first read needs no regeneration.
     """
     from nosa_utils import loop_fit
     if not isinstance(curves[0], DB.Line):
@@ -1010,8 +1012,15 @@ def _fit_closed_loop(doc, rebar, curves, tol_mm):
     u = curves[0].Direction.Normalize()
     v = n.CrossProduct(u).Normalize()
     pts = [p for c in curves for p in (c.GetEndPoint(0), c.GetEndPoint(1))]
+    dirty = [not fresh]                               # regenerate only after a change (Regenerate was 5 of the 8 per loop)
+
+    def sync():
+        if dirty[0]:
+            doc.Regenerate()
+            dirty[0] = False
+
     def plane(i=0):
-        doc.Regenerate()
+        sync()
         return rebar.GetTransformedCenterlineCurves(
             False, False, False, DBS.MultiplanarOption.IncludeOnlyPlanarCurves, i)[0].GetEndPoint(0).DotProduct(n)
     # the plane the bar is in now, not the one it was made in (its set may have been laid out again since)
@@ -1022,8 +1031,8 @@ def _fit_closed_loop(doc, rebar, curves, tol_mm):
             min(p.DotProduct(v) for p in pts), max(p.DotProduct(v) for p in pts))
 
     def extents():
-        doc.Regenerate()
-        got = [p for c in rebar.GetTransformedCenterlineCurves(
+        sync()
+        got =[p for c in rebar.GetTransformedCenterlineCurves(
             False, False, False, DBS.MultiplanarOption.IncludeOnlyPlanarCurves, 0)
             for p in (c.GetEndPoint(0), c.GetEndPoint(1))]
         return (min(p.DotProduct(u) for p in got), max(p.DotProduct(u) for p in got),
@@ -1034,6 +1043,7 @@ def _fit_closed_loop(doc, rebar, curves, tol_mm):
         if loop_fit.off_by(want, got) * _MM_PER_FT <= tol_mm + 0.05:
             return
         box = loop_fit.next_box(want, box, got) if _try else want
+        dirty[0] = True
         try:
             acc.ScaleToBox(u.Multiply(box[0]) + v.Multiply(box[2]) + n.Multiply(w), u.Multiply(box[1] - box[0]),
                            v.Multiply(box[3] - box[2]))
@@ -1043,6 +1053,7 @@ def _fit_closed_loop(doc, rebar, curves, tol_mm):
         # where they start, 12@100 over -825..275 for 275..1375, 16@200 across the middle support): laid out again
         # on the side it was, then its first bar put back in its plane
         if reach and (plane(last) - w) * reach < 0:
+            dirty[0] = True
             try:
                 _flip_side(rebar)
             except Exception:
@@ -1051,6 +1062,7 @@ def _fit_closed_loop(doc, rebar, curves, tol_mm):
         slip = w - plane()
         if abs(slip) * _MM_PER_FT > tol_mm:
             DB.ElementTransformUtils.MoveElement(doc, rebar.Id, n.Multiply(slip))
+            dirty[0] = True
         got = extents()
 
 
