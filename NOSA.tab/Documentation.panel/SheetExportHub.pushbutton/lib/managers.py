@@ -4,7 +4,7 @@ import datetime
 from Autodesk.Revit import DB
 from config import Config
 from utils import Utils
-from nosa_utils.json_io import read_json, write_json
+from nosa_utils.json_io import read_json, write_json, rename_json
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.revit_helpers import element_id_from_int
@@ -69,15 +69,7 @@ class ViewSetManager:
             old_path = os.path.join(Config.VIEWSETS_DIR, "{}.json".format(old_name))
             new_path = os.path.join(Config.VIEWSETS_DIR, "{}.json".format(new_name))
 
-            if os.path.exists(old_path):
-                data = read_json(old_path)
-
-                data['name'] = new_name
-
-                write_json(new_path, data)
-
-                os.remove(old_path)
-                return True
+            return rename_json(old_path, new_path, new_name)
         except Exception:
             log_swallowed(_LOG, u'rename_set')
         return False
@@ -139,15 +131,7 @@ class NamingProfileManager:
             old_path = os.path.join(Config.NAMING_PROFILES_DIR, "{}.json".format(old_name))
             new_path = os.path.join(Config.NAMING_PROFILES_DIR, "{}.json".format(new_name))
 
-            if os.path.exists(old_path):
-                data = read_json(old_path)
-
-                data['name'] = new_name
-
-                write_json(new_path, data)
-
-                os.remove(old_path)
-                return True
+            return rename_json(old_path, new_path, new_name)
         except Exception:
             log_swallowed(_LOG, u'rename_profile')
         return False

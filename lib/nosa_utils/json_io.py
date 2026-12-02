@@ -51,6 +51,31 @@ def read_json(path):
     return json.loads(text)
 
 
+def rename_json(old_path, new_path, new_name):
+    """Move a JSON file to a new name and set its "name"; False (nothing touched) if missing, same name or taken."""
+    if not os.path.isfile(old_path):
+        return False
+    same_file = os.path.normcase(os.path.abspath(old_path)) == os.path.normcase(os.path.abspath(new_path))
+    if os.path.abspath(old_path) == os.path.abspath(new_path):
+        return False                # same name: nothing to do (never delete the only copy)
+    if not same_file and os.path.exists(new_path):
+        return False                # another file already has that name
+    data = read_json(old_path)
+    data['name'] = new_name
+    temp = u'{}.{}.tmp'.format(old_path, uuid.uuid4().hex[:8])
+    write_json(temp, data)
+    try:
+        if same_file:
+            os.remove(old_path)     # only the letter case differs: one file on Windows
+        _replace(temp, new_path)
+        if not same_file:
+            os.remove(old_path)
+    finally:
+        if os.path.isfile(temp):
+            os.remove(temp)
+    return True
+
+
 def _replace(source, target):
     """Move source over target, waiting out the short locks of antivirus and file sync tools."""
     for attempt in range(1, _ATTEMPTS + 1):

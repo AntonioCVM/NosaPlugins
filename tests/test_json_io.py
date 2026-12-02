@@ -113,3 +113,43 @@ def test_a_broken_file_raises_value_error(folder):
         handle.write(b'{"last_folder": "C:\\Users\\')
     with pytest.raises(ValueError):
         json_io.read_json(path)
+
+
+def _seed(folder, name, payload):
+    path = os.path.join(folder, name + u'.json')
+    json_io.write_json(path, payload)
+    return path
+
+
+def test_rename_to_the_same_name_keeps_the_file(folder):
+    path = _seed(folder, u'Set \u00d1', {u'name': u'Set \u00d1', u'sheet_ids': [u'1']})
+    assert json_io.rename_json(path, path, u'Set \u00d1') is False
+    assert json_io.read_json(path)[u'sheet_ids'] == [u'1']
+
+
+def test_rename_moves_the_file_and_updates_the_name(folder):
+    old = _seed(folder, u'old', {u'name': u'old', u'sheet_ids': [u'1']})
+    new = os.path.join(folder, u'new.json')
+    assert json_io.rename_json(old, new, u'new') is True
+    assert not os.path.exists(old)
+    assert json_io.read_json(new) == {u'name': u'new', u'sheet_ids': [u'1']}
+
+
+def test_rename_never_overwrites_another_file(folder):
+    old = _seed(folder, u'old', {u'name': u'old'})
+    taken = _seed(folder, u'taken', {u'name': u'taken'})
+    assert json_io.rename_json(old, taken, u'taken') is False
+    assert json_io.read_json(old) == {u'name': u'old'}
+    assert json_io.read_json(taken) == {u'name': u'taken'}
+
+
+def test_rename_of_a_missing_file_is_false(folder):
+    assert json_io.rename_json(os.path.join(folder, u'x.json'), os.path.join(folder, u'y.json'), u'y') is False
+
+
+def test_rename_that_only_changes_the_letter_case(folder):
+    old = _seed(folder, u'Piles', {u'name': u'Piles', u'v': 1})
+    new = os.path.join(folder, u'piles.json')
+    assert json_io.rename_json(old, new, u'piles') is True
+    assert u'piles.json' in os.listdir(folder) and u'Piles.json' not in os.listdir(folder)
+    assert json_io.read_json(new)[u'v'] == 1
