@@ -165,16 +165,18 @@ def batch_tag_elements(doc, views, bic, tag_symbol_id, use_leader=False):
 
 
 def batch_grid_bubbles(doc, views, show_bubbles=True):
-    """Toggle grid bubble visibility in selected views."""
+    """Show or hide the bubbles at both ends of every grid in the selected views."""
     updated = failed = 0
     grids = _collect(doc, DB.BuiltInCategory.OST_Grids)
+    ends = (DB.DatumEnds.End0, DB.DatumEnds.End1)
     for view in views:
         for grid in grids:
             try:
-                grid.ShowBubbleInView(
-                    DB.DatumEnds.End0 if show_bubbles else DB.DatumEnds.End0,
-                    view
-                )
+                for end in ends:
+                    if show_bubbles:
+                        grid.ShowBubbleInView(end, view)
+                    else:
+                        grid.HideBubbleInView(end, view)
                 updated += 1
             except Exception:
                 failed += 1
