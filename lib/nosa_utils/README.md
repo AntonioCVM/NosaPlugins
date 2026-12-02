@@ -16,7 +16,6 @@ Helpers shared by the pile tools (PileMaster, AddPileToPilecap, CreatePilecapTyp
 - `point_in_polygon()` / `distance_to_polygon_edge()` - pile-centre vs cap/slab outline checks
 - `ungroup_targets()` / `regroup_restore()` - edit grouped piles inside one Transaction
 
-(The older top-level `lib/pilecap_utils/` package is not used by any plugin.)
 
 ### 📏 unit_conversion.py
 Unit conversions between Revit internal units and metric:
