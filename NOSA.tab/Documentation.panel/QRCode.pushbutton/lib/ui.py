@@ -154,26 +154,10 @@ class QRCodeWindow(NOSAWindow):
         self._doc      = doc    # Revit Document (may be None outside Revit context)
         self._result   = None   # PIL Image or temp PNG path
         self._tmp_path = None   # last temp file (IronPython path); cleaned up on close
-        self._restore_last_url()
         cfg = self.LoadConfig()
         self.ApplyTheme(cfg.get('dark_mode', False))
         self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
 
-    def _restore_last_url(self):
-        try:
-            saved = self.LoadConfig().get('last_url', '')
-            if saved:
-                self.TxtUrl.Text = saved
-        except Exception:
-            log_swallowed(_LOG, u'QRCodeWindow._restore_last_url')
-
-    def _save_last_url(self, url):
-        try:
-            cfg = self.LoadConfig()
-            cfg['last_url'] = url
-            self.SaveConfig(cfg)
-        except Exception:
-            log_swallowed(_LOG, u'QRCodeWindow._save_last_url')
 
     # ------------------------------------------------------------------
     # Cleanup
@@ -276,7 +260,6 @@ class QRCodeWindow(NOSAWindow):
                 + short_note,
                 ok=True
             )
-            self._save_last_url(url)
 
         except Exception as e:
             self._set_status(u'{}'.format(e), error=True)
