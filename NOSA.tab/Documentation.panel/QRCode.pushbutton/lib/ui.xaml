@@ -113,7 +113,7 @@
             <RowDefinition Height="16"/>     <!-- spacer           -->
             <RowDefinition Height="Auto"/>   <!-- URL label        -->
             <RowDefinition Height="Auto"/>   <!-- URL input        -->
-            <RowDefinition Height="14"/>     <!-- spacer           -->
+            <RowDefinition Height="Auto"/>   <!-- Link id option   -->
             <RowDefinition Height="40"/>     <!-- Generate button  -->
             <RowDefinition Height="14"/>     <!-- spacer           -->
             <RowDefinition Height="*"/>      <!-- Preview          -->
@@ -169,6 +169,11 @@
                  Style="{DynamicResource InputBox}"
                  Height="36"
                  KeyDown="TxtUrl_KeyDown"/>
+
+        <CheckBox Grid.Row="4" Name="ChkStripE" Margin="0,8,0,10"
+                  Content="Remove the SharePoint link id (?e=...) for a smaller, easier to scan code"
+                  ToolTip="Shortens the link by about 9 characters. Open the shortened link once to check it still works before printing."
+                  Foreground="{DynamicResource TextColor}" FontSize="11"/>
 
         <!-- ── Generate button ────────────────────────────────────────── -->
         <Button Grid.Row="5" Name="BtnGenerate"

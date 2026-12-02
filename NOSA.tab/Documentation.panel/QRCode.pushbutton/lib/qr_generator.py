@@ -6,6 +6,7 @@ System.Drawing is needed and the same code runs on IronPython and CPython.
 """
 import math
 import os
+import re
 import tempfile
 
 from nosa_utils import qr_encoder
@@ -50,6 +51,22 @@ def layout(matrix, size_mm=24, dpi=1200):
     corner = _nearest(middle - side / 2.0)
     return {'canvas': canvas, 'target': target, 'circles': circles,
             'logo': (corner, corner, side), 'logo_diameter': logo_diameter}
+
+
+_LINK_ID = re.compile(r'([?&])e=[^&#]*(&|$)')
+
+
+def strip_link_id(url):
+    """The URL without its `e=` query parameter (SharePoint link id); unchanged when it has none."""
+    def drop(match):
+        return match.group(1) if match.group(2) == u'&' else u''
+    stripped = _LINK_ID.sub(drop, url, count=1)
+    return stripped.rstrip(u'?&') if stripped != url else url
+
+
+def module_count(text, ecc=u'M'):
+    """Modules per side of the symbol that `text` needs."""
+    return len(qr_encoder.encode(text, ecc))
 
 
 def _nearest(value):

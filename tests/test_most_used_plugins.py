@@ -175,6 +175,22 @@ class QRCodeTests(unittest.TestCase):
         self.assertEqual(side, int(round(7 * module * 0.88)))
         self.assertAlmostEqual(x + side / 2.0, 1134.0, delta=1.0)
 
+    BASE = u'https://example-my.sharepoint.com/:f:/g/' + u'A' * 43 + u'?e='
+
+    def test_strip_link_id_removes_only_the_e_parameter(self):
+        self.assertEqual(qr.strip_link_id(self.BASE + u'AbC123'), self.BASE[:-3])
+        self.assertEqual(qr.strip_link_id(u'https://x.test/p?a=1&e=ZZ&b=2'), u'https://x.test/p?a=1&b=2')
+        self.assertEqual(qr.strip_link_id(u'https://x.test/p?e=ZZ&b=2'), u'https://x.test/p?b=2')
+        self.assertEqual(qr.strip_link_id(u'https://x.test/p?a=1&e=ZZ'), u'https://x.test/p?a=1')
+
+    def test_strip_link_id_leaves_other_text_alone(self):
+        for text in (u'https://x.test/p?a=1', u'https://x.test/p?te=1', u'plain text', u''):
+            self.assertEqual(qr.strip_link_id(text), text)
+
+    def test_stripping_the_id_gives_a_smaller_symbol(self):
+        url = self.BASE + u'AbC123'
+        self.assertLess(qr.module_count(qr.strip_link_id(url)), qr.module_count(url))
+
 
 class SheetExportNamingTests(unittest.TestCase):
 
