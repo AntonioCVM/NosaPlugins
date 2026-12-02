@@ -222,6 +222,21 @@ class PilecapLoadCheckerWindow(NOSAWindow):
         except Exception as e:
             forms.alert("Error applying parameters: {}".format(e))
 
+    def ImportLoads_Click(self, sender, args):
+        from nosa_utils import analytical
+        from nosa_utils.telemetry import log_swallowed
+        source = forms.pick_file(file_ext='xlsx')
+        if not source:
+            return
+        try:
+            count = analytical.import_manual_loads(source)
+        except Exception as e:
+            log_swallowed(u'pilecap_load_checker', u'ImportLoads_Click')
+            forms.alert(u'The loads file could not be imported: {}'.format(e), title='Import loads')
+            return
+        forms.alert(u'{} entries imported. Run the check again to use them.'.format(count),
+                    title='Import loads')
+
     def Export_Click(self, sender, args):
         path = forms.save_file(file_ext='csv')
         if not path:

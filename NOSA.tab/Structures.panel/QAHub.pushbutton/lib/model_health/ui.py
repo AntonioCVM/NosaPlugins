@@ -1061,6 +1061,20 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         self.FL_BtnSelect.IsEnabled    = bool(rows)
         self.FL_BtnExportPDF.IsEnabled = bool(rows)
 
+    def FL_Import_Click(self, sender, args):
+        from nosa_utils import analytical
+        source = forms.pick_file(file_ext='xlsx')
+        if not source:
+            return
+        try:
+            count = analytical.import_manual_loads(source)
+        except Exception as e:
+            log_swallowed(u'qahub', u'FL_Import_Click')
+            forms.alert(u'The loads file could not be imported: {}'.format(e), title=u'Import loads')
+            return
+        forms.alert(u'{} entries imported. Click EXTRACT LOADS to use them.'.format(count),
+                    title=u'Import loads')
+
     def FL_Select_Click(self, sender, args):
         if not self._fl_rows:
             return

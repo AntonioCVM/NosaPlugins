@@ -45,7 +45,8 @@ de API da 0 problemas y 0 entradas obsoletas; `pending.txt` queda vacío.
 
 - `C:\Program Files\Autodesk\Revit\Addins\2027\Bibim.Core.addin` no se pudo borrar (requiere administrador).
 - Arreglados después: `rename_set`/`rename_profile` ya no borran el archivo; `batch_grid_bubbles` actúa en ambos extremos; los dos snapshots inválidos se eliminaron.
-- La hoja de cargas manuales (`NOSA_Configs\foundation_loads.xlsx`) no tiene botón de importación en la interfaz.
+- Botón «Import loads (Excel)» en PilecapLoadChecker y en la pestaña de cargas de QAHub: valida el Excel y lo copia a `NOSA_Configs\foundation_loads.xlsx`.
+- QR: casilla opcional que quita el parámetro `e=` del enlace de SharePoint (más grande el punto, menos módulos); no hay acortador sin servidor.
 
 ## API analítica (C3, opción A)
 

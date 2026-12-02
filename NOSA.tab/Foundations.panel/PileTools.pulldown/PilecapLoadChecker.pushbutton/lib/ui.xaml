@@ -176,6 +176,11 @@
                         </StackPanel>
                     </Border>
 
+                    <Button Content="Import loads (Excel)" Click="ImportLoads_Click"
+                            Style="{DynamicResource SecondaryButton}"
+                            HorizontalAlignment="Left" FontSize="11" Padding="10,5" Margin="0,0,0,10"
+                            ToolTip="Columns: Mark or Id, N, Vx, Vy, Mx, My (kN, kN·m). Used when the model has no member forces."/>
+
                     <CheckBox Name="ChkDarkMode" Content="Dark Mode" Click="Theme_Toggled"
                               Foreground="{DynamicResource TextColor}"/>
                 </StackPanel>

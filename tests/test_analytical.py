@@ -197,6 +197,23 @@ class ManualLoadsTests(unittest.TestCase):
         self.assertEqual(analytical.manual_loads_for(table, 9, u'PC1')['N'], 850.5)
         self.assertIsNone(analytical.manual_loads_for(table, 9, u'PC9'))
 
+    def test_import_copies_a_valid_sheet_to_the_destination(self):
+        source = os.path.join(self.folder, u'cargas_ñ.xlsx')
+        write_xlsx(source, u'Loads', [[u'Mark', u'N', u'Vx', u'Vy', u'Mx', u'My'],
+                                      [u'PC1', 850, 1, 2, 3, 4], [u'PC2', 700, 1, 2, 3, 4]])
+        destination = os.path.join(self.folder, 'NOSA_Configs', 'foundation_loads.xlsx')
+        self.assertEqual(analytical.import_manual_loads(source, destination), 2)
+        self.assertEqual(analytical.load_manual_loads(destination)['mark'][u'PC2']['N'], 700.0)
+
+    def test_import_rejects_a_sheet_without_loads_and_keeps_the_old_file(self):
+        destination = os.path.join(self.folder, 'foundation_loads.xlsx')
+        write_xlsx(destination, u'Loads', [[u'Mark', u'N'], [u'PC1', 100]])
+        bad = os.path.join(self.folder, 'bad.xlsx')
+        write_xlsx(bad, u'Loads', [[u'Name', u'Weight'], [u'PC1', 100]])
+        with self.assertRaises(ValueError):
+            analytical.import_manual_loads(bad, destination)
+        self.assertEqual(analytical.load_manual_loads(destination)['mark'][u'PC1']['N'], 100.0)
+
 
 if __name__ == '__main__':
     unittest.main()

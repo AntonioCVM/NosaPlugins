@@ -345,6 +345,25 @@ def foundation_loads(element, columns, manual_table):
     return None
 
 
+def import_manual_loads(source, destination=None):
+    """Validate a loads sheet and copy it to the default location; returns the number of marks and ids read.
+
+    Raises ValueError when the sheet has no usable row (the destination is then left untouched).
+    """
+    import shutil
+    table = load_manual_loads(source)
+    count = len(table['mark']) + len(table['id'])
+    if count == 0:
+        raise ValueError(u'No loads found: the first row must name the columns Mark or Id, N, Vx, Vy, Mx, My.')
+    destination = destination or default_loads_path()
+    folder = os.path.dirname(destination)
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    if os.path.abspath(source) != os.path.abspath(destination):
+        shutil.copyfile(source, destination)
+    return count
+
+
 def safe_manual_loads(path=None):
     """load_manual_loads that logs and returns an empty table when the sheet cannot be read."""
     try:
