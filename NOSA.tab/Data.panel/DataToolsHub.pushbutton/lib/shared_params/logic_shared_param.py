@@ -42,9 +42,7 @@ def get_shared_parameter_file(app):
 
 
 def _param_type_label(defn):
-    """Data type label, compatible across Revit versions: GetDataType()
-    (2022+, ForgeTypeId) with a LabelUtils lookup, falling back to the
-    pre-2022 ParameterType enum."""
+    """Data type label: GetDataType() with a LabelUtils lookup."""
     try:
         dt = defn.GetDataType()
         try:
@@ -53,9 +51,6 @@ def _param_type_label(defn):
             return dt.TypeId.rsplit(u':', 1)[-1].split(u'-')[0]
     except Exception:
         log_swallowed(_LOG, u'_param_type_label')
-    try:
-        return str(defn.ParameterType)
-    except Exception:
         return u'—'
 
 

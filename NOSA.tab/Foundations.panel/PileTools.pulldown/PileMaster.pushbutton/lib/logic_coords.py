@@ -31,6 +31,7 @@ class CoordinateLogic:
                 return None
             return t.Inverse
         except Exception:
+            log_swallowed(_LOG, u'CoordinateLogic._get_inverse_total_transform')
             return None
 
     def _get_base_point_by_category(self, built_in_category):
@@ -146,12 +147,8 @@ class CoordinateLogic:
                 value_internal_feet, DB.UnitTypeId.Millimeters
             )
         except Exception:
-            try:
-                return DB.UnitUtils.ConvertFromInternalUnits(
-                    value_internal_feet, DB.DisplayUnitType.DUT_MILLIMETERS
-                )
-            except Exception:
-                return value_internal_feet * _uc10.FT_TO_MM
+            log_swallowed(_LOG, u'CoordinateLogic._internal_length_to_mm')
+            return value_internal_feet * _uc10.FT_TO_MM
 
     def _coord_mm_display(self, internal_feet_ord):
         """Formatted mm string with thousands separators and 3 decimals."""
@@ -194,6 +191,7 @@ class CoordinateLogic:
                 basis_x = inv_transform.OfVector(basis_x)
             return math.atan2(basis_x.Y, basis_x.X)
         except Exception:
+            log_swallowed(_LOG, u'CoordinateLogic.get_rotation_angle')
             return 0.0
 
     def ensure_parameters(self, param_definitions):
@@ -251,10 +249,7 @@ class CoordinateLogic:
                 binding = app.Create.NewInstanceBinding(cats)
                 
                 # Determine Group (Data)
-                try:
-                    group_id = DB.GroupTypeId.Data
-                except AttributeError:
-                    group_id = DB.BuiltInParameterGroup.PG_DATA
+                group_id = DB.GroupTypeId.Data
 
                 for name, req_type in missing.items():
                     defn = grp.Definitions.get_Item(name)
@@ -310,6 +305,7 @@ class CoordinateLogic:
                     p_rot.Set(self.get_rotation_angle(el, inv))
             return True
         except Exception:
+            log_swallowed(_LOG, u'CoordinateLogic._write_coords_to_element')
             return False
 
     def update_coordinates(
@@ -332,17 +328,8 @@ class CoordinateLogic:
         X and Y are written as mm text with comma grouping and 3 decimal places.
         Returns (success_count, fail_count).
         """
-        try:
-            spec_text = DB.SpecTypeId.String.Text
-        except AttributeError:
-            try:
-                spec_text = DB.SpecTypeId.Text
-            except AttributeError:
-                spec_text = DB.ParameterType.Text
-        try:
-            spec_angle = DB.SpecTypeId.Angle
-        except AttributeError:
-            spec_angle = DB.ParameterType.Angle
+        spec_text = DB.SpecTypeId.String.Text
+        spec_angle = DB.SpecTypeId.Angle
 
         self.ensure_parameters({
             param_x_name:   spec_text,

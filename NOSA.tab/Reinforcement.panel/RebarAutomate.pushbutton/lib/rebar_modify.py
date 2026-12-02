@@ -107,7 +107,7 @@ def toggle_solids(view, rebars):
     for r in rebars:
         r.SetUnobscuredInView(view, show)
         if hasattr(r, 'SetSolidInView'):
-            r.SetSolidInView(view, show)
+            r.SetSolidInView(view, show)  # api-ok: guarded for the Revit versions that have it
     if show and view.DetailLevel != DB.ViewDetailLevel.Fine:
         view.DetailLevel = DB.ViewDetailLevel.Fine
     return show

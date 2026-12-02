@@ -320,12 +320,10 @@ def _tagged_id(tag):
         ids = list(tag.GetTaggedLocalElementIds())
         if ids:
             return get_id_value(ids[0])
-    except Exception:  # nosa-lint: disable=NOSA006 - older API: the single-id property below
-        pass
-    try:
-        return get_id_value(tag.TaggedLocalElementId)
     except Exception:
-        return None
+        from nosa_utils.telemetry import log_swallowed
+        log_swallowed(u'tag_engine', u'_tagged_id')
+    return None
 
 
 def _rollback_on_error():

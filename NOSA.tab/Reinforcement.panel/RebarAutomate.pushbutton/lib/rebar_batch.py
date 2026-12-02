@@ -222,11 +222,11 @@ def ensure_varying_submarks(doc):
         settings = DBS.ReinforcementSettings.GetReinforcementSettings(doc)
         changed = False
         if hasattr(settings, 'NumberingMethod'):    # 2026+; the old switch is gone in 2027
-            method = DBS.ReinforcementNumberingMethod
-            if settings.NumberingMethod == method.NumberBarsIndividually:
-                settings.NumberingMethod = method.AssignUniqueNumberPerSet
+            method = DBS.ReinforcementNumberingMethod  # api-ok: guarded for the Revit versions that have it
+            if settings.NumberingMethod == method.NumberBarsIndividually:  # api-ok: guarded for the Revit versions that have it
+                settings.NumberingMethod = method.AssignUniqueNumberPerSet  # api-ok: guarded for the Revit versions that have it
                 changed = True
-        elif settings.NumberVaryingLengthRebarsIndividually:
+        elif settings.NumberVaryingLengthRebarsIndividually:  # api-ok: guarded for the Revit versions that have it
             settings.NumberVaryingLengthRebarsIndividually = False
             changed = True
         if settings.RebarVaryingLengthNumberSuffix != SUBMARK_SUFFIX:

@@ -168,7 +168,6 @@
         <TextBox Grid.Row="3" Name="TxtUrl"
                  Style="{DynamicResource InputBox}"
                  Height="36"
-                 Text="https://"
                  KeyDown="TxtUrl_KeyDown"/>
 
         <!-- ── Generate button ────────────────────────────────────────── -->

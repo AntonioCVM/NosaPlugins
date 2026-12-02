@@ -132,9 +132,9 @@ def _segment_letters(doc, definition):
 def _hook_angle(shape, end):
     """Default hook angle in degrees at end 0 or 1 of a RebarShape, 0 when it has none."""
     if hasattr(shape, 'GetTerminationsData'):       # 2026+; GetDefaultHookAngle is gone in 2027
-        data = shape.GetTerminationsData()
-        return data.HookAngleAtStart if end == 0 else data.HookAngleAtEnd
-    return shape.GetDefaultHookAngle(end)
+        data = shape.GetTerminationsData()  # api-ok: guarded for the Revit versions that have it
+        return data.HookAngleAtStart if end == 0 else data.HookAngleAtEnd  # api-ok: guarded for the Revit versions that have it
+    return shape.GetDefaultHookAngle(end)  # api-ok: guarded for the Revit versions that have it
 
 
 def sketch_from_bar(doc, shape, rebar):

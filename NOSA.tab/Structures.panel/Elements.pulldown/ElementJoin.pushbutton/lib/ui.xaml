@@ -231,10 +231,10 @@
                             <CheckBox Name="ChkFloors"      Content="Floors"      IsChecked="True"/>
                             <CheckBox Name="ChkFraming"     Content="Framing"     IsChecked="True"/>
                             <CheckBox Name="ChkColumns"     Content="Columns"     IsChecked="True"/>
-                            <CheckBox Name="ChkWalls"       Content="Walls"       IsChecked="False"/>
-                            <CheckBox Name="ChkFoundations" Content="Foundations" IsChecked="False"/>
-                            <CheckBox Name="ChkRoofs"       Content="Roofs"       IsChecked="False"/>
-                            <CheckBox Name="ChkCeilings"    Content="Ceilings"    IsChecked="False"/>
+                            <CheckBox Name="ChkWalls"       Content="Walls"       IsChecked="True"/>
+                            <CheckBox Name="ChkFoundations" Content="Foundations" IsChecked="True"/>
+                            <CheckBox Name="ChkRoofs"       Content="Roofs"       IsChecked="True"/>
+                            <CheckBox Name="ChkCeilings"    Content="Ceilings"    IsChecked="True"/>
                         </StackPanel>
                     </Border>
 
