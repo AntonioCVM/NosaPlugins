@@ -176,6 +176,7 @@ class NOSAWindow(WPFWindow):
             self.dark_mode = ThemeManager.load_theme()
             self.ApplyTheme(self.dark_mode)
             self._restore_window_size()
+            self.PreviewKeyDown += self._nosa_key_down
             self._init_ok = True
         except Exception as e:
             self._init_ok = False
@@ -302,6 +303,45 @@ class NOSAWindow(WPFWindow):
     # ------------------------------------------------------------------
     # Window size persistence (resizable windows only)
     # ------------------------------------------------------------------
+
+    def _nosa_key_down(self, sender, args):
+        """Esc closes the window, Enter presses the button marked IsDefault; both leave open menus and text editing alone."""
+        try:
+            from System.Windows import RoutedEventArgs
+            from System.Windows.Input import Key, Keyboard
+            from System.Windows.Controls import Button, ComboBox, TextBox, DataGrid, DataGridCell
+            focused = Keyboard.FocusedElement
+            if args.Key == Key.Escape:
+                if isinstance(focused, ComboBox) and focused.IsDropDownOpen:
+                    return
+                if isinstance(focused, TextBox) and isinstance(focused.Parent, DataGridCell):
+                    return
+                args.Handled = True
+                self.Close()
+            elif args.Key == Key.Enter:
+                if isinstance(focused, (Button, ComboBox, DataGrid)):
+                    return
+                if isinstance(focused, TextBox) and focused.AcceptsReturn:
+                    return
+                default = self._find_default_button(self)
+                if default is not None and default.IsEnabled and default.IsVisible:
+                    args.Handled = True
+                    default.RaiseEvent(RoutedEventArgs(Button.ClickEvent))
+        except Exception:
+            log_swallowed(_LOG, u'_nosa_key_down')
+
+    def _find_default_button(self, root):
+        """The first Button with IsDefault set, searching the visual tree; None if there is none."""
+        from System.Windows import Media
+        from System.Windows.Controls import Button
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, Button) and node.IsDefault:
+                return node
+            for i in range(Media.VisualTreeHelper.GetChildrenCount(node)):
+                stack.append(Media.VisualTreeHelper.GetChild(node, i))
+        return None
 
     def _is_resizable(self):
         try:

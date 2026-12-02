@@ -70,3 +70,6 @@ AddedItems
 CopyTo
 IsFrozen
 ForegroundProperty
+IsDropDownOpen
+AcceptsReturn
+RaiseEvent

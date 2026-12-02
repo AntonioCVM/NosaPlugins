@@ -44,14 +44,27 @@ class ThemeManager:
         )
 
     @staticmethod
+    def revit_is_dark():
+        """True when Revit itself (2024+) runs its dark theme; False when light, or on a Revit without a theme."""
+        try:
+            from Autodesk.Revit.UI import UIThemeManager, UITheme
+            return UIThemeManager.CurrentTheme == UITheme.Dark
+        except Exception:
+            log_swallowed(_LOG, u'revit_is_dark')
+            return False
+
+    @staticmethod
     def load_theme(config_file=None):
+        """The user's saved choice; before they have made one, follow Revit's own theme."""
         try:
             target_file = config_file if config_file else ThemeManager._get_default_config_file()
             if os.path.exists(target_file):
-                return read_json(target_file).get('dark_mode', False)
+                saved = read_json(target_file).get('dark_mode')
+                if saved is not None:
+                    return bool(saved)
         except Exception:
             log_swallowed(_LOG, u'load_theme')
-        return False
+        return ThemeManager.revit_is_dark()
     
     @staticmethod
     def save_theme(dark_mode, config_file=None):
