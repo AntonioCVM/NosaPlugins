@@ -21,7 +21,6 @@ from logic_sheets    import SheetLogic
 from logic_dmu       import read_config as _dmu_read_config, write_config as _dmu_write_config
 from logic_report    import collect_report, get_levels, export_xlsx as _report_xlsx, export_csv as _report_csv
 from logic_schedule  import list_pile_schedules, create_or_open_schedule
-from System          import Int64
 from System.Collections.Generic import List
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
@@ -531,7 +530,7 @@ class PileMasterWindow(NOSAWindow):
         if not selected:
             return
         try:
-            ids = [DB.ElementId(Int64(int(w.el_id))) for w in selected if w.el_id is not None]
+            ids = [element_id_from_int(w.el_id) for w in selected if w.el_id is not None]
             if ids:
                 self.uidoc.Selection.SetElementIds(List[DB.ElementId](ids))
         except Exception:
@@ -551,8 +550,6 @@ class PileMasterWindow(NOSAWindow):
                 log_swallowed(_LOG, u'PileMasterWindow.ReportXlsx_Click')
             _report_xlsx(self._report_rows, path, proj)
             forms.alert(u'Excel exported:\n{}'.format(path))
-        except ImportError:
-            forms.alert(u'openpyxl not available. Use Export CSV instead.')
         except Exception as e:
             forms.alert(u'Export error:\n{}'.format(e))
 

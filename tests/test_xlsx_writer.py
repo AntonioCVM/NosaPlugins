@@ -10,6 +10,7 @@ _LIB = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'lib'))
 if _LIB not in sys.path:
     sys.path.insert(0, _LIB)
 
+from nosa_utils.xlsx_reader import read_rows, sheet_names  # noqa: E402
 from nosa_utils.xlsx_writer import column_letter, write_xlsx  # noqa: E402
 
 # 1x1 white PNG
@@ -35,18 +36,9 @@ class XlsxWriterTests(unittest.TestCase):
         for part in ('[Content_Types].xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml',
                      'xl/drawings/drawing1.xml', 'xl/media/image1.png'):
             self.assertIn(part, names)
-        try:
-            import openpyxl
-        except ImportError:
-            return
-        wb = openpyxl.load_workbook(path)
-        ws = wb.active
-        self.assertEqual(ws.title, u'Bar Bending Schedule')
-        self.assertEqual(ws['A2'].value, u'C1 & C2')
-        self.assertEqual(ws['B2'].value, u'01')          # marks stay text
-        self.assertEqual(ws['C2'].value, 12.5)
-        self.assertTrue(ws['A1'].font.b)
-        self.assertEqual(ws.row_dimensions[2].height, 45)
+        self.assertEqual(sheet_names(path), [u'Bar Bending Schedule'])
+        rows = read_rows(path)
+        self.assertEqual(rows[1], [u'C1 & C2', u'01', 12.5])     # marks stay text
 
 
 if __name__ == '__main__':

@@ -1219,7 +1219,7 @@ def set_varying(rebar):
     """
     kind = getattr(DBS, 'DistributionType', None)
     if kind is not None and hasattr(rebar, 'DistributionType'):
-        rebar.DistributionType = kind.VaryingLength
+        rebar.DistributionType = kind.VaryingLength  # api-ok: guarded for the Revit versions that have it
         return
     rebar.GetShapeDrivenAccessor().UseRebarConstraintsToProduceVaryingBars = True
 
@@ -1235,9 +1235,9 @@ def _varying_error_mm(rebar, wanted):
 
 def _set_preferred(mgr, handle, constraint):
     if hasattr(mgr, 'SetPreferredConstraint'):
-        mgr.SetPreferredConstraint(constraint)
+        mgr.SetPreferredConstraint(constraint)  # api-ok: guarded for the Revit versions that have it
     else:
-        mgr.SetPreferredConstraintForHandle(handle, constraint)  # Revit 2024
+        mgr.SetPreferredConstraintForHandle(handle, constraint)  # Revit 2024  # api-ok: guarded for the Revit versions that have it
 
 
 def fit_varying_ends(doc, rebar, host, wanted, passes=2):
@@ -1390,9 +1390,9 @@ def pin_rebar_to_host_faces(doc, rebar, host, inset_mm, foreign_handles=(), top_
             target = min((inset_mm, inset_mm + top_extra_mm), key=lambda o: abs(o - now))
         nearest.SetDistanceToTargetHostFace(-target / _MM_PER_FT)
         if hasattr(mgr, 'SetPreferredConstraint'):
-            mgr.SetPreferredConstraint(nearest)
+            mgr.SetPreferredConstraint(nearest)  # api-ok: guarded for the Revit versions that have it
         else:
-            mgr.SetPreferredConstraintForHandle(handle, nearest)  # Revit 2024
+            mgr.SetPreferredConstraintForHandle(handle, nearest)  # Revit 2024  # api-ok: guarded for the Revit versions that have it
         pinned += 1
     return pinned
 
@@ -1410,8 +1410,8 @@ def api_capabilities():
 
 def hook_orientation_left():
     """'Left' hook orientation: RebarHookOrientation up to Revit 2026, RebarTerminationOrientation from 2027."""
-    enum = getattr(DBS, 'RebarHookOrientation', None) or DBS.RebarTerminationOrientation
-    return enum.Left
+    enum = getattr(DBS, 'RebarHookOrientation', None) or DBS.RebarTerminationOrientation  # api-ok: guarded for the Revit versions that have it
+    return enum.Left  # api-ok: guarded for the Revit versions that have it
 
 
 def long_leg_last(curves):
@@ -1440,7 +1440,7 @@ def rebar_from_curves(doc, style, bar_type, start_hook, end_hook, host, normal, 
         return DBS.Rebar.CreateFromCurves(
             doc, style, bar_type, start_hook, end_hook, host, normal, curves,
             start_orientation, end_orientation, use_existing_shape, create_new_shape)
-    terminations = DBS.BarTerminationsData(doc)
+    terminations = DBS.BarTerminationsData(doc)  # api-ok: guarded for the Revit versions that have it
     if start_hook is not None:
         terminations.HookTypeIdAtStart = start_hook.Id
     if end_hook is not None:
@@ -1475,13 +1475,13 @@ def point_start_hook(doc, rebar, hook_dir):
     if foot.GetLength() < 1e-6 or foot.DotProduct(DB.XYZ(hook_dir.X, hook_dir.Y, 0.0)) >= 0.0:
         return False
     if hasattr(rebar, 'GetHookOrientation'):
-        enum = DBS.RebarHookOrientation
-        current = rebar.GetHookOrientation(0)
-        rebar.SetHookOrientation(0, enum.Right if current == enum.Left else enum.Left)
+        enum = DBS.RebarHookOrientation  # api-ok: guarded for the Revit versions that have it
+        current = rebar.GetHookOrientation(0)  # api-ok: guarded for the Revit versions that have it
+        rebar.SetHookOrientation(0, enum.Right if current == enum.Left else enum.Left)  # api-ok: guarded for the Revit versions that have it
     else:
-        enum = DBS.RebarTerminationOrientation  # Revit 2027
-        current = rebar.GetTerminationOrientation(0)
-        rebar.SetTerminationOrientation(0, enum.Right if current == enum.Left else enum.Left)
+        enum = DBS.RebarTerminationOrientation  # Revit 2027  # api-ok: guarded for the Revit versions that have it
+        current = rebar.GetTerminationOrientation(0)  # api-ok: guarded for the Revit versions that have it
+        rebar.SetTerminationOrientation(0, enum.Right if current == enum.Left else enum.Left)  # api-ok: guarded for the Revit versions that have it
     return True
 
 
@@ -1583,7 +1583,7 @@ def rebar_from_curves_and_shape(doc, shape, bar_type, host, normal, curves):
         return DBS.Rebar.CreateFromCurvesAndShape(
             doc, shape, bar_type, None, None, host, normal, curves,
             hook_orientation_left(), hook_orientation_left())
-    terminations = DBS.BarTerminationsData(doc)
+    terminations = DBS.BarTerminationsData(doc)  # api-ok: guarded for the Revit versions that have it
     return DBS.Rebar.CreateFromCurvesAndShape(
         doc, shape, bar_type, host, normal, curves, terminations)
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import os, sys, json, datetime
+import os, sys, datetime
 
 from Autodesk.Revit import DB
 
@@ -7,6 +7,7 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'IssueWorkflowHub'
@@ -24,8 +25,7 @@ def load_log():
     path = _log_path()
     if os.path.isfile(path):
         try:
-            with open(path, 'r') as f:
-                return json.load(f)
+            return read_json(path)
         except Exception:
             log_swallowed(_LOG, u'load_log')
     return []
@@ -33,10 +33,7 @@ def load_log():
 
 def save_log(records):
     try:
-        if not os.path.isdir(_CONFIGS):
-            os.makedirs(_CONFIGS)
-        with open(_log_path(), 'w') as f:
-            json.dump(records, f, indent=2)
+        write_json(_log_path(), records)
     except Exception:
         log_swallowed(_LOG, u'save_log')
 

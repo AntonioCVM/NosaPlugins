@@ -26,8 +26,8 @@ reading `doc.PathName`/`doc.Title` (both plain attribute reads, safe
 on a fake/mock doc in a pure test) — no `import Autodesk.Revit` here.
 """
 import hashlib
-import json
 import os
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarautomate'
 
@@ -90,9 +90,7 @@ def load(doc):
     path = config_path(doc)
     if os.path.isfile(path):
         try:
-            import io
-            with io.open(path, 'r', encoding='utf-8') as f:
-                loaded = json.load(f)
+            loaded = read_json(path)
             if isinstance(loaded, dict):
                 data.update(loaded)
         except Exception:
@@ -106,11 +104,7 @@ def save(doc, data):
     none saved yet) and writes it back. Returns the merged dict that
     was actually written.
     """
-    if not os.path.isdir(_CONFIG_DIR):
-        os.makedirs(_CONFIG_DIR)
     merged = load(doc)
     merged.update(data)
-    import io
-    with io.open(config_path(doc), 'w', encoding='utf-8') as f:
-        json.dump(merged, f, indent=2, sort_keys=True)
+    write_json(config_path(doc), merged, sort_keys=True)
     return merged

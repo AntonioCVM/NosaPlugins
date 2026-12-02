@@ -164,6 +164,9 @@ class PilecapLoadCheckerWindow(NOSAWindow):
             self._rows.Add(CapRow(r))
         self.SetLoading(False)
         self.BtnExport.IsEnabled = True
+        caps = sum(1 for r in data['results'] if r.get('type') == 'Cap')
+        if caps and data.get('without_loads') == caps:
+            forms.alert(data['loads_note'], title='Pilecap loads')
 
     def Grid_SelectionChanged(self, sender, args):
         row = self.GridResults.SelectedItem

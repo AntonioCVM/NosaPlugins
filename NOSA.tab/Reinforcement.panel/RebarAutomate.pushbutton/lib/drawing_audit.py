@@ -74,10 +74,9 @@ def _tagged(tag):
     try:
         return [_id(i) for i in tag.GetTaggedLocalElementIds()]
     except Exception:
-        try:
-            return [_id(tag.TaggedLocalElementId)]
-        except Exception:
-            return []
+        from nosa_utils.telemetry import log_swallowed
+        log_swallowed(u'rebarautomate.drawing_audit', u'_tagged')
+        return []
 
 
 def _tag_box(tag, view, f):

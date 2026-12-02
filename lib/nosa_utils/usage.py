@@ -2,8 +2,8 @@
 import os
 import re
 import sys
-import json
 import numbers
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.usage'
 
@@ -202,8 +202,7 @@ def migrate(data):
 
 def _read_raw():
     try:
-        with open(_USAGE_FILE, 'r') as f:
-            return json.load(f)
+        return read_json(_USAGE_FILE)
     except Exception:
         return {}
 
@@ -217,10 +216,7 @@ def _load():
 
 def _save(data):
     try:
-        if not os.path.isdir(_CONFIGS_DIR):
-            os.makedirs(_CONFIGS_DIR)
-        with open(_USAGE_FILE, 'w') as f:
-            json.dump(data, f, indent=2, sort_keys=True)
+        write_json(_USAGE_FILE, data, sort_keys=True)
     except Exception:
         log_swallowed(_LOG, u'_save')
 

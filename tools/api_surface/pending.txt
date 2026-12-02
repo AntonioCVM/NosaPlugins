@@ -1,0 +1,1 @@
+# Names that exist in some Revit versions only and are still being migrated: 'relative/path.py name' per line.

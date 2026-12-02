@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import os, sys, io, csv
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_id_from_int
 _LOG = u'rebarhub'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__),
@@ -11,7 +12,6 @@ if _lib not in sys.path:
 from Autodesk.Revit import DB
 from System.Collections.ObjectModel import ObservableCollection
 from System.Collections.Generic import List
-from System import Int64
 import System.Windows
 import System.Windows.Media as WM
 from System.Windows.Media import Brushes
@@ -352,7 +352,7 @@ class RebarHubWindow(NOSAWindow):
         if ids:
             try:
                 eid_list = List[DB.ElementId](
-                    [DB.ElementId(Int64(int(i))) for i in ids])
+                    [element_id_from_int(i) for i in ids])
                 self.uidoc.Selection.SetElementIds(eid_list)
             except Exception:
                 log_swallowed(_LOG, u'RebarHubWindow.RsGrid_SelectionChanged')
@@ -372,8 +372,6 @@ class RebarHubWindow(NOSAWindow):
                 log_swallowed(_LOG, u'RebarHubWindow.RsExportXlsx_Click')
             _sched_logic.export_xlsx(self._rs_rows, self._rs_totals, path, proj)
             forms.alert(u'Excel exported:\n{}'.format(path))
-        except ImportError:
-            forms.alert(u'openpyxl not available. Use "Export CSV" instead.')
         except Exception as e:
             forms.alert(u'Export error:\n{}'.format(e))
 
@@ -506,7 +504,7 @@ class RebarHubWindow(NOSAWindow):
             forms.alert(u'No FAIL elements in the active tab.')
             return
         try:
-            eid_list = List[DB.ElementId]([DB.ElementId(Int64(int(i))) for i in ids])
+            eid_list = List[DB.ElementId]([element_id_from_int(i) for i in ids])
             self.uidoc.Selection.SetElementIds(eid_list)
             self.TxtAudSummary.Text = u'{} element(s) selected in Revit.'.format(len(ids))
         except Exception as e:

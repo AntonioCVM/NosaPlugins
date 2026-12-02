@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 import os, sys
 import System.Windows
-from System import Int64
 from System.Collections.ObjectModel import ObservableCollection
 from System.Collections.Generic import List
 
 from Autodesk.Revit import DB
 from pyrevit import forms, revit
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_id_from_int
 _LOG = u'surveyexport'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', '..', 'lib'))
@@ -144,7 +144,7 @@ class SurveyExportWindow(NOSAWindow):
         if not selected:
             return
         try:
-            ids = List[DB.ElementId]([DB.ElementId(Int64(int(r.id))) for r in selected])
+            ids = List[DB.ElementId]([element_id_from_int(r.id) for r in selected])
             revit.uidoc.Selection.SetElementIds(ids)
         except Exception:
             log_swallowed(_LOG, u'SurveyExportWindow.SV_Grid_SelectionChanged')
@@ -153,7 +153,7 @@ class SurveyExportWindow(NOSAWindow):
         if not self._sv_rows:
             return
         try:
-            ids = List[DB.ElementId]([DB.ElementId(Int64(int(r['id']))) for r in self._sv_rows])
+            ids = List[DB.ElementId]([element_id_from_int(r['id']) for r in self._sv_rows])
             revit.uidoc.Selection.SetElementIds(ids)
             self.SV_TxtStatus.Text = u'{} elements selected.'.format(len(ids))
         except Exception as e:
@@ -173,8 +173,6 @@ class SurveyExportWindow(NOSAWindow):
                 log_swallowed(_LOG, u'SurveyExportWindow.SV_ExportXlsx_Click')
             _sv_logic.export_xlsx(self._sv_rows, path, name)
             forms.alert(u'Excel exported:\n{}'.format(path))
-        except ImportError:
-            forms.alert(u'openpyxl not available. Use CSV export.')
         except Exception as e:
             forms.alert(u'Export error: {}'.format(e))
 
@@ -306,7 +304,7 @@ class SurveyExportWindow(NOSAWindow):
         if not selected:
             return
         try:
-            ids = List[DB.ElementId]([DB.ElementId(Int64(int(r.id))) for r in selected])
+            ids = List[DB.ElementId]([element_id_from_int(r.id) for r in selected])
             revit.uidoc.Selection.SetElementIds(ids)
         except Exception:
             log_swallowed(_LOG, u'SurveyExportWindow.PS_Grid_SelectionChanged')
@@ -315,7 +313,7 @@ class SurveyExportWindow(NOSAWindow):
         if not self._ps_rows:
             return
         try:
-            ids = List[DB.ElementId]([DB.ElementId(Int64(int(r['id']))) for r in self._ps_rows])
+            ids = List[DB.ElementId]([element_id_from_int(r['id']) for r in self._ps_rows])
             revit.uidoc.Selection.SetElementIds(ids)
             self.PS_TxtStatus.Text = u'{} pile(s) selected.'.format(len(ids))
         except Exception as e:
@@ -335,8 +333,6 @@ class SurveyExportWindow(NOSAWindow):
                 log_swallowed(_LOG, u'SurveyExportWindow.PS_ExportXlsx_Click')
             _ps_logic.export_xlsx(self._ps_rows, path, name)
             forms.alert(u'Excel exported:\n{}'.format(path))
-        except ImportError:
-            forms.alert(u'openpyxl not available. Use CSV.')
         except Exception as e:
             forms.alert(u'Error: {}'.format(e))
 

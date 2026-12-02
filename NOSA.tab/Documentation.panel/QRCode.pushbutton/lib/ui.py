@@ -1,21 +1,15 @@
 # -*- coding: utf-8 -*-
-"""
-QRCode pushbutton – WPF code-behind (unified: generation + titleblock placement).
-
-generate_nosa_qr() returns:
-    CPython3   → PIL.Image  (RGBA)          → stream directly to WPF BitmapImage
-    IronPython → str (temp PNG file path)   → load from file URI into WPF BitmapImage
-"""
+"""QRCode pushbutton: WPF code-behind (generation and titleblock placement)."""
 
 import os
+import shutil
 import sys
-
-from pyrevit import forms
+import traceback
 
 import System.Windows
 import System.Windows.Media as Media
 import System.Windows.Input as Input
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_error, log_swallowed
 _LOG = u'qrcode'
 
 # ---------------------------------------------------------------------------
@@ -30,6 +24,7 @@ if _ext_lib not in sys.path:
     sys.path.insert(0, _ext_lib)
 
 import qr_generator   # noqa: E402
+from nosa_utils import qr_encoder
 from nosa_utils.base_window import NOSAWindow
 
 
@@ -96,32 +91,8 @@ def _load_tb_logic():
     return mod
 
 
-# ---------------------------------------------------------------------------
-# WPF bitmap helpers
-# ---------------------------------------------------------------------------
-
-def _pil_to_wpf_bitmap(pil_img):
-    """Stream a PIL RGBA image directly into a WPF BitmapImage (no disk I/O)."""
-    import io
-    from System.IO import MemoryStream
-    from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
-
-    buf = io.BytesIO()
-    pil_img.save(buf, format='PNG')
-    data = buf.getvalue()
-
-    ms  = MemoryStream(bytearray(data))
-    bmp = BitmapImage()
-    bmp.BeginInit()
-    bmp.StreamSource  = ms
-    bmp.CacheOption   = BitmapCacheOption.OnLoad
-    bmp.EndInit()
-    bmp.Freeze()
-    return bmp
-
-
 def _path_to_wpf_bitmap(png_path):
-    """Load a PNG file into a WPF BitmapImage."""
+    """Load a PNG file into a WPF BitmapImage without keeping the file open."""
     from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
     from System import Uri, UriKind
 
@@ -132,13 +103,6 @@ def _path_to_wpf_bitmap(png_path):
     bmp.EndInit()
     bmp.Freeze()
     return bmp
-
-
-def _result_to_wpf_bitmap(result):
-    """Accept either a PIL Image or a file path and return a WPF BitmapImage."""
-    if isinstance(result, str):
-        return _path_to_wpf_bitmap(result)
-    return _pil_to_wpf_bitmap(result)
 
 
 # ---------------------------------------------------------------------------
@@ -152,24 +116,28 @@ class QRCodeWindow(NOSAWindow):
         xaml = os.path.join(os.path.dirname(__file__), 'ui.xaml')
         NOSAWindow.__init__(self, xaml, 'qr_code')
         self._doc      = doc    # Revit Document (may be None outside Revit context)
-        self._result   = None   # PIL Image or temp PNG path
-        self._tmp_path = None   # last temp file (IronPython path); cleaned up on close
+        self._result   = None   # temporary PNG of the last generated code
+        self.Closed   += self._discard_result
         cfg = self.LoadConfig()
         self.ApplyTheme(cfg.get('dark_mode', False))
         self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
 
-
     # ------------------------------------------------------------------
-    # Cleanup
+    # Cleanup and errors
     # ------------------------------------------------------------------
 
-    def _cleanup_tmp(self):
-        if self._tmp_path and os.path.exists(self._tmp_path):
-            try:
-                os.unlink(self._tmp_path)
-            except Exception:
-                log_swallowed(_LOG, u'QRCodeWindow._cleanup_tmp')
-            self._tmp_path = None
+    def _discard_result(self, sender=None, args=None):
+        if self._result:
+            qr_generator.discard(self._result)
+            self._result = None
+
+    def _log_failure(self, where, error):
+        """Write the current exception to nosa_errors.log."""
+        try:
+            version = self._doc.Application.VersionNumber
+        except Exception:
+            version = None  # no document: the entry is still written
+        log_error(u'QRCode/' + where, u'{}'.format(error), traceback.format_exc(), version)
 
     # ------------------------------------------------------------------
     # Event handlers
@@ -197,29 +165,17 @@ class QRCodeWindow(NOSAWindow):
         if dlg.ShowDialog() == True:  # noqa: E712
             path = dlg.FileName
             try:
-                if isinstance(self._result, str):
-                    import shutil
-                    shutil.copy(self._result, path)
-                else:
-                    self._result.save(path, dpi=(300, 300))
+                shutil.copy(self._result, path)
                 self._set_status(
                     u'\u2713  Saved \u2192 {}'.format(os.path.basename(path)), ok=True
                 )
             except Exception as e:
-                self._set_status(u'Save failed: {}'.format(e), error=True)
+                self._log_failure(u'Save', e)
+                self._set_status(u'The PNG could not be saved: {}'.format(e), error=True)
 
     # ------------------------------------------------------------------
     # Core logic
     # ------------------------------------------------------------------
-
-    def _confirm_install_deps(self):
-        return forms.alert(
-            u'QR code generation needs the "qrcode" and "Pillow" Python '
-            u'packages, which are not installed yet.\n\n'
-            u'Install them now via pip?',
-            title=u'NOSA — Install dependencies',
-            yes=True, no=True
-        )
 
     def _do_generate(self):
         url = (self.TxtUrl.Text or '').strip()
@@ -229,7 +185,13 @@ class QRCodeWindow(NOSAWindow):
 
         self._set_status(u'Generating\u2026')
         self.BtnGenerate.IsEnabled = False
-        self._cleanup_tmp()
+        self.BtnSave.IsEnabled = False
+        self.BtnPlaceTB.IsEnabled = False
+        self._discard_result()
+        self.PreviewImage.Source       = None
+        self.PreviewImage.Visibility   = System.Windows.Visibility.Collapsed
+        self.RectChecker.Visibility    = System.Windows.Visibility.Collapsed
+        self.TxtPlaceholder.Visibility = System.Windows.Visibility.Visible
 
         try:
             # Clean the URL locally (strip SharePoint tracking params)
@@ -237,14 +199,9 @@ class QRCodeWindow(NOSAWindow):
             if was_shortened:
                 self.TxtUrl.Text = url
 
-            result = qr_generator.generate_nosa_qr(url, confirm=self._confirm_install_deps)
+            self._result = qr_generator.generate_nosa_qr(url)
 
-            # Track temp file so we can clean it up later
-            if isinstance(result, str):
-                self._tmp_path = result
-            self._result = result
-
-            bmp = _result_to_wpf_bitmap(result)
+            bmp = _path_to_wpf_bitmap(self._result)
             self.PreviewImage.Source     = bmp
             self.PreviewImage.Visibility = System.Windows.Visibility.Visible
             self.RectChecker.Visibility  = System.Windows.Visibility.Visible
@@ -261,8 +218,12 @@ class QRCodeWindow(NOSAWindow):
                 ok=True
             )
 
+        except qr_encoder.QRDataTooLong as e:
+            self._set_status(u'{} Please use a shorter link.'.format(e), error=True)
         except Exception as e:
-            self._set_status(u'{}'.format(e), error=True)
+            self._log_failure(u'Generate', e)
+            self._set_status(u'The QR code could not be generated: {} '
+                             u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
             self.BtnGenerate.IsEnabled = True
 
@@ -284,28 +245,24 @@ class QRCodeWindow(NOSAWindow):
 
             summary = u'{} updated'.format(ok_count)
             if skip_count:
-                summary += u', {} without image (skipped)'.format(skip_count)
+                summary += u', {} without a QR image (skipped)'.format(skip_count)
             if err_count:
-                summary += u', {} error(s)'.format(err_count)
+                summary += u', {} error(s), details in nosa_errors.log'.format(err_count)
             self._set_tb_status(summary,
                                 ok=(err_count == 0 and ok_count > 0),
-                                error=(err_count > 0 and ok_count == 0))
+                                error=(err_count > 0 or ok_count == 0))
 
-            lines = []
-            for name, status, msg in results:
-                if status == 'ok':
-                    icon = u'\u2713'
-                elif status == 'skip':
-                    icon = u'\u25cb'
-                else:
-                    icon = u'\u2717'
-                detail = u' \u2192 {}'.format(msg) if status == 'error' else u''
-                lines.append(u'{}  {}{}'.format(icon, name, detail))
-            self._set_status(u'  \u2502  '.join(lines),
-                             ok=(err_count == 0 and ok_count > 0))
+            icons = {'ok': u'\u2713', 'skip': u'\u25cb', 'error': u'\u2717'}
+            lines = [u'{}  {} \u2192 {}'.format(icons[status], name, msg)
+                     for name, status, msg in results]
+            self._set_status(u'\n'.join(lines),
+                             ok=(err_count == 0 and ok_count > 0),
+                             error=(err_count > 0 or ok_count == 0))
 
         except Exception as e:
-            self._set_tb_status(u'Error: {}'.format(e), error=True)
+            self._log_failure(u'PlaceTitleblocks', e)
+            self._set_tb_status(u'The titleblocks could not be updated: {} '
+                                u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
             self.BtnPlaceTB.IsEnabled = True
 

@@ -236,13 +236,15 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Name="TxtStatus"
-                           Grid.Column="0"
-                           Text=""
-                           FontSize="10"
-                           Foreground="{DynamicResource SubText}"
-                           VerticalAlignment="Center"
-                           TextWrapping="Wrap"/>
+                <ScrollViewer Grid.Column="0" MaxHeight="64"
+                              VerticalAlignment="Center"
+                              VerticalScrollBarVisibility="Auto">
+                    <TextBlock Name="TxtStatus"
+                               Text=""
+                               FontSize="10"
+                               Foreground="{DynamicResource SubText}"
+                               TextWrapping="Wrap"/>
+                </ScrollViewer>
 
                 <Button Grid.Column="2" Name="BtnSave"
                         Content="  Save PNG  "

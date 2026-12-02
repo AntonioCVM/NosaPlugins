@@ -8,6 +8,8 @@ Points are view or sheet mm; tolerances paper mm.
 import json
 import re
 
+from nosa_utils import json_io
+
 MOVED_PAPER_MM = 0.5
 RECORD_VERSION = 1
 
@@ -78,7 +80,7 @@ def viewport_moved(record, centre, tol_mm=1.0):
 def encode(record):
     out = dict(record)
     out['v'] = RECORD_VERSION
-    return json.dumps(out, sort_keys=True)
+    return json_io.dumps(out, indent=None, sort_keys=True)
 
 
 def decode(text):

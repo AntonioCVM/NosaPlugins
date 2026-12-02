@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import json
 import math
 import os
 import re
@@ -17,6 +16,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils import geometry, config_manager
+from nosa_utils.json_io import read_json
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.pilecap_utils import point_in_polygon, distance_to_polygon_edge
@@ -53,8 +53,7 @@ def _read_legacy_config(path=None):
     path = path or _LEGACY_CONFIG_FILE
     try:
         if os.path.exists(path):
-            with open(path, 'r') as f:
-                data = json.load(f)
+            data = read_json(path)
             if isinstance(data, dict):
                 return data
     except Exception:

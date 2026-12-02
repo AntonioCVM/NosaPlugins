@@ -218,80 +218,41 @@ def renumber_marks(doc, bars, prefix, start_num):
 def export_bs8666_excel(bars_grouped, filepath, project_no=u'', rev=u'P01'):
     """Export to Excel in BS 8666 schedule format."""
     try:
-        import openpyxl
-        from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
-
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = u'BS 8666 Schedule'
-
-        ORANGE = 'FFFF5F00'
-        LGREY  = 'FFF5F5F5'
-        WHITE  = 'FFFFFFFF'
-        BLACK  = 'FF000000'
-
-        hdr_fill  = PatternFill('solid', fgColor=ORANGE)
-        hdr_font  = Font(bold=True, color='FFFFFFFF', name='Calibri', size=10)
-        body_font = Font(name='Calibri', size=10)
-        c_align   = Alignment(horizontal='center', vertical='center')
-        l_align   = Alignment(horizontal='left',   vertical='center')
-        thin      = Side(border_style='thin', color=BLACK)
-        border    = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-        # Title rows
-        ws['A1'] = u'NOSA Engineering — Reinforcement Bar Bending Schedule'
-        ws['A1'].font = Font(bold=True, size=12, name='Calibri')
-        ws['A2'] = u'Project: {}    Rev: {}'.format(project_no, rev)
-        ws['A2'].font = Font(size=10, name='Calibri')
-        ws.merge_cells('A1:L1')
-        ws.merge_cells('A2:L2')
-
-        # Header row (row 4)
+        from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
+        head = style(bold=True, color=u'FFFFFF', fill=u'FF5F00', font=u'Calibri', border=True,
+                     border_color=u'000000', halign=u'center')
+        body = style(font=u'Calibri', border=True, border_color=u'000000', halign=u'center')
+        bold = style(bold=True, font=u'Calibri')
         headers = ['Bar Mark', 'Type & Size', 'No. of Mbrs', 'No. in Each',
                    'Total No.', 'Length of Each (mm)', 'Shape Code',
                    'A (mm)', 'B (mm)', 'C (mm)', 'D (mm)', 'Total Mass (kg)']
-        widths  = [12, 12, 12, 10, 10, 18, 12, 10, 10, 10, 10, 14]
-
-        for col_idx, (h, w) in enumerate(zip(headers, widths), 1):
-            cell = ws.cell(row=4, column=col_idx, value=h)
-            cell.fill   = hdr_fill
-            cell.font   = hdr_font
-            cell.alignment = c_align
-            cell.border = border
-            ws.column_dimensions[ws.cell(row=4, column=col_idx).column_letter].width = w
-
-        # Data rows
-        row_num = 5
+        widths = [12, 12, 12, 10, 10, 18, 12, 10, 10, 10, 10, 14]
+        table = [[StyledCell(u'NOSA Engineering — Reinforcement Bar Bending Schedule',
+                             style(bold=True, size=12, font=u'Calibri'))],
+                 [StyledCell(u'Project: {}    Rev: {}'.format(project_no, rev), style(font=u'Calibri'))],
+                 [], [StyledCell(h, head) for h in headers]]
         sorted_groups = sorted(bars_grouped.values(), key=lambda g: g['mark'])
-        for g in sorted_groups:
-            fill = PatternFill('solid', fgColor=LGREY) if row_num % 2 == 0 else PatternFill('solid', fgColor=WHITE)
+        for n, g in enumerate(sorted_groups):
+            fill = u'F5F5F5' if (n + 5) % 2 == 0 else u'FFFFFF'
             vals = [
                 g['mark'],
                 g['diameter_label'],
                 u'1',
                 str(g['quantity']),
                 str(g['quantity']),
-                u'{:.0f}'.format(g.get('length_mm', g['total_len_m'] * 1000 / max(g['quantity'],1))),
+                u'{:.0f}'.format(g.get('length_mm', g['total_len_m'] * 1000 / max(g['quantity'], 1))),
                 g['shape'],
                 u'', u'', u'', u'',
                 u'{:.2f}'.format(g['mass_kg']),
             ]
-            for col_idx, v in enumerate(vals, 1):
-                cell = ws.cell(row=row_num, column=col_idx, value=v)
-                cell.font      = body_font
-                cell.fill      = fill
-                cell.border    = border
-                cell.alignment = c_align if col_idx != 1 else l_align
-            row_num += 1
-
-        # Totals row
-        ws.cell(row=row_num, column=1, value=u'TOTAL').font = Font(bold=True, name='Calibri')
+            table.append([StyledCell(v, body._replace(fill=fill, halign=u'left' if col == 1 else u'center'))
+                          for col, v in enumerate(vals, 1)])
         total_mass = sum(g['mass_kg'] for g in bars_grouped.values())
-        tc = ws.cell(row=row_num, column=12, value=u'{:.2f}'.format(total_mass))
-        tc.font   = Font(bold=True, name='Calibri')
-        tc.border = border
-
-        wb.save(filepath)
+        table.append([StyledCell(u'TOTAL', bold)] + [u''] * 10 +
+                     [StyledCell(u'{:.2f}'.format(total_mass), bold._replace(border=True, border_color=u'000000'))])
+        write_styled_xlsx(filepath, u'BS 8666 Schedule', table, widths=widths, merges=[u'A1:L1', u'A2:L2'])
         return True, None
     except Exception as e:
-        return False, str(e)
+        log_swallowed(_LOG, u'export_bs8666_excel')
+        return False, u'{}'.format(e)
+

@@ -8,7 +8,7 @@ computes quantities and weights, and provides Excel/CSV export.
 import math, io, csv
 from collections import defaultdict
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value, element_name
+from nosa_utils.revit_helpers import get_id_value, level_id_of
 from nosa_utils.rebar_read import read_rebar
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarhub.schedule'
@@ -55,37 +55,6 @@ HOST_FILTER_NAMES = None  # populated lazily via get_host_filter_names()
 
 
 
-def _ps(el, bip, default=u''):
-    try:
-        p = el.get_Parameter(bip)
-        if p and p.HasValue:
-            return p.AsString() or default
-    except Exception:
-        log_swallowed(_LOG, u'_ps')
-    return default
-
-
-def _pd(el, bip, default=0.0):
-    try:
-        p = el.get_Parameter(bip)
-        if p and p.HasValue:
-            v = p.AsDouble()
-            return v if v >= 0 else default
-    except Exception:
-        log_swallowed(_LOG, u'_pd')
-    return default
-
-
-def _pi(el, bip, default=0):
-    try:
-        p = el.get_Parameter(bip)
-        if p and p.HasValue:
-            return p.AsInteger()
-    except Exception:
-        log_swallowed(_LOG, u'_pi')
-    return default
-
-
 def get_levels(doc):
     levels = sorted(
         DB.FilteredElementCollector(doc).OfClass(DB.Level).ToElements(),
@@ -123,107 +92,13 @@ def _host_mark(host_el):
 def _host_level(host_el, doc):
     if host_el is None:
         return u'—'
-    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                DB.BuiltInParameter.LEVEL_PARAM,
-                DB.BuiltInParameter.SCHEDULE_LEVEL_PARAM,
-                DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-        try:
-            p = host_el.get_Parameter(bip)
-            if p and p.HasValue:
-                lv = doc.GetElement(p.AsElementId())
-                if lv:
-                    return lv.Name or u'—'
-        except Exception:
-            log_swallowed(_LOG, u'_host_level')
-    return u'—'
-
-
-def _shape_name(rebar, doc):
     try:
-        shape_id = rebar.GetShapeId()
-        shape    = doc.GetElement(shape_id)
-        if shape:
-            return element_name(shape) or u'—'
+        level_id = level_id_of(host_el)
+        level = doc.GetElement(level_id) if level_id is not None else None
+        if level is not None:
+            return level.Name or u'—'
     except Exception:
-        log_swallowed(_LOG, u'_shape_name')
-    return u'—'
-
-
-def _bar_diameter_mm(rebar, doc):
-    """Return nominal bar diameter in mm from the bar type."""
-    try:
-        bt = doc.GetElement(rebar.GetTypeId())
-        if bt:
-            for bip in [DB.BuiltInParameter.REBAR_BAR_DIAMETER,
-                        DB.BuiltInParameter.REBAR_MODEL_BAR_DIAMETER_OF_DISTRIBUTED_REBAR]:
-                p = bt.get_Parameter(bip)
-                if p and p.HasValue:
-                    d = p.AsDouble()
-                    if d > 0:
-                        return round(d * FT2MM, 1)
-    except Exception:
-        log_swallowed(_LOG, u'_bar_diameter_mm')
-    return None
-
-
-def _bar_spacing_mm(rebar):
-    """For area/path rebar, return spacing in mm (or None for individual bars)."""
-    try:
-        # RebarInSystem or area rebar spacing
-        p = rebar.get_Parameter(DB.BuiltInParameter.REBAR_SPACING)
-        if p and p.HasValue:
-            s = p.AsDouble()
-            if s > 0:
-                return round(s * FT2MM, 1)
-    except Exception:
-        log_swallowed(_LOG, u'_bar_spacing_mm')
-    return None
-
-
-def _n_bars(rebar):
-    """Total number of physical bars represented by this rebar element."""
-    try:
-        return max(rebar.NumberOfBarPositions, 1)
-    except Exception:
-        log_swallowed(_LOG, u'_n_bars')
-    try:
-        n = _pi(rebar, DB.BuiltInParameter.REBAR_NUMBER_OF_SETS)
-        return max(n, 1)
-    except Exception:
-        log_swallowed(_LOG, u'_n_bars')
-    return 1
-
-
-def _cut_length_mm(rebar):
-    """Length of a single bar in mm."""
-    for bip in [DB.BuiltInParameter.REBAR_ELEM_LENGTH_PER_TYPE,
-                DB.BuiltInParameter.CURVE_ELEM_LENGTH]:
-        try:
-            p = rebar.get_Parameter(bip)
-            if p and p.HasValue:
-                v = p.AsDouble()
-                if v > 0:
-                    return round(v * FT2MM, 0)
-        except Exception:
-            log_swallowed(_LOG, u'_cut_length_mm')
-    try:
-        lp = rebar.get_Parameter(DB.BuiltInParameter.REBAR_TOTAL_LENGTH_PER_TYPE)
-        if lp and lp.HasValue:
-            n = _n_bars(rebar)
-            if n > 0:
-                return round((lp.AsDouble() / n) * FT2MM, 0)
-    except Exception:
-        log_swallowed(_LOG, u'_cut_length_mm')
-    return None
-
-
-def _bar_mark(rebar):
-    """Bar mark / type mark for the schedule."""
-    for bip in [DB.BuiltInParameter.ALL_MODEL_TYPE_MARK,
-                DB.BuiltInParameter.ALL_MODEL_MARK]:
-        v = _ps(rebar, bip)
-        if v:
-            return v
+        log_swallowed(_LOG, u'_host_level')
     return u'—'
 
 
@@ -357,20 +232,7 @@ def collect_schedule(doc, options):
 
             # Level filter (via host)
             if filter_lv_id is not None:
-                if host_el is None:
-                    continue
-                lv_match = False
-                for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                            DB.BuiltInParameter.LEVEL_PARAM,
-                            DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-                    try:
-                        p = host_el.get_Parameter(bip)
-                        if p and p.HasValue and get_id_value(p.AsElementId()) == filter_lv_id:
-                            lv_match = True
-                            break
-                    except Exception:
-                        log_swallowed(_LOG, u'_key')
-                if not lv_match:
+                if host_el is None or get_id_value(level_id_of(host_el)) != filter_lv_id:
                     continue
 
             info   = read_rebar(doc, rebar)
@@ -596,46 +458,24 @@ def compliance_summary(issues_dict):
 
 
 def export_xlsx(rows, totals, path, project_name=''):
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils  import get_column_letter
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = u'Rebar Schedule'
-
-    accent  = 'FF5F00'
-    sub_bg  = 'FFD5B0'
-    thin    = Side(border_style='thin', color='FFE0E0E0')
-    bdr     = Border(left=thin, right=thin, top=thin, bottom=thin)
-    hdr_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    sub_fnt = Font(bold=True, name='Century Gothic', size=10)
-    tot_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    reg_fnt = Font(name='Century Gothic', size=9)
-    center  = Alignment(horizontal='center', vertical='center')
-
-    ws.merge_cells('A1:L1')
-    ws['A1'] = u'REBAR SCHEDULE — {}'.format(project_name or 'PROJECT')
-    ws['A1'].font      = Font(bold=True, size=14, name='Century Gothic', color=accent)
-    ws['A1'].alignment = center
-
-    for col, h in enumerate(_HEADERS, 1):
-        cell = ws.cell(row=3, column=col, value=h)
-        cell.font      = hdr_fnt
-        cell.fill      = PatternFill('solid', fgColor=accent)
-        cell.alignment = center
-        cell.border    = bdr
-
-    row_num = 4
-    for r in rows:
+    from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
+    accent = u'FF5F00'
+    font   = u'Century Gothic'
+    title  = style(bold=True, size=14, font=font, color=accent, halign=u'center')
+    head   = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    sub    = style(bold=True, size=10, font=font, fill=u'FFD5B0', border=True)
+    total  = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    body   = style(size=9, font=font, border=True)
+    table = [[StyledCell(u'REBAR SCHEDULE — {}'.format(project_name or 'PROJECT'), title)], [],
+             [StyledCell(h, head) for h in _HEADERS]]
+    for row_num, r in enumerate(rows, 4):
         if r.is_subtotal:
             vals = [r.group_str, u'', r.host_mark_str, u'', u'', u'', u'',
                     r.n_bars or 0, u'',
                     round(r.total_length_m  or 0, 2),
                     u'',
                     r.total_wt_str]
-            fill = PatternFill('solid', fgColor=sub_bg)
-            font = sub_fnt
+            base = sub
         else:
             vals = [r.group_str, r.host_cat_str, r.host_mark_str,
                     r.host_level_str, r.bar_mark_str, r.shape_str,
@@ -643,38 +483,18 @@ def export_xlsx(rows, totals, path, project_name=''):
                     round(r.total_length_m  or 0, 2) or u'',
                     round(r.wt_per_m        or 0, 3) or u'',
                     r.total_wt_str]
-            fill = PatternFill('solid', fgColor='FFF0E8') if row_num % 2 == 0 else None
-            font = reg_fnt
-
-        for col, v in enumerate(vals, 1):
-            cell = ws.cell(row=row_num, column=col, value=v)
-            cell.font   = font
-            cell.border = bdr
-            if fill:
-                cell.fill = fill
-            if col >= 8:
-                cell.alignment = center
-        row_num += 1
-
+            base = body._replace(fill=u'FFF0E8' if row_num % 2 == 0 else None)
+        table.append([StyledCell(v, base._replace(halign=u'center') if col >= 8 else base)
+                      for col, v in enumerate(vals, 1)])
     if totals:
         tot_vals = [u'', u'', u'GRAND TOTAL', u'', u'', u'', u'',
                     totals.n_bars or 0, u'',
                     round(totals.total_length_m  or 0, 2),
                     u'',
                     totals.total_wt_str]
-        for col, v in enumerate(tot_vals, 1):
-            cell = ws.cell(row=row_num, column=col, value=v)
-            cell.font      = tot_fnt
-            cell.fill      = PatternFill('solid', fgColor=accent)
-            cell.border    = bdr
-            cell.alignment = center
-
+        table.append([StyledCell(v, total) for v in tot_vals])
     widths = [28, 12, 14, 12, 12, 16, 8, 8, 16, 16, 12, 14]
-    for col, w in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(col)].width = w
-
-    ws.freeze_panes = 'A4'
-    wb.save(path)
+    write_styled_xlsx(path, u'Rebar Schedule', table, widths=widths, merges=[u'A1:L1'], freeze=u'A4')
 
 
 def export_csv(rows, totals, path):

@@ -45,17 +45,15 @@ def get_schedulable_categories(doc):
     try:
         for vs in DB.FilteredElementCollector(doc).OfClass(DB.ViewSchedule).ToElements():
             try:
-                cat = vs.Definition.GetCategoryId()
-                if cat and get_id_value(cat) > 0:
-                    c = doc.GetElement(cat)
-                    if c and (c.Name, c) not in result:
-                        result.append((c.Name, c))
+                cat = DB.Category.GetCategory(doc, vs.Definition.CategoryId)
+                if cat is not None:
+                    result.append((cat.Name, cat))
             except Exception:
                 log_swallowed(_LOG, u'get_schedulable_categories#3')
     except Exception:
         log_swallowed(_LOG, u'get_schedulable_categories#4')
-    return sorted(set(result), key=lambda x: x[0])
-
+    by_name = dict(result)
+    return sorted(by_name.items(), key=lambda x: x[0])
 
 def find_schedules_for_category(doc, category_id):
     """Return list of ViewSchedule that schedule the given category."""
@@ -63,7 +61,7 @@ def find_schedules_for_category(doc, category_id):
     try:
         for vs in DB.FilteredElementCollector(doc).OfClass(DB.ViewSchedule).ToElements():
             try:
-                if get_id_value(vs.Definition.GetCategoryId()) == category_id:
+                if get_id_value(vs.Definition.CategoryId) == category_id:
                     result.append(vs)
             except Exception:
                 log_swallowed(_LOG, u'find_schedules_for_category')
@@ -72,23 +70,24 @@ def find_schedules_for_category(doc, category_id):
     return result
 
 
-def find_sheets_for_schedule(doc, schedule_id):
-    """Return list of (sheet_number, sheet_name) for sheets containing this schedule."""
-    sheets = []
+def sheets_by_schedule(doc):
+    """{schedule id: [(sheet_number, sheet_name)]} for every schedule placed on a sheet."""
+    placed = {}
     try:
-        for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet).ToElements():
+        for instance in DB.FilteredElementCollector(doc).OfClass(DB.ScheduleSheetInstance).ToElements():
             try:
-                placed_views = DB.SheetUtils.GetViewsOnSheet(sheet)
-                for vid in placed_views:
-                    if get_id_value(vid) == get_id_value(schedule_id):
-                        sheets.append((sheet.SheetNumber, sheet.Name))
-                        break
+                sheet = doc.GetElement(instance.OwnerViewId)
+                if not isinstance(sheet, DB.ViewSheet):
+                    continue
+                entry = (sheet.SheetNumber, sheet.Name)
+                sheets = placed.setdefault(get_id_value(instance.ScheduleId), [])
+                if entry not in sheets:
+                    sheets.append(entry)
             except Exception:
-                log_swallowed(_LOG, u'find_sheets_for_schedule')
+                log_swallowed(_LOG, u'sheets_by_schedule')
     except Exception:
-        log_swallowed(_LOG, u'find_sheets_for_schedule#2')
-    return sheets
-
+        log_swallowed(_LOG, u'sheets_by_schedule#2')
+    return placed
 
 def analyse(doc, category_id):
     """
@@ -96,13 +95,14 @@ def analyse(doc, category_id):
     {'schedule_name': ..., 'field_count': n, 'sheet_count': m, 'sheets': [(no, name), ...]}
     """
     schedules = find_schedules_for_category(doc, category_id)
+    placed = sheets_by_schedule(doc)
     records = []
     for vs in schedules:
         try:
             field_count = vs.Definition.GetFieldCount()
         except Exception:
             field_count = 0
-        sheets = find_sheets_for_schedule(doc, vs.Id)
+        sheets = sorted(placed.get(get_id_value(vs.Id), []))
         records.append({
             'schedule_name': vs.Name,
             'field_count':   field_count,

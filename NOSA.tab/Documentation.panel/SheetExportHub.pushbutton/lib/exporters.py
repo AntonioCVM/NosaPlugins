@@ -635,10 +635,9 @@ class ExportManager:
         dwg_options.SharedCoords = True
         dwg_options.TargetUnit = DB.ExportUnit.Default
         try:
-            if hasattr(dwg_options, 'LayerSettings'):
-                dwg_options.LayerSettings = DB.ExportLayerOptions.AIA
+            dwg_options.LayerMapping = u'AIA'  # layer standard by name; DWGExportOptions has no LayerSettings
         except Exception:
-            log_swallowed(_LOG, u'_build_dwg_options')
+            log_swallowed(_LOG, u'_build_dwg_options.LayerMapping')
         return dwg_options
 
     def export_view_dwg(self, view, filename):

@@ -5,7 +5,7 @@ Centralized configuration management for NOSA scripts.
 """
 
 import os
-import json
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.config_manager'
 
@@ -63,9 +63,8 @@ class ConfigManager:
 
         try:
             if os.path.exists(self.config_file):
-                with open(self.config_file, 'r') as f:
-                    self._data = json.load(f)
-                    return self._data
+                self._data = read_json(self.config_file)
+                return self._data
         except Exception as ex:
             try:
                 from nosa_utils.telemetry import log_error
@@ -93,8 +92,7 @@ class ConfigManager:
             return False
 
         try:
-            with open(self.config_file, 'w') as f:
-                json.dump(self._data, f, indent=2)
+            write_json(self.config_file, self._data)
             return True
         except Exception as ex:
             try:

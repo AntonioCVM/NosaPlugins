@@ -129,6 +129,14 @@ def _segment_letters(doc, definition):
     return names
 
 
+def _hook_angle(shape, end):
+    """Default hook angle in degrees at end 0 or 1 of a RebarShape, 0 when it has none."""
+    if hasattr(shape, 'GetTerminationsData'):       # 2026+; GetDefaultHookAngle is gone in 2027
+        data = shape.GetTerminationsData()  # api-ok: guarded for the Revit versions that have it
+        return data.HookAngleAtStart if end == 0 else data.HookAngleAtEnd  # api-ok: guarded for the Revit versions that have it
+    return shape.GetDefaultHookAngle(end)  # api-ok: guarded for the Revit versions that have it
+
+
 def sketch_from_bar(doc, shape, rebar):
     """
     (polylines mm, labels) from a real bar of this shape: hooks drawn at their true angle and side,
@@ -144,7 +152,7 @@ def sketch_from_bar(doc, shape, rebar):
         return None
     polylines = _plane_polylines(curves)
     names = _segment_letters(doc, definition)
-    hooks = [bool(shape.GetDefaultHookAngle(end)) for end in (0, 1)]
+    hooks = [bool(_hook_angle(shape, end)) for end in (0, 1)]
     if len(polylines) != len(names) + sum(hooks):
         return None
     spare = [n for n in _shape_letters(doc, definition) if n not in names]
@@ -235,8 +243,9 @@ def _hook_lines(shape, polylines, kinds):
     out = []
     for end in (0, 1):
         try:
-            angle = shape.GetDefaultHookAngle(end)
+            angle = _hook_angle(shape, end)
         except Exception:
+            log_swallowed(_LOG, u'_hook_lines')
             angle = 0
         if not angle:
             continue

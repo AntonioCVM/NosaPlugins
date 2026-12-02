@@ -21,36 +21,23 @@ def load_csv(path):
     return headers, rows
 
 
-def load_xlsx(path):
-    """
-    Parse .xlsx / .xlsm file using openpyxl.
-    Returns (headers, rows) where rows is list of dicts.
-    First non-empty row is treated as headers.
-    Raises ImportError if openpyxl is unavailable.
-    """
-    import openpyxl
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
-
-    # First row → headers
-    header_row = next(rows_iter, None)
-    if header_row is None:
-        wb.close()
+def _table(rows):
+    """First row = headers; blank rows skipped. Returns (headers, list of dicts)."""
+    if not rows:
         return [], []
-    headers = [str(h).strip() if h is not None else u'' for h in header_row]
-
-    rows = []
-    for raw in rows_iter:
+    headers = [u'{}'.format(h).strip() if h is not None else u'' for h in rows[0]]
+    result = []
+    for raw in rows[1:]:
         if all(c is None for c in raw):
-            continue  # skip blank rows
-        row = {}
-        for h, v in zip(headers, raw):
-            row[h] = u'' if v is None else str(v)
-        rows.append(row)
+            continue
+        result.append(dict((h, u'' if v is None else u'{}'.format(v)) for h, v in zip(headers, raw)))
+    return headers, result
 
-    wb.close()
-    return headers, rows
+
+def load_xlsx(path):
+    """Parse the first sheet of an .xlsx / .xlsm file. Returns (headers, rows as dicts)."""
+    from nosa_utils.xlsx_reader import read_rows
+    return _table(read_rows(path))
 
 
 def load_file(path):
@@ -66,37 +53,16 @@ def load_file(path):
 
 def list_workbook_sheets(path):
     """Return sheet names from an Excel workbook."""
-    import openpyxl
-    wb = openpyxl.load_workbook(path, read_only=True)
-    names = list(wb.sheetnames)
-    wb.close()
-    return names
+    from nosa_utils.xlsx_reader import sheet_names
+    return sheet_names(path)
 
 
 def load_xlsx_sheet(path, sheet_name):
     """Load a named sheet from an Excel workbook. Returns (headers, rows)."""
-    import openpyxl
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    if sheet_name not in wb.sheetnames:
-        wb.close()
+    from nosa_utils.xlsx_reader import read_rows, sheet_names
+    if sheet_name not in sheet_names(path):
         raise ValueError(u'Sheet not found: {}'.format(sheet_name))
-    ws = wb[sheet_name]
-    rows_iter = ws.iter_rows(values_only=True)
-    header_row = next(rows_iter, None)
-    if header_row is None:
-        wb.close()
-        return [], []
-    headers = [str(h).strip() if h is not None else u'' for h in header_row]
-    rows = []
-    for raw in rows_iter:
-        if all(c is None for c in raw):
-            continue
-        row = {}
-        for h, v in zip(headers, raw):
-            row[h] = u'' if v is None else str(v)
-        rows.append(row)
-    wb.close()
-    return headers, rows
+    return _table(read_rows(path, sheet_name))
 
 
 def _build_mark_index(doc):

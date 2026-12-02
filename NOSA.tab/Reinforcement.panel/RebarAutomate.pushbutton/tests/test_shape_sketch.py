@@ -104,11 +104,8 @@ def test_bbs_excel_carries_the_sketch_beside_the_shape_code():
     z = zipfile.ZipFile(out)
     assert 'xl/media/image1.png' in z.namelist()
     z.close()
-    try:
-        import openpyxl
-    except ImportError:
-        return
-    ws = openpyxl.load_workbook(out).active
-    assert ws['H1'].value == u'Shape code' and ws['I1'].value == u'Shape'
-    assert ws['H2'].value == u'21' and ws['B2'].value == u'01' and ws['J2'].value == 300
-    assert ws['R1'].value == u'Rev.' and ws['R2'].value == u'A' and ws['Q2'].value == 8.0
+    from nosa_utils.xlsx_reader import read_rows
+    first, second = read_rows(out)[:2]
+    assert first[7] == u'Shape code' and first[8] == u'Shape'
+    assert second[7] == u'21' and second[1] == u'01' and second[9] == 300
+    assert first[17] == u'Rev.' and second[17] == u'A' and second[16] == 8.0

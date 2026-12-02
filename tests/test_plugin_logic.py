@@ -679,11 +679,10 @@ class ModelHealthHubTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.parse_calc_csv(_tmp_csv(self, u'foo,bar\n1,2\n'))
 
-    def test_reaction_envelope_takes_max_axial(self):
+    def test_missing_loads_show_a_dash(self):
         m = self._m('logic_foundation_loads.py')
-        env = m._envelope([{'N': 100, 'Mx': 5}, {'N': -300, 'Mx': 1}, {'N': 200, 'Mx': 9}])
-        self.assertEqual((env['N'], env['Mx']), (-300, 1))
-        self.assertIsNone(m._envelope([])['N'])
+        self.assertEqual(m._fmt(None), u'—')
+        self.assertEqual(m._fmt(12.345), 12.3)
 
 
 # --------------------------------------------------------------------------- Hubs / dashboard

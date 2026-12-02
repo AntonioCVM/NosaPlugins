@@ -45,16 +45,15 @@ def check_analytical_disabled(doc):
 # ── End join / structural usage ───────────────────────────────────────────────
 
 def check_structural_usage(doc):
-    """Beams with non-structural or undefined usage."""
+    """Beams whose structural usage is undefined."""
+    from Autodesk.Revit.DB.Structure import StructuralInstanceUsage
     issues = []
     for el in _collect(doc, DB.BuiltInCategory.OST_StructuralFraming):
         try:
-            p = el.get_Parameter(DB.BuiltInParameter.INSTANCE_STRUCT_USAGE_TEXT_PARAM)
-            val = p.AsString() if p else None
-            if not val or val.strip() == '':
+            if el.StructuralUsage == StructuralInstanceUsage.Undefined:
                 issues.append({'id': get_id_value(el.Id), 'name': el.Name,
                                'category': 'Beam', 'level': _level_name(doc, el),
-                               'check': 'Structural usage empty', 'severity': 'Medium'})
+                               'check': 'Structural usage undefined', 'severity': 'Medium'})
         except Exception: log_swallowed(_LOG, u'check_structural_usage')
     return issues
 
@@ -65,8 +64,8 @@ def check_column_attachment(doc):
     issues = []
     for el in _collect(doc, DB.BuiltInCategory.OST_StructuralColumns):
         try:
-            base_p = el.get_Parameter(DB.BuiltInParameter.COLUMN_BASE_ATTACHMENT_PARAM)
-            top_p  = el.get_Parameter(DB.BuiltInParameter.COLUMN_TOP_ATTACHMENT_PARAM)
+            base_p = el.get_Parameter(DB.BuiltInParameter.COLUMN_BASE_ATTACHED_PARAM)
+            top_p  = el.get_Parameter(DB.BuiltInParameter.COLUMN_TOP_ATTACHED_PARAM)
             # 0 = not attached (column is free)
             if base_p and base_p.AsInteger() == 0:
                 issues.append({'id': get_id_value(el.Id), 'name': el.Name,
@@ -130,7 +129,8 @@ def check_beam_joins(doc):
     return issues
 
 # ── Custom rules engine ───────────────────────────────────────────────────────
-import io, json, os
+import os
+from nosa_utils.json_io import read_json, write_json
 
 _RULES_DIR  = os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'NOSA_Configs')
 _RULES_FILE = os.path.join(_RULES_DIR, 'connection_checker_rules.json')
@@ -145,21 +145,14 @@ def load_custom_rules():
     """Return list of custom rule dicts."""
     try:
         if os.path.isfile(_RULES_FILE):
-            with io.open(_RULES_FILE, encoding='utf-8') as f:
-                return json.load(f)
+            return read_json(_RULES_FILE)
     except Exception:
         log_swallowed(_LOG, u'load_custom_rules')
     return []
 
 
 def save_custom_rules(rules):
-    try:
-        os.makedirs(_RULES_DIR, exist_ok=True)
-    except TypeError:
-        if not os.path.isdir(_RULES_DIR):
-            os.makedirs(_RULES_DIR)
-    with io.open(_RULES_FILE, 'w', encoding='utf-8') as f:
-        json.dump(rules, f, indent=2, ensure_ascii=False)
+    write_json(_RULES_FILE, rules)
 
 
 def _bic_for_cat(cat_label):

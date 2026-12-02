@@ -4,10 +4,11 @@ PilecapLoadChecker Logic — rule-based geometric consistency checks for pilecap
 Supports phase filters, element-type selection, and editable rules (JSON-persisted).
 """
 import math
-import json
 import os
 from Autodesk.Revit import DB
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils import analytical as _analytical
 from nosa_utils import geometry as _geometry
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.revit_helpers import element_id_from_int
@@ -25,17 +26,12 @@ _DEFAULT_RULES = {
     'pile_bearing_capacity_kN':    2000.0,  # single-pile bearing capacity for load check
 }
 
-# ── Analytical load constants ─────────────────────────────────────────────────
-_FT2KN    = _uc10.FT_TO_M * 4.44822   # ft·lbf → kN
-_FTLB2KNM = _FT2KN * _uc10.FT_TO_M    # ft·lbf → kN·m
-
 
 def load_rules():
     """Load rules from JSON, falling back to defaults for missing keys."""
     try:
         if os.path.exists(_RULES_FILE):
-            with open(_RULES_FILE, 'r') as f:
-                data = json.load(f)
+            data = read_json(_RULES_FILE)
             rules = dict(_DEFAULT_RULES)
             rules.update({k: v for k, v in data.items() if k in _DEFAULT_RULES})
             return rules
@@ -47,10 +43,10 @@ def load_rules():
 def save_rules(rules):
     """Persist rules dict to JSON. Returns True on success."""
     try:
-        with open(_RULES_FILE, 'w') as f:
-            json.dump(rules, f, indent=2)
+        write_json(_RULES_FILE, rules)
         return True
     except Exception:
+        log_swallowed(_LOG, u'save_rules')
         return False
 
 
@@ -86,6 +82,7 @@ def _bbox_dims(el):
         h = abs(bb.Max.Z - bb.Min.Z) * _FT_TO_MM
         return {'w': w, 'd': d, 'h': h, 'bb': bb}
     except Exception:
+        log_swallowed(_LOG, u'_bbox_dims')
         return None
 
 
@@ -97,6 +94,7 @@ def _pile_diameter_mm(pile):
         dia = min(abs(bb.Max.X - bb.Min.X), abs(bb.Max.Y - bb.Min.Y)) * _FT_TO_MM
         return max(dia, 100.0)
     except Exception:
+        log_swallowed(_LOG, u'_pile_diameter_mm')
         return 300.0
 
 
@@ -147,52 +145,18 @@ def _piles_on_pilecap(pilecap, foundations):
                 result.append(p)
         return result
     except Exception:
+        log_swallowed(_LOG, u'_piles_on_pilecap')
         return []
 
 
 # ── analytical loads ─────────────────────────────────────────────────────────
 
-def get_analytical_loads(doc, el):
-    """
-    Extract governing reactions (N, Mx, My) from the element's analytical model.
-    Returns dict with keys 'N_kN', 'Mx_kNm', 'My_kNm' (float or None).
-    """
-    def _try():
-        am = None
-        try:
-            am = DB.Structure.AnalyticalModelStick.GetAnalyticalModelStick(el)
-        except Exception:
-            log_swallowed(_LOG, u'_try')
-        if am is None:
-            try: am = el.GetAnalyticalModel()
-            except Exception: log_swallowed(_LOG, u'_try')
-        if am is None:
-            return None
-        bcs = None
-        try: bcs = list(am.GetAnalyticalModelBoundaryConditions())
-        except Exception: log_swallowed(_LOG, u'_try')
-        if not bcs:
-            return None
-        reactions = []
-        for bc in bcs:
-            try:
-                r = bc.GetReactions()
-                reactions.append({
-                    'N':  r.Force.Z  * _FT2KN,
-                    'Vx': r.Force.X  * _FT2KN,
-                    'Vy': r.Force.Y  * _FT2KN,
-                    'Mx': r.Moment.X * _FTLB2KNM,
-                    'My': r.Moment.Y * _FTLB2KNM,
-                })
-            except Exception:
-                log_swallowed(_LOG, u'_try')
-        if not reactions:
-            return None
-        gov = max(reactions, key=lambda r: abs(r.get('N', 0) or 0))
-        return gov
+def get_analytical_loads(el, columns, manual_table):
+    """Loads (kN, kN.m) from column member forces in the model, else from the loads sheet, else None."""
     try:
-        return _try()
+        return _analytical.foundation_loads(el, columns, manual_table)
     except Exception:
+        log_swallowed(_LOG, u'get_analytical_loads')
         return None
 
 
@@ -318,6 +282,8 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
         selected_bics = set(selected_bics)
 
     results = []
+    load_context = None
+    without_loads = 0
 
     # Foundations collected once and shared between 'caps' and 'strips'
     # (previously each branch ran its own identical collector over the
@@ -352,7 +318,12 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                     cap_name = getattr(el, 'Name', str(el.Id))
                 except Exception:
                     cap_name = str(el.Id)
-                loads      = get_analytical_loads(doc, el)
+                    log_swallowed(_LOG, u'check_all_pilecaps#name')
+                if load_context is None:
+                    load_context = (_analytical.column_members(doc), _analytical.safe_manual_loads())
+                loads      = get_analytical_loads(el, load_context[0], load_context[1])
+                if loads is None:
+                    without_loads += 1
                 cap_kN     = rules.get('pile_bearing_capacity_kN', 2000.0)
                 N_kN       = loads['N']  if loads else None
                 Mx_kNm     = loads['Mx'] if loads else None
@@ -386,6 +357,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                     el_name = getattr(el, 'Name', str(el.Id))
                 except Exception:
                     el_name = str(el.Id)
+                    log_swallowed(_LOG, u'check_all_pilecaps#name')
                 results.append({
                     'id': get_id_value(el.Id), 'name': el_name,
                     'pile_count': 0, 'issues': issues,
@@ -413,6 +385,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                     el_name = getattr(el, 'Name', str(el.Id))
                 except Exception:
                     el_name = str(el.Id)
+                    log_swallowed(_LOG, u'check_all_pilecaps#name')
                 results.append({
                     'id': get_id_value(el.Id), 'name': el_name,
                     'pile_count': 0, 'issues': issues,
@@ -424,7 +397,9 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
 
     ok   = sum(1 for r in results if r['status'] == 'OK')
     fail = sum(1 for r in results if r['status'] == 'FAIL')
-    return {'results': results, 'total': len(results), 'ok': ok, 'fail': fail}
+    note = _analytical.NO_FORCES_MESSAGE if without_loads else u''
+    return {'results': results, 'total': len(results), 'ok': ok, 'fail': fail,
+            'without_loads': without_loads, 'loads_note': note}
 
 
 # ── parameter editor ──────────────────────────────────────────────────────────
@@ -448,8 +423,8 @@ def get_editable_params(doc, cap_id):
         # BuiltInParameter candidates (lengths stored in feet)
         bip_candidates = [
             ('Thickness',   DB.BuiltInParameter.STRUCTURAL_FOUNDATION_THICKNESS),
-            ('Width',       DB.BuiltInParameter.STRUCTURAL_BEAM_WIDTH_PARAM),
-            ('Depth',       DB.BuiltInParameter.STRUCTURAL_BEAM_DEPTH_PARAM),
+            ('Width',       DB.BuiltInParameter.STRUCTURAL_FOUNDATION_WIDTH),
+            ('Length',      DB.BuiltInParameter.STRUCTURAL_FOUNDATION_LENGTH),
         ]
         for label, bip in bip_candidates:
             try:

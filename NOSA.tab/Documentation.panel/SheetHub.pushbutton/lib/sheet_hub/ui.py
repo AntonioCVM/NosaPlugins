@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import os, sys, json
+import os, sys
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'sheethub'
 
@@ -17,6 +17,7 @@ import System.Windows.Threading as _swt
 from System.Windows import FontWeights
 
 from nosa_utils.base_window import NOSAWindow
+from nosa_utils.json_io import read_json
 from nosa_utils import sheet_protocol as _sp
 from nosa_utils.revit_helpers import coerce_element_id, get_id_value
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
@@ -442,8 +443,7 @@ class SheetHubWindow(NOSAWindow):
         namer_path = os.path.join(_CONFIGS_ROOT, '_sheet_namer.json')
         try:
             if os.path.isfile(namer_path):
-                with open(namer_path, 'r') as f:
-                    namer = json.load(f)
+                namer = read_json(namer_path)
                 for key in (u'f1', u'f3', u'f4', u'f5', u'f6', u'f7', u'f8'):
                     if key not in merged or not merged.get(key):
                         merged[key] = namer.get(key, merged.get(key, u''))

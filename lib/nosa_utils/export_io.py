@@ -18,9 +18,9 @@ Dialog-based flow (remembers the last output folder across all plugins):
 """
 import io
 import csv
-import json
 import os
 import datetime
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.export_io'
 
@@ -31,8 +31,7 @@ _CFG = os.path.join(
 
 def _load_last_folder():
     try:
-        with open(_CFG, 'r') as f:
-            folder = json.load(f).get('last_folder', u'')
+        folder = read_json(_CFG).get('last_folder', u'')
         if folder and os.path.isdir(folder):
             return folder
     except Exception:
@@ -42,11 +41,7 @@ def _load_last_folder():
 
 def _save_last_folder(folder):
     try:
-        d = os.path.dirname(_CFG)
-        if not os.path.isdir(d):
-            os.makedirs(d)
-        with open(_CFG, 'w') as f:
-            json.dump({'last_folder': folder}, f)
+        write_json(_CFG, {'last_folder': folder})
     except Exception:
         log_swallowed(_LOG, u'_save_last_folder')
 

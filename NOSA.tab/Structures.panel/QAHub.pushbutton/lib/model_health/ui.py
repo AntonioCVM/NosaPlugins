@@ -19,6 +19,7 @@ from nosa_utils.base_window import NOSAWindow
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.logging import Logger
 from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.json_io import read_json, write_json
 _LOG = u'ModelHealthHub/ui'
 
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -731,9 +732,8 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not selected:
             return
         try:
-            from System import Int64
             ids = List[DB.ElementId]([
-                DB.ElementId(Int64(int(r.id))) for r in selected
+                element_id_from_int(r.id) for r in selected
                 if r.id and str(r.id).lstrip('-').isdigit()
             ])
             if ids:
@@ -828,9 +828,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         path = forms.pick_file(file_ext='json')
         if not path: return
         try:
-            import json as _json
-            with io.open(path, encoding='utf-8') as f:
-                imported = _json.load(f)
+            imported = read_json(path)
             self._cc_custom_rules = imported
             self._cc_refresh_rules_list()
             forms.alert(u'Imported {} rule(s).'.format(len(imported)))
@@ -841,9 +839,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         path = forms.save_file(file_ext='json')
         if not path: return
         try:
-            import json as _json
-            with io.open(path, 'w', encoding='utf-8') as f:
-                _json.dump(self._cc_custom_rules, f, indent=2, ensure_ascii=False)
+            write_json(path, self._cc_custom_rules)
             forms.alert(u'Exported to:\n{}'.format(path))
         except Exception as e:
             forms.alert(u'Export failed: {}'.format(e))
@@ -1056,9 +1052,11 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         self.FL_GridLoads.ItemsSource = src
 
         no_data = sum(1 for r in rows if r.get('N_kN') == u'—')
-        self.FL_TxtStatus.Text = (
-            u'{} foundations found. {} with analytical reactions; {} without.'.format(
-                len(rows), len(rows) - no_data, no_data))
+        text = u'{} foundations found. {} with loads; {} without.'.format(
+            len(rows), len(rows) - no_data, no_data)
+        if rows and no_data == len(rows):
+            text += u' No forces in model: fill NOSA_Configs\\foundation_loads.xlsx.'
+        self.FL_TxtStatus.Text = text
         self.FL_BtnExport.IsEnabled    = bool(rows)
         self.FL_BtnSelect.IsEnabled    = bool(rows)
         self.FL_BtnExportPDF.IsEnabled = bool(rows)
@@ -1067,10 +1065,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not self._fl_rows:
             return
         try:
-            from System import Int64
-            ids = List[DB.ElementId]([
-                DB.ElementId(Int64(int(r['id']))) for r in self._fl_rows
-            ])
+            ids = List[DB.ElementId]([element_id_from_int(r['id']) for r in self._fl_rows])
             revit.uidoc.Selection.SetElementIds(ids)
             self.FL_TxtStatus.Text = u'{} element(s) selected.'.format(len(ids))
         except Exception as e:

@@ -6,8 +6,8 @@ con soporte para muros rectos y arcos
 """
 
 import clr
-import json
 import os
+import sys
 import time
 import traceback
 import math
@@ -24,6 +24,11 @@ from pyrevit import forms, script, revit
 
 # System Collections
 from System.Collections.Generic import List
+
+_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'lib'))
+if _lib not in sys.path:
+    sys.path.insert(0, _lib)
+from nosa_utils.json_io import read_json, write_json
 
 # Initialize Logger
 logger = script.get_logger()
@@ -51,8 +56,7 @@ class Config:
     def load(self):
         if os.path.exists(self.config_path):
             try:
-                with open(self.config_path, 'r') as f:
-                    return json.load(f)
+                return read_json(self.config_path)
             except Exception as e:
                 logger.error("Failed to load config: {}".format(str(e)))
                 return {}
@@ -60,8 +64,7 @@ class Config:
 
     def save(self):
         try:
-            with open(self.config_path, 'w') as f:
-                json.dump(self.data, f, indent=2)
+            write_json(self.config_path, self.data)
         except Exception as e:
             logger.error("Failed to save config: {}".format(str(e)))
 

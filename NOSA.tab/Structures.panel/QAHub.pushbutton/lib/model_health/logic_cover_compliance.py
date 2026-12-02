@@ -7,12 +7,10 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.rebar_read import host_cover_mm
+from nosa_utils.revit_helpers import element_name, get_id_value
 from nosa_utils.telemetry import log_swallowed
-from nosa_utils import unit_conversion as _uc10
 _LOG = u'ModelHealthHub/cover_compliance'
-
-_FT_TO_MM = _uc10.FT_TO_MM
 
 _EC2_LIMITS = {
     u'XC1 (dry/permanently wet)':   20.0,
@@ -35,43 +33,17 @@ def min_cover_for_class(exposure_class):
     return _EC2_LIMITS.get(exposure_class, 25.0)
 
 
-def _rebar_cover_mm(rebar_el):
-    bip = getattr(DB.BuiltInParameter, 'COVER_TYPE_BOTTOM_COVER', None)
-    if bip is None:
-        bip = getattr(DB.BuiltInParameter, 'REBAR_ELEM_COVER_OF_CONCRETE_COVER', None)
-    if bip is not None:
-        p = rebar_el.get_Parameter(bip)
-        if p is not None:
-            return p.AsDouble() * _FT_TO_MM
-    bip2 = getattr(DB.BuiltInParameter, 'COVER_TYPE_COVER', None)
-    if bip2 is not None:
-        p = rebar_el.get_Parameter(bip2)
-        if p is not None:
-            return p.AsDouble() * _FT_TO_MM
-    return None
-
-
-def _host_name(doc, rebar_el):
+def _host_name(host):
     try:
-        host = rebar_el.Host
-        if host is not None:
-            return host.Name or u'Unknown'
+        return element_name(host) or u'Unknown'
     except Exception:
         log_swallowed(_LOG, u'_host_name')
-    try:
-        host_id = rebar_el.HostId
-        host = doc.GetElement(host_id)
-        if host is not None:
-            return host.Name or u'Unknown'
-    except Exception:
-        log_swallowed(_LOG, u'_host_name#2')
     return u'Unknown'
 
 
-def _host_category(doc, rebar_el):
+def _host_category(host):
     try:
-        host = rebar_el.Host
-        if host is not None and host.Category is not None:
+        if host.Category is not None:
             return host.Category.Name
     except Exception:
         log_swallowed(_LOG, u'_host_category')
@@ -79,34 +51,36 @@ def _host_category(doc, rebar_el):
 
 
 def collect_rebar(doc):
-    try:
-        rebar_class = DB.Structure.Rebar
-    except AttributeError:
-        try:
-            from Autodesk.Revit.DB.Structure import Rebar as rebar_class
-        except ImportError:
-            return []
+    # DB.Structure is not an attribute until its namespace is imported (IronPython)
+    from Autodesk.Revit.DB.Structure import Rebar
 
     return list(
         DB.FilteredElementCollector(doc)
-        .OfClass(rebar_class)
+        .OfClass(Rebar)
         .ToElements()
     )
 
 
 def analyse(doc, min_cover_mm):
-    rebars = collect_rebar(doc)
+    """One record per bar; its cover is the smallest cover set on the faces of its host."""
     results = []
-    for rb in rebars:
+    hosts = {}
+    for rb in collect_rebar(doc):
         try:
-            cover = _rebar_cover_mm(rb)
-            if cover is None:
+            host_id = rb.GetHostId()
+            key = get_id_value(host_id)
+            if key not in hosts:
+                host = doc.GetElement(host_id)
+                cover = host_cover_mm(doc, host)
+                hosts[key] = None if cover is None else (_host_name(host), _host_category(host), cover)
+            if hosts[key] is None:
                 continue
-            status = u'OK' if cover >= min_cover_mm else u'FAIL'
+            name, category, cover = hosts[key]
+            status = u'OK' if round(cover, 1) >= min_cover_mm else u'FAIL'
             results.append({
                 'id':       get_id_value(rb.Id),
-                'host':     _host_name(doc, rb),
-                'category': _host_category(doc, rb),
+                'host':     name,
+                'category': category,
                 'cover_mm': round(cover, 1),
                 'min_mm':   min_cover_mm,
                 'status':   status,
@@ -115,7 +89,6 @@ def analyse(doc, min_cover_mm):
         except Exception:
             log_swallowed(_LOG, u'analyse')
     return results
-
 
 def summarise(results):
     total = len(results)

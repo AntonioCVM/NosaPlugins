@@ -8,7 +8,7 @@ _LOG = u'structuralschedulepro'
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, level_id_of
 from nosa_utils import unit_conversion as _uc10
 
 FT2M = _uc10.FT_TO_M
@@ -50,19 +50,13 @@ def _lookup_str(el, name):
 
 
 def _level_name(doc, el):
-    from Autodesk.Revit.DB import BuiltInParameter, ElementId
-    for bip in [BuiltInParameter.FAMILY_LEVEL_PARAM,
-                BuiltInParameter.LEVEL_PARAM,
-                BuiltInParameter.WALL_BASE_CONSTRAINT,
-                BuiltInParameter.FLOOR_LEVEL_OFFSET_PARAM]:
-        try:
-            p = el.get_Parameter(bip)
-            if p and p.HasValue:
-                lv = doc.GetElement(p.AsElementId())
-                if lv:
-                    return lv.Name
-        except Exception:
-            log_swallowed(_LOG, u'_level_name')
+    try:
+        level_id = level_id_of(el)
+        level = doc.GetElement(level_id) if level_id is not None else None
+        if level is not None:
+            return level.Name
+    except Exception:
+        log_swallowed(_LOG, u'_level_name')
     return u'—'
 
 

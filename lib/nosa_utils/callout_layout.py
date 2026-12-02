@@ -486,13 +486,12 @@ def _dump_layout(items, box, gap, outside, placed, lift, obstacles, neighbours, 
     if not folder:
         return
     try:
-        import json
+        from nosa_utils.json_io import write_json
         name = os.path.join(folder, 'layout_{}_{}.json'.format(len(items), int(abs(box[0]) + abs(box[1])) % 100000))
         data = {'items': dict((repr(k), v) for k, v in items.items()), 'box': box, 'gap': gap, 'outside': outside,
                 'placed': list(placed), 'lift': lift, 'obstacles': list(obstacles), 'neighbours': list(neighbours),
                 'native': native, 'blockers': list(blockers)}
-        with open(name, 'w') as f:
-            json.dump(data, f)
+        write_json(name, data, indent=None)
     except Exception:
         pass
 

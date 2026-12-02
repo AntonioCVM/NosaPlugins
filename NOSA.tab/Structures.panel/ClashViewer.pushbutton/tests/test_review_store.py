@@ -4,10 +4,12 @@ import importlib.util
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(_HERE, '..', '..', '..', '..', 'lib'))
 _spec = importlib.util.spec_from_file_location(
     'review_store', os.path.join(_HERE, '..', 'lib', 'review_store.py'))
 rs = importlib.util.module_from_spec(_spec)
@@ -47,13 +49,12 @@ class ReviewStoreTests(unittest.TestCase):
         merged = self.store()
         self.assertTrue(merged.is_done(u'T|Clash1') and merged.is_done(u'T|Clash2'))
 
-    def test_file_is_plain_ascii_json(self):
+    def test_file_is_utf8_json(self):
         s = self.store()
         s.set_done(u'T|Clash1', True, u'Jos\xe9')
         with open(s.path, 'rb') as fh:
             raw = fh.read()
-        raw.decode('ascii')
-        self.assertEqual(json.loads(raw.decode('ascii'))['done'][u'T|Clash1']['by'], u'Jos\xe9')
+        self.assertEqual(json.loads(raw.decode('utf-8'))['done'][u'T|Clash1']['by'], u'Jos\xe9')
 
     def test_read_only_folder_falls_back_to_local_copy(self):
         s = rs.ReviewStore(os.path.join(self.tmp, 'missing_drive_file', 'x.json'),

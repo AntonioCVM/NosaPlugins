@@ -6,9 +6,10 @@ Section 1: Revit Revision management (DB.Revision API)
 Section 2: Sheet-Revision relationships
 Section 3: Structural Snapshot Diff (preserved from v1.0)
 """
-import io, os, json, datetime
+import os, datetime
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.json_io import read_json, write_json
 from pyrevit import revit
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
@@ -81,8 +82,26 @@ def get_sheets_with_status(doc, revision_id):
             has = target_id_val in rev_id_vals
         except Exception:
             has = False
+            log_swallowed(_LOG, u'get_sheets_with_status')
         results.append((sheet, has))
     return sorted(results, key=lambda x: x[0].SheetNumber or '')
+
+
+def _set_sheet_revision(sheet, revision_id, present):
+    """Add the revision to the sheet's own list, or drop it. True when the list changed."""
+    from System.Collections.Generic import List
+    target = get_id_value(revision_id)
+    current = list(sheet.GetAdditionalRevisionIds())
+    kept = [rid for rid in current if get_id_value(rid) != target]
+    if present == (len(kept) != len(current)):
+        return False
+    if present:
+        kept.append(revision_id)
+    ids = List[DB.ElementId]()
+    for rid in kept:
+        ids.Add(rid)
+    sheet.SetAdditionalRevisionIds(ids)
+    return True
 
 
 def add_revision_to_sheets(doc, revision_id, sheet_ids):
@@ -92,8 +111,7 @@ def add_revision_to_sheets(doc, revision_id, sheet_ids):
         for sid in sheet_ids:
             try:
                 sheet = doc.GetElement(sid)
-                if sheet:
-                    sheet.AddRevision(revision_id)
+                if sheet and _set_sheet_revision(sheet, revision_id, True):
                     count += 1
             except Exception:
                 log_swallowed(_LOG, u'add_revision_to_sheets')
@@ -107,8 +125,7 @@ def remove_revision_from_sheets(doc, revision_id, sheet_ids):
         for sid in sheet_ids:
             try:
                 sheet = doc.GetElement(sid)
-                if sheet:
-                    sheet.RemoveRevision(revision_id)
+                if sheet and _set_sheet_revision(sheet, revision_id, False):
                     count += 1
             except Exception:
                 log_swallowed(_LOG, u'remove_revision_from_sheets')
@@ -139,6 +156,7 @@ def auto_assign_by_prefix(doc, revision_id, prefix):
                 to_add.append(sheet.Id)
         except Exception:
             to_add.append(sheet.Id)
+            log_swallowed(_LOG, u'auto_assign_by_prefix')
 
     if to_add:
         add_revision_to_sheets(doc, revision_id, to_add)
@@ -162,8 +180,7 @@ def load_auto_rules(doc_title=''):
     """Return list of {prefix, revision_desc} dicts for the given document."""
     try:
         if os.path.exists(_AUTO_RULES_FILE):
-            with open(_AUTO_RULES_FILE, 'r') as f:
-                data = json.load(f)
+            data = read_json(_AUTO_RULES_FILE)
             return data.get(doc_title, [])
     except Exception:
         log_swallowed(_LOG, u'load_auto_rules')
@@ -173,16 +190,14 @@ def load_auto_rules(doc_title=''):
 def save_auto_rules(rules, doc_title=''):
     """Persist auto-rules list for the given document."""
     try:
-        os.makedirs(_AUTO_RULES_DIR, exist_ok=True)
         existing = {}
         if os.path.exists(_AUTO_RULES_FILE):
-            with open(_AUTO_RULES_FILE, 'r') as f:
-                existing = json.load(f)
+            existing = read_json(_AUTO_RULES_FILE)
         existing[doc_title] = rules
-        with open(_AUTO_RULES_FILE, 'w') as f:
-            json.dump(existing, f, indent=2)
+        write_json(_AUTO_RULES_FILE, existing)
         return True
     except Exception:
+        log_swallowed(_LOG, u'save_auto_rules')
         return False
 
 
@@ -295,6 +310,7 @@ def _param_value(el, bip):
             el2 = p.Element.Document.GetElement(eid)
             return el2.Name if el2 and hasattr(el2, 'Name') else get_id_value(eid)
     except Exception:
+        log_swallowed(_LOG, u'_param_value')
         return None
 
 
@@ -342,8 +358,7 @@ def take_snapshot(doc, label=None):
     fname = 'snapshot_{}.json'.format(
         datetime.datetime.now().strftime('%Y%m%d_%H%M%S'))
     path = os.path.join(_SNAP_DIR, fname)
-    with io.open(path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=2)
+    write_json(path, data)
     return path, label, len(elements)
 
 
@@ -354,8 +369,7 @@ def list_snapshots():
         if not fn.endswith('.json'):
             continue
         try:
-            with io.open(os.path.join(_SNAP_DIR, fn), encoding='utf-8') as f:
-                d = json.load(f)
+            d = read_json(os.path.join(_SNAP_DIR, fn))
             snaps.append({
                 'file':  fn,
                 'label': d.get('label', fn),
@@ -369,8 +383,7 @@ def list_snapshots():
 
 def load_snapshot(fname):
     path = os.path.join(_SNAP_DIR, fname)
-    with io.open(path, encoding='utf-8') as f:
-        return json.load(f)
+    return read_json(path)
 
 
 def delete_snapshot(fname):

@@ -9,6 +9,7 @@ import math, io, csv
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils import analytical as _analytical
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'pilemaster'
 FT2MM  = _uc10.FT_TO_MM
@@ -114,23 +115,20 @@ def _pile_endpoints(el):
     return None, None
 
 
-def _load_status(el, doc):
-    """
-    Return load status string: 'Loaded', 'Unloaded', or 'Unknown'.
-    Checks analytical model for support conditions.
-    """
+def _analytical_context(doc):
+    return {'manager': _analytical.association_manager(doc), 'supports': _analytical.support_index(doc)}
+
+
+def _load_status(el, doc, context):
+    """'Loaded' (analytical member with a support), 'Unloaded', 'No analytical model' or 'Unknown'."""
     try:
-        am = el.GetAnalyticalModel()
-        if am is None:
+        if context['manager'] is None:
+            return u'Unknown'
+        member = _analytical.analytical_for(doc, el, context['manager'])
+        if member is None:
             return u'No analytical model'
-        # Check if there are any analytical node supports
-        for node in am.GetAnalyticalModelNodes():
-            try:
-                supp = am.GetRestraintCondition(node)
-                if supp is not None:
-                    return u'Loaded'
-            except Exception:
-                log_swallowed(_LOG, u'_load_status')
+        if _analytical.has_support(member, el, context['supports']):
+            return u'Loaded'
         return u'Unloaded'
     except Exception:
         log_swallowed(_LOG, u'_load_status')
@@ -228,6 +226,7 @@ def collect_report(doc, options):
             DB.BuiltInCategory.OST_StructuralFraming]
 
     rows = []
+    analytical_context = _analytical_context(doc)
 
     for bic in bics:
         for el in (DB.FilteredElementCollector(doc)
@@ -288,7 +287,7 @@ def collect_report(doc, options):
                     length_mm      = length_mm,
                     diam_mm        = _diameter_mm(el, doc),
                     inclination_deg= incl_deg,
-                    load_status    = _load_status(el, doc),
+                    load_status    = _load_status(el, doc, analytical_context),
                     comments       = _ps(el, DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS),
                 ))
             except Exception:
@@ -319,54 +318,24 @@ _HEADERS = ['No.', 'Mark', 'Family', 'Type', 'Level',
 
 
 def export_xlsx(rows, path, project_name=''):
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils  import get_column_letter
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = u'Pile Report'
-
-    accent  = 'FF5F00'
-    thin    = Side(border_style='thin', color='FFE0E0E0')
-    bdr     = Border(left=thin, right=thin, top=thin, bottom=thin)
-    hdr_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    reg_fnt = Font(name='Century Gothic', size=9)
-    center  = Alignment(horizontal='center', vertical='center')
-
-    ws.merge_cells('A1:N1')
-    ws['A1'] = u'PILE REPORT — {}'.format(project_name or 'PROJECT')
-    ws['A1'].font      = Font(bold=True, size=14, name='Century Gothic', color=accent)
-    ws['A1'].alignment = center
-
-    for col, h in enumerate(_HEADERS, 1):
-        cell = ws.cell(row=3, column=col, value=h)
-        cell.font      = hdr_fnt
-        cell.fill      = PatternFill('solid', fgColor=accent)
-        cell.alignment = center
-        cell.border    = bdr
-
+    from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
+    accent = u'FF5F00'
+    font   = u'Century Gothic'
+    title  = style(bold=True, size=14, font=font, color=accent, halign=u'center')
+    head   = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    body   = style(size=9, font=font, border=True)
+    table = [[StyledCell(u'PILE REPORT — {}'.format(project_name or 'PROJECT'), title)], [],
+             [StyledCell(h, head) for h in _HEADERS]]
     for i, r in enumerate(rows, 1):
         vals = [i, r.mark_str, r.family_str, r.type_str, r.level_str,
                 r.x_mm, r.y_mm, r.z_head_mm, r.z_toe_mm,
                 r.length_mm, r.diam_mm, r.inclination_deg,
                 r.load_str, r.comments_str]
-        fill = PatternFill('solid', fgColor='FFF0E8') if i % 2 == 0 else None
-        for col, v in enumerate(vals, 1):
-            cell = ws.cell(row=i+3, column=col, value=v)
-            cell.font   = reg_fnt
-            cell.border = bdr
-            if fill:
-                cell.fill = fill
-            if col >= 6:
-                cell.alignment = center
-
+        fill = u'FFF0E8' if i % 2 == 0 else None
+        table.append([StyledCell(v, body._replace(fill=fill, halign=u'center' if col >= 6 else None))
+                      for col, v in enumerate(vals, 1)])
     widths = [5, 10, 20, 22, 14, 12, 12, 14, 14, 13, 8, 9, 14, 22]
-    for col, w in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(col)].width = w
-
-    ws.freeze_panes = 'A4'
-    wb.save(path)
+    write_styled_xlsx(path, u'Pile Report', table, widths=widths, merges=[u'A1:N1'], freeze=u'A4')
 
 
 def export_csv(rows, path):

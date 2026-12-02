@@ -10,8 +10,8 @@ Checks per EC2 EN 1992-1-1:
 """
 import math
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
-from System import Int64
+from nosa_utils.rebar_read import host_cover_mm
+from nosa_utils.revit_helpers import element_id_from_int, get_id_value
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarhub.logic_rebar_auditor'
@@ -75,16 +75,6 @@ def _param_double(el, bip, default=0.0):
     return default
 
 
-def _param_int(el, bip, default=0):
-    try:
-        p = el.get_Parameter(bip)
-        if p and p.HasValue:
-            return p.AsInteger()
-    except Exception:
-        log_swallowed(_LOG, u'_param_int')
-    return default
-
-
 def _collect(doc, cls):
     return list(DB.FilteredElementCollector(doc)
                 .OfClass(cls)
@@ -100,6 +90,12 @@ def _collect_bic(doc, bic):
 
 
 # ── REBAR DATA ─────────────────────────────────────────────────────────────────
+
+def _all_rebar(doc):
+    # DB.Structure is not an attribute until its namespace is imported (IronPython)
+    from Autodesk.Revit.DB.Structure import Rebar
+    return _collect(doc, Rebar)
+
 
 def _bar_diameter_mm(rebar, doc):
     """Bar diameter in mm from the rebar type."""
@@ -119,46 +115,18 @@ def _bar_diameter_mm(rebar, doc):
 
 
 def _bar_count(rebar):
-    """Total number of bar positions."""
+    """Bars actually in the set."""
     try:
-        # Rebar.NumberOfBarPositions (IronPython accessible as property)
-        return rebar.NumberOfBarPositions
+        return rebar.Quantity
     except Exception:
-        try:
-            n = _param_int(rebar, DB.BuiltInParameter.REBAR_NUMBER_OF_SETS)
-            return max(n, 1)
-        except Exception:
-            return 1
+        log_swallowed(_LOG, u'_bar_count')
+    return 1
 
 
 def _cover_mm(rebar, doc):
-    """
-    Nominal cover of this rebar from the host's cover settings.
-    Uses REBAR_COVER_CLEARANCE parameter on the rebar instance, which
-    stores the clear distance in feet.
-    """
+    """Smallest nominal cover set on the faces of this rebar's host; None when it has none."""
     try:
-        d = _param_double(rebar, DB.BuiltInParameter.REBAR_COVER_CLEARANCE)
-        if d > 0:
-            return d * FT2MM
-    except Exception:
-        log_swallowed(_LOG, u'_cover_mm')
-    # Try host element cover type
-    try:
-        host_id  = rebar.GetHostId()
-        host     = doc.GetElement(host_id)
-        cover_id = None
-        for bip in [DB.BuiltInParameter.REBAR_COVER_TOP_EXTENSION,
-                    DB.BuiltInParameter.REBAR_COVER_BOTTOM_EXTENSION,
-                    DB.BuiltInParameter.REBAR_COVER_OTHER_EXTENSION]:
-            p = host.get_Parameter(bip)
-            if p and p.HasValue:
-                cover_id = p.AsElementId()
-                break
-        if cover_id and get_id_value(cover_id) > 0:
-            ctype = doc.GetElement(cover_id)
-            if isinstance(ctype, DB.RebarCoverType):
-                return ctype.CoverDistance * FT2MM
+        return host_cover_mm(doc, doc.GetElement(rebar.GetHostId()))
     except Exception:
         log_swallowed(_LOG, u'_cover_mm')
     return None
@@ -209,6 +177,7 @@ def _element_type_label(host):
         }
         return mapping.get(bic, 'other')
     except Exception:
+        log_swallowed(_LOG, u'_element_type_label')
         return 'other'
 
 
@@ -225,16 +194,7 @@ def check_cover(doc, exposure_class, custom_required_mm=None):
                    else EC2_COVER.get(exposure_class, 25) + EC2_DEV_MARGIN)
 
     rows = []
-    try:
-        # DB.Structure.Rebar or DB.Rebar depending on version
-        rebar_class = DB.Structure.Rebar
-    except AttributeError:
-        try:
-            rebar_class = DB.Rebar
-        except AttributeError:
-            return rows
-
-    for rebar in _collect(doc, rebar_class):
+    for rebar in _all_rebar(doc):
         try:
             host_id   = rebar.GetHostId()
             host      = doc.GetElement(host_id)
@@ -280,17 +240,9 @@ def check_rebar_ratio(doc):
     then compare ρ = As/Ac against EC2 min/max limits.
     Returns list of dicts per element.
     """
-    try:
-        rebar_class = DB.Structure.Rebar
-    except AttributeError:
-        try:
-            rebar_class = DB.Rebar
-        except AttributeError:
-            return []
-
     # Group rebars by host element
     host_rebars = {}
-    for rebar in _collect(doc, rebar_class):
+    for rebar in _all_rebar(doc):
         try:
             host_id = get_id_value(rebar.GetHostId())
             if host_id not in host_rebars:
@@ -302,7 +254,7 @@ def check_rebar_ratio(doc):
     rows = []
     for host_id, rebars in host_rebars.items():
         try:
-            host = doc.GetElement(DB.ElementId(Int64(int(host_id))))
+            host = doc.GetElement(element_id_from_int(host_id))
             if host is None:
                 continue
             el_type  = _element_type_label(host)
@@ -365,17 +317,9 @@ def check_unreinforced(doc):
     Returns structural elements (columns, beams, foundations, walls, floors)
     that have no rebar assigned.
     """
-    try:
-        rebar_class = DB.Structure.Rebar
-    except AttributeError:
-        try:
-            rebar_class = DB.Rebar
-        except AttributeError:
-            return []
-
     # Build set of host IDs that have rebar
     reinforced = set()
-    for rebar in _collect(doc, rebar_class):
+    for rebar in _all_rebar(doc):
         try:
             reinforced.add(get_id_value(rebar.GetHostId()))
         except Exception:

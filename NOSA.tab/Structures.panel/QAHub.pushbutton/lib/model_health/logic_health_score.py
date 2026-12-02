@@ -6,12 +6,13 @@ Checks: materials, analytical model, orphan foundations, warnings,
         elements not on a level, unhosted rebar.
 Returns a weighted score 0-100 with per-check detail.
 """
-import math, os, sys, json
+import math, os, sys
 from Autodesk.Revit import DB
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'ModelHealthHub/health_score'
@@ -368,21 +369,18 @@ def save_score_history(doc_title, score, counts):
     history[doc_title].append(entry)
     history[doc_title] = history[doc_title][-20:]  # keep last 20 per document
     try:
-        try:
-            os.makedirs(os.path.dirname(_HISTORY_FILE))
-        except OSError:  # nosa-lint: disable=NOSA006 - makedirs raises when the folder already exists
-            pass
-        with open(_HISTORY_FILE, 'w') as f:
-            json.dump(history, f, indent=2)
+        write_json(_HISTORY_FILE, history)
     except Exception:
         log_swallowed(_LOG, u'save_score_history')
 
 
 def _load_history():
+    if not os.path.isfile(_HISTORY_FILE):
+        return {}
     try:
-        with open(_HISTORY_FILE, 'r') as f:
-            return json.load(f)
+        return read_json(_HISTORY_FILE)
     except Exception:
+        log_swallowed(_LOG, u'_load_history')
         return {}
 
 

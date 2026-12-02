@@ -8,7 +8,7 @@ supports per-category density estimation and phase filtering.
 import math, io, csv
 from collections import defaultdict
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value, element_name
+from nosa_utils.revit_helpers import get_id_value, element_name, level_id_of
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'structuralschedulepro'
@@ -67,16 +67,6 @@ def _ps(el, bip, default=''):
     return default
 
 
-def _pi(el, bip, default=0):
-    try:
-        p = el.get_Parameter(bip)
-        if p and p.HasValue:
-            return p.AsInteger()
-    except Exception:
-        log_swallowed(_LOG, u'_pi')
-    return default
-
-
 def _collect(doc, bic):
     return list(DB.FilteredElementCollector(doc)
                 .OfCategory(bic)
@@ -91,8 +81,8 @@ def _is_steel(el, doc):
     # 1. StructuralMaterialType property on FamilyInstance
     try:
         if isinstance(el, DB.FamilyInstance):
-            mt = el.StructuralMaterialType
-            if mt == DB.Structure.StructuralMaterialType.Steel:
+            from Autodesk.Revit.DB.Structure import StructuralMaterialType
+            if el.StructuralMaterialType == StructuralMaterialType.Steel:
                 return True
     except Exception:
         log_swallowed(_LOG, u'_is_steel')
@@ -127,18 +117,10 @@ def get_phases(doc):
 
 
 def _level_name(el, doc, level_map):
-    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                DB.BuiltInParameter.LEVEL_PARAM,
-                DB.BuiltInParameter.SCHEDULE_LEVEL_PARAM,
-                DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-        try:
-            p = el.get_Parameter(bip)
-            if p and p.HasValue:
-                lvid = get_id_value(p.AsElementId())
-                if lvid in level_map:
-                    return level_map[lvid]
-        except Exception:
-            log_swallowed(_LOG, u'_level_name')
+    try:
+        return level_map.get(get_id_value(level_id_of(el)), u'No level')
+    except Exception:
+        log_swallowed(_LOG, u'_level_name')
     return u'No level'
 
 
@@ -223,17 +205,12 @@ def _length_m(el):
 # ── rebar weight index ─────────────────────────────────────────────────────────
 
 def _build_rebar_index(doc):
-    idx = defaultdict(float)
-    try:
-        rebar_class = DB.Structure.Rebar
-    except AttributeError:
-        try:
-            rebar_class = DB.Rebar
-        except AttributeError:
-            return idx
+    # DB.Structure is not an attribute until its namespace is imported (IronPython)
+    from Autodesk.Revit.DB.Structure import Rebar
 
+    idx = defaultdict(float)
     for rebar in (DB.FilteredElementCollector(doc)
-                  .OfClass(rebar_class)
+                  .OfClass(Rebar)
                   .WhereElementIsNotElementType()
                   .ToElements()):
         try:
@@ -247,17 +224,7 @@ def _build_rebar_index(doc):
 
             area_m2_bar = math.pi * (dia_mm / 2000.0) ** 2
 
-            total_len_ft = _pd(rebar, DB.BuiltInParameter.REBAR_TOTAL_LENGTH_PER_TYPE)
-            if total_len_ft <= 0:
-                bar_len_ft = _pd(rebar, DB.BuiltInParameter.REBAR_ELEM_LENGTH_PER_TYPE)
-                if bar_len_ft <= 0:
-                    bar_len_ft = _pd(rebar, DB.BuiltInParameter.CURVE_ELEM_LENGTH)
-                n_bars = 1
-                try:
-                    n_bars = max(rebar.NumberOfBarPositions, 1)
-                except Exception:
-                    n_bars = max(_pi(rebar, DB.BuiltInParameter.REBAR_NUMBER_OF_SETS), 1)
-                total_len_ft = bar_len_ft * n_bars
+            total_len_ft = _pd(rebar, DB.BuiltInParameter.REBAR_ELEM_TOTAL_LENGTH) or rebar.TotalLength
 
             idx[host_id] += total_len_ft * FT_M * area_m2_bar * STEEL_DENSITY_KG_M3
         except Exception:
@@ -388,21 +355,8 @@ def collect_bom(doc, options):
                         log_swallowed(_LOG, u'collect_bom')
 
                 # Level filter
-                if filter_lv_id is not None:
-                    lv_match = False
-                    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                                DB.BuiltInParameter.LEVEL_PARAM,
-                                DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-                        try:
-                            p = el.get_Parameter(bip)
-                            if p and p.HasValue:
-                                if get_id_value(p.AsElementId()) == filter_lv_id:
-                                    lv_match = True
-                                    break
-                        except Exception:
-                            log_swallowed(_LOG, u'collect_bom')
-                    if not lv_match:
-                        continue
+                if filter_lv_id is not None and get_id_value(level_id_of(el)) != filter_lv_id:
+                    continue
 
                 steel    = _is_steel(el, doc)
                 el_type  = u'Steel' if steel else u'Concrete'
@@ -511,42 +465,20 @@ def collect_bom(doc, options):
 # ── export ────────────────────────────────────────────────────────────────────
 
 def export_xlsx(rows, totals, path, project_name=''):
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils  import get_column_letter
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = u'Structural BOM'
-
-    accent  = 'FF5F00'
-    light   = 'FFF0E8'
-    sub_bg  = 'FFD5B0'
-    hdr_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    sub_fnt = Font(bold=True, name='Century Gothic', size=10)
-    tot_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    reg_fnt = Font(name='Century Gothic', size=9)
-    center  = Alignment(horizontal='center', vertical='center')
-    thin    = Side(border_style='thin', color='FFE0E0E0')
-    bdr     = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-    ws.merge_cells('A1:N1')
-    ws['A1'] = u'STRUCTURAL BOM — {}'.format(project_name or 'PROJECT')
-    ws['A1'].font      = Font(bold=True, size=14, name='Century Gothic', color=accent)
-    ws['A1'].alignment = center
-
+    from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
+    accent = u'FF5F00'
+    font   = u'Century Gothic'
+    title  = style(bold=True, size=14, font=font, color=accent, halign=u'center')
+    head   = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    sub    = style(bold=True, size=10, font=font, fill=u'FFD5B0', border=True)
+    total  = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    body   = style(size=9, font=font, border=True)
     headers = [u'Group', u'Category', u'Family', u'Type', u'Level', u'Material',
                u'Mat. Type', u'No.', u'Vol. (m³)', u'Area (m²)',
                u'Length (m)', u'Rebar (kg)', u'Steel (kg)', u'Est. Wt.']
-    for col, h in enumerate(headers, 1):
-        cell = ws.cell(row=3, column=col, value=h)
-        cell.font      = hdr_fnt
-        cell.fill      = PatternFill('solid', fgColor=accent)
-        cell.alignment = center
-        cell.border    = bdr
-
-    row_num = 4
-    for r in rows:
+    table = [[StyledCell(u'STRUCTURAL BOM — {}'.format(project_name or 'PROJECT'), title)], [],
+             [StyledCell(h, head) for h in headers]]
+    for row_num, r in enumerate(rows, 4):
         if r.is_subtotal and r.type_name in (u'SUBTOTAL', u'GRAND TOTAL'):
             values = [r.group, u'', u'', r.type_name, u'', u'', u'',
                       r.count or 0,
@@ -556,8 +488,7 @@ def export_xlsx(rows, totals, path, project_name=''):
                       round(r.rebar_kg  or 0, 1),
                       round(r.steel_kg  or 0, 1),
                       round(r.est_kg    or 0, 1)]
-            fill = PatternFill('solid', fgColor=sub_bg)
-            font = sub_fnt
+            base = sub
         else:
             values = [r.group, r.category, r.family, r.type_name,
                       r.level, r.material, r.el_type or '',
@@ -568,19 +499,9 @@ def export_xlsx(rows, totals, path, project_name=''):
                       round(r.rebar_kg  or 0, 1) or u'',
                       round(r.steel_kg  or 0, 1) or u'',
                       round(r.est_kg    or 0, 1) or u'']
-            fill = PatternFill('solid', fgColor=light) if row_num % 2 == 0 else None
-            font = reg_fnt
-
-        for col, v in enumerate(values, 1):
-            cell = ws.cell(row=row_num, column=col, value=v)
-            cell.font   = font
-            cell.border = bdr
-            if fill:
-                cell.fill = fill
-            if col >= 8:
-                cell.alignment = center
-        row_num += 1
-
+            base = body._replace(fill=u'FFF0E8' if row_num % 2 == 0 else None)
+        table.append([StyledCell(v, base._replace(halign=u'center') if col >= 8 else base)
+                      for col, v in enumerate(values, 1)])
     if totals:
         tot_vals = [u'', u'', u'', u'GRAND TOTAL', u'', u'', u'',
                     totals.count or 0,
@@ -590,19 +511,9 @@ def export_xlsx(rows, totals, path, project_name=''):
                     round(totals.rebar_kg  or 0, 1),
                     round(totals.steel_kg  or 0, 1),
                     round(totals.est_kg    or 0, 1)]
-        for col, v in enumerate(tot_vals, 1):
-            cell = ws.cell(row=row_num, column=col, value=v)
-            cell.font      = tot_fnt
-            cell.fill      = PatternFill('solid', fgColor=accent)
-            cell.border    = bdr
-            cell.alignment = center
-
+        table.append([StyledCell(v, total) for v in tot_vals])
     widths = [16, 18, 22, 28, 14, 20, 10, 6, 12, 12, 12, 12, 12, 14]
-    for col, w in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(col)].width = w
-
-    ws.freeze_panes = 'A4'
-    wb.save(path)
+    write_styled_xlsx(path, u'Structural BOM', table, widths=widths, merges=[u'A1:N1'], freeze=u'A4')
 
 
 def export_csv(rows, totals, path):
