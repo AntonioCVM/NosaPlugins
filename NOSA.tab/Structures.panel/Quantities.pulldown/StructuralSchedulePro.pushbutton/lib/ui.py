@@ -310,8 +310,6 @@ class ScheduleProWindow(NOSAWindow):
                 log_swallowed(_LOG, u'ScheduleProWindow.BOM_ExportXlsx_Click')
             _bom_logic.export_xlsx(self._bom_rows, self._bom_totals, path, proj_name)
             forms.alert(u'Excel exported:\n{}'.format(path))
-        except ImportError:
-            forms.alert(u'openpyxl not available. Use "Export CSV" instead.')
         except Exception as e:
             forms.alert(u'Export error:\n{}'.format(e))
 

@@ -123,11 +123,8 @@ def import_from_excel(path):
     Returns same format as snapshot_model.
     """
     try:
-        import openpyxl
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        ws = wb.active
-        rows = list(ws.iter_rows(min_row=2, values_only=True))
-        wb.close()
+        from nosa_utils.xlsx_reader import read_rows
+        rows = read_rows(path)[1:]
     except Exception as e:
         raise IOError(u'Cannot read Excel file: {}'.format(e))
 

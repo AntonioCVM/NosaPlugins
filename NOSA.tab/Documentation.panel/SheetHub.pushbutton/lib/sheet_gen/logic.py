@@ -544,59 +544,33 @@ def parse_xlsx_sheets(path):
     Returns (headers, rows_as_dicts) — same shape as parse_csv_sheets,
     so import_sheets_from_csv() accepts the rows directly.
     """
-    import openpyxl
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    ws = wb.active
-    it = ws.iter_rows(values_only=True)
-    first = next(it, None) or []
-    headers = [u'{}'.format(h if h is not None else u'').strip() for h in first]
+    from nosa_utils.xlsx_reader import read_rows
+    table = read_rows(path)
+    headers = [u'{}'.format(h if h is not None else u'').strip() for h in (table[0] if table else [])]
     rows = []
-    for raw in it:
-        if raw is None:
-            continue
+    for raw in table[1:]:
         row = {}
-        empty = True
         for i, h in enumerate(headers):
-            if not h:
-                continue
-            v = raw[i] if i < len(raw) else None
-            s = u'' if v is None else u'{}'.format(v).strip()
-            if s:
-                empty = False
-            row[h] = s
-        if not empty:
+            if h:
+                v = raw[i] if i < len(raw) else None
+                row[h] = u'' if v is None else u'{}'.format(v).strip()
+        if any(row.values()):
             rows.append(row)
-    wb.close()
     return headers, rows
 
 
 def export_xlsx_sheets(sheets, path):
     """Export editable sheet list to an Excel workbook (round-trip ready)."""
-    import openpyxl
+    from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
     if not sheets:
         return
     _FIELDS  = ['number', 'name'] + NOSA_PARAMS
     _HEADERS = {'number': 'Number', 'name': 'Name'}
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'Sheets'
-    ws.append([_HEADERS.get(k, k) for k in _FIELDS])
-    try:
-        from openpyxl.styles import Font, PatternFill
-        fill = PatternFill('solid', fgColor='FF5F00')
-        font = Font(bold=True, color='FFFFFF')
-        for c in ws[1]:
-            c.fill = fill
-            c.font = font
-        ws.freeze_panes = 'A2'
-    except Exception:
-        log_swallowed(_LOG, u'export_xlsx_sheets')
+    head = style(bold=True, color=u'FFFFFF', fill=u'FF5F00')
+    table = [[StyledCell(_HEADERS.get(k, k), head) for k in _FIELDS]]
     for s in sheets:
-        ws.append([u'{}'.format(s.get(k, '') or u'') for k in _FIELDS])
-    try:
-        for col in ws.columns:
-            width = max(len(u'{}'.format(c.value or u'')) for c in col) + 2
-            ws.column_dimensions[col[0].column_letter].width = min(width, 60)
-    except Exception:
-        log_swallowed(_LOG, u'export_xlsx_sheets')
-    wb.save(path)
+        table.append([u'{}'.format(s.get(k, '') or u'') for k in _FIELDS])
+    widths = [min(max(len(u'{}'.format(row[c].value if hasattr(row[c], 'value') else row[c]))
+                      for row in table) + 2, 60) for c in range(len(_FIELDS))]
+    write_styled_xlsx(path, u'Sheets', table, widths=widths, freeze=u'A2')
+

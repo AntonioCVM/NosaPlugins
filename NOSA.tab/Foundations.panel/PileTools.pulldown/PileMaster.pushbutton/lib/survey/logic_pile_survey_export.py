@@ -300,50 +300,18 @@ def export_csv(rows, path):
 
 
 def export_xlsx(rows, path, project_name=''):
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils  import get_column_letter
-
-    wb  = openpyxl.Workbook()
-    ws  = wb.active
-    ws.title = u'Pile Survey'
-    accent  = 'FFFF5F00'
-    thin    = Side(border_style='thin', color='FFE0E0E0')
-    bdr     = Border(left=thin, right=thin, top=thin, bottom=thin)
-    hdr_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    reg_fnt = Font(name='Century Gothic', size=9)
-    ctr     = Alignment(horizontal='center', vertical='center')
-
-    ws.merge_cells('A1:P1')
-    ws['A1'] = u'PILE SURVEY EXPORT — {}'.format(project_name or 'PROYECTO')
-    ws['A1'].font      = Font(bold=True, size=14, name='Century Gothic', color=accent[2:])
-    ws['A1'].alignment = ctr
-
-    for col, h in enumerate(_HEADERS, 1):
-        cell = ws.cell(row=3, column=col, value=h)
-        cell.font      = hdr_fnt
-        cell.fill      = PatternFill('solid', fgColor=accent[2:])
-        cell.alignment = ctr
-        cell.border    = bdr
-
+    from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
+    accent = u'FF5F00'
+    font   = u'Century Gothic'
+    title  = style(bold=True, size=14, font=font, color=accent, halign=u'center')
+    head   = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    body   = style(size=9, font=font, border=True)
+    table = [[StyledCell(u'PILE SURVEY EXPORT — {}'.format(project_name or 'PROJECT'), title)], [],
+             [StyledCell(h, head) for h in _HEADERS]]
     for i, r in enumerate(rows, 4):
-        for col, k in enumerate(_KEYS, 1):
-            cell = ws.cell(row=i, column=col, value=r.get(k, ''))
-            cell.font   = reg_fnt
-            cell.border = bdr
-            if col >= 6:
-                cell.alignment = ctr
-            if i % 2 == 0:
-                cell.fill = PatternFill('solid', fgColor='FFFFF0E8')
-
-    widths = [70, 80, 140, 140, 90, 90, 90, 90, 90, 90, 90, 90, 80, 70, 70, 120]
-    for col, w in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(col)].width = w / 7.5
-
-    ws.freeze_panes = 'A4'
-    wb.save(path)
-
-
-
-
+        fill = u'FFF0E8' if i % 2 == 0 else None
+        table.append([StyledCell(r.get(k, ''), body._replace(fill=fill, halign=u'center' if col >= 6 else None))
+                      for col, k in enumerate(_KEYS, 1)])
+    widths = [w / 7.5 for w in (70, 80, 140, 140, 90, 90, 90, 90, 90, 90, 90, 90, 80, 70, 70, 120)]
+    write_styled_xlsx(path, u'Pile Survey', table, widths=widths, merges=[u'A1:P1'], freeze=u'A4')
 

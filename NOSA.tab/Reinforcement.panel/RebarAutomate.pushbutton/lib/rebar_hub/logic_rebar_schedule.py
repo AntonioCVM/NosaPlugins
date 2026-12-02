@@ -458,46 +458,24 @@ def compliance_summary(issues_dict):
 
 
 def export_xlsx(rows, totals, path, project_name=''):
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-    from openpyxl.utils  import get_column_letter
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = u'Rebar Schedule'
-
-    accent  = 'FF5F00'
-    sub_bg  = 'FFD5B0'
-    thin    = Side(border_style='thin', color='FFE0E0E0')
-    bdr     = Border(left=thin, right=thin, top=thin, bottom=thin)
-    hdr_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    sub_fnt = Font(bold=True, name='Century Gothic', size=10)
-    tot_fnt = Font(bold=True, color='FFFFFFFF', name='Century Gothic', size=10)
-    reg_fnt = Font(name='Century Gothic', size=9)
-    center  = Alignment(horizontal='center', vertical='center')
-
-    ws.merge_cells('A1:L1')
-    ws['A1'] = u'REBAR SCHEDULE — {}'.format(project_name or 'PROJECT')
-    ws['A1'].font      = Font(bold=True, size=14, name='Century Gothic', color=accent)
-    ws['A1'].alignment = center
-
-    for col, h in enumerate(_HEADERS, 1):
-        cell = ws.cell(row=3, column=col, value=h)
-        cell.font      = hdr_fnt
-        cell.fill      = PatternFill('solid', fgColor=accent)
-        cell.alignment = center
-        cell.border    = bdr
-
-    row_num = 4
-    for r in rows:
+    from nosa_utils.xlsx_writer import StyledCell, style, write_styled_xlsx
+    accent = u'FF5F00'
+    font   = u'Century Gothic'
+    title  = style(bold=True, size=14, font=font, color=accent, halign=u'center')
+    head   = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    sub    = style(bold=True, size=10, font=font, fill=u'FFD5B0', border=True)
+    total  = style(bold=True, size=10, font=font, color=u'FFFFFF', fill=accent, border=True, halign=u'center')
+    body   = style(size=9, font=font, border=True)
+    table = [[StyledCell(u'REBAR SCHEDULE — {}'.format(project_name or 'PROJECT'), title)], [],
+             [StyledCell(h, head) for h in _HEADERS]]
+    for row_num, r in enumerate(rows, 4):
         if r.is_subtotal:
             vals = [r.group_str, u'', r.host_mark_str, u'', u'', u'', u'',
                     r.n_bars or 0, u'',
                     round(r.total_length_m  or 0, 2),
                     u'',
                     r.total_wt_str]
-            fill = PatternFill('solid', fgColor=sub_bg)
-            font = sub_fnt
+            base = sub
         else:
             vals = [r.group_str, r.host_cat_str, r.host_mark_str,
                     r.host_level_str, r.bar_mark_str, r.shape_str,
@@ -505,38 +483,18 @@ def export_xlsx(rows, totals, path, project_name=''):
                     round(r.total_length_m  or 0, 2) or u'',
                     round(r.wt_per_m        or 0, 3) or u'',
                     r.total_wt_str]
-            fill = PatternFill('solid', fgColor='FFF0E8') if row_num % 2 == 0 else None
-            font = reg_fnt
-
-        for col, v in enumerate(vals, 1):
-            cell = ws.cell(row=row_num, column=col, value=v)
-            cell.font   = font
-            cell.border = bdr
-            if fill:
-                cell.fill = fill
-            if col >= 8:
-                cell.alignment = center
-        row_num += 1
-
+            base = body._replace(fill=u'FFF0E8' if row_num % 2 == 0 else None)
+        table.append([StyledCell(v, base._replace(halign=u'center') if col >= 8 else base)
+                      for col, v in enumerate(vals, 1)])
     if totals:
         tot_vals = [u'', u'', u'GRAND TOTAL', u'', u'', u'', u'',
                     totals.n_bars or 0, u'',
                     round(totals.total_length_m  or 0, 2),
                     u'',
                     totals.total_wt_str]
-        for col, v in enumerate(tot_vals, 1):
-            cell = ws.cell(row=row_num, column=col, value=v)
-            cell.font      = tot_fnt
-            cell.fill      = PatternFill('solid', fgColor=accent)
-            cell.border    = bdr
-            cell.alignment = center
-
+        table.append([StyledCell(v, total) for v in tot_vals])
     widths = [28, 12, 14, 12, 12, 16, 8, 8, 16, 16, 12, 14]
-    for col, w in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(col)].width = w
-
-    ws.freeze_panes = 'A4'
-    wb.save(path)
+    write_styled_xlsx(path, u'Rebar Schedule', table, widths=widths, merges=[u'A1:L1'], freeze=u'A4')
 
 
 def export_csv(rows, totals, path):

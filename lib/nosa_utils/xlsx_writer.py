@@ -5,6 +5,8 @@ widths, row heights and PNG pictures anchored to cells). Pure Python + zipfile: 
 IronPython has no openpyxl (T7.5, 2026-10-03).
 """
 from __future__ import absolute_import, division, print_function, unicode_literals
+import collections
+import re
 import zipfile
 
 try:
@@ -125,6 +127,125 @@ def _drawing_xml(images):
                 cx=int(image['size_mm'][0] * EMU_PER_MM), cy=int(image['size_mm'][1] * EMU_PER_MM)))
     parts.append(u'</xdr:wsDr>')
     return u''.join(parts)
+
+
+_Style = collections.namedtuple(str('_Style'), str('bold color size font fill border border_color halign wrap'))
+
+
+def style(bold=False, color=None, size=10, font=u'Arial', fill=None, border=False,
+          border_color=u'E0E0E0', halign=None, wrap=False):
+    """Cell style for write_styled_xlsx; colours are RGB hex such as 'FF5F00'."""
+    return _Style(bold, color, size, font, fill, border, border_color, halign, wrap)
+
+
+class StyledCell(object):
+    def __init__(self, value, cell_style=None):
+        self.value = value
+        self.style = cell_style
+
+
+def _argb(rgb):
+    rgb = rgb.lstrip(u'#').upper()
+    return rgb if len(rgb) == 8 else u'FF' + rgb
+
+
+class _StyleBook(object):
+    def __init__(self):
+        self.fonts, self.fills, self.borders, self.xfs = [], [u'none', u'gray125'], [None], []
+        self.index = {}
+        self.of(style())
+
+    @staticmethod
+    def _slot(items, item):
+        if item not in items:
+            items.append(item)
+        return items.index(item)
+
+    def of(self, st):
+        if st not in self.index:
+            font = self._slot(self.fonts, (st.font, st.size, st.bold, st.color))
+            fill = self._slot(self.fills, st.fill) if st.fill else 0
+            border = self._slot(self.borders, st.border_color) if st.border else 0
+            self.index[st] = len(self.xfs)
+            self.xfs.append((font, fill, border, st.halign, st.wrap))
+        return self.index[st]
+
+    def xml(self):
+        fonts = u''.join(
+            u'<font>{}<sz val="{}"/>{}<name val="{}"/></font>'.format(
+                u'<b/>' if bold else u'', size, u'<color rgb="{}"/>'.format(_argb(color)) if color else u'',
+                _esc(name)) for name, size, bold, color in self.fonts)
+        fills = u''.join(
+            u'<fill><patternFill patternType="{}"/></fill>'.format(f) if f in (u'none', u'gray125') else
+            u'<fill><patternFill patternType="solid"><fgColor rgb="{0}"/><bgColor indexed="64"/></patternFill>'
+            u'</fill>'.format(_argb(f)) for f in self.fills)
+        edge = u'<{0} style="thin"><color rgb="{1}"/></{0}>'
+        borders = u''.join(
+            u'<border><left/><right/><top/><bottom/><diagonal/></border>' if c is None else
+            u'<border>{}<diagonal/></border>'.format(u''.join(edge.format(s, _argb(c)) for s in
+                                                              (u'left', u'right', u'top', u'bottom')))
+            for c in self.borders)
+        xfs = []
+        for font, fill, border, halign, wrap in self.xfs:
+            align = u'<alignment vertical="center"{}{}/>'.format(
+                u' horizontal="{}"'.format(halign) if halign else u'', u' wrapText="1"' if wrap else u'')
+            xfs.append(u'<xf numFmtId="0" fontId="{}" fillId="{}" borderId="{}" xfId="0" applyFont="1" '
+                       u'applyFill="1" applyBorder="1" applyAlignment="1">{}</xf>'.format(font, fill, border, align))
+        return (u'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                u'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                u'<fonts count="{}">{}</fonts><fills count="{}">{}</fills><borders count="{}">{}</borders>'
+                u'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+                u'<cellXfs count="{}">{}</cellXfs>'
+                u'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+                u'</styleSheet>').format(len(self.fonts), fonts, len(self.fills), fills, len(self.borders),
+                                         borders, len(self.xfs), u''.join(xfs))
+
+
+def write_styled_xlsx(path, sheet_name, rows, widths=None, merges=(), freeze=None, heights=None):
+    """
+    One styled sheet. rows: lists of plain values or StyledCell; widths: characters per column;
+    merges: ['A1:N1']; freeze: first unfrozen cell such as 'A4'; heights: {row index: points}.
+    """
+    book = _StyleBook()
+    heights = heights or {}
+    parts = [u'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+             u'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">']
+    if freeze:
+        match = re.match(r'^([A-Z]+)(\d+)$', freeze)
+        cols = sum((ord(ch) - 64) * 26 ** i for i, ch in enumerate(reversed(match.group(1)))) - 1
+        top = int(match.group(2)) - 1
+        pane = u'<pane{}{} topLeftCell="{}" activePane="{}" state="frozen"/>'.format(
+            u' xSplit="{}"'.format(cols) if cols else u'', u' ySplit="{}"'.format(top) if top else u'', freeze,
+            u'bottomRight' if cols and top else (u'bottomLeft' if top else u'topRight'))
+        parts.append(u'<sheetViews><sheetView workbookViewId="0">{}</sheetView></sheetViews>'.format(pane))
+    if widths:
+        parts.append(u'<cols>' + u''.join(
+            u'<col min="{0}" max="{0}" width="{1}" customWidth="1"/>'.format(i + 1, w)
+            for i, w in enumerate(widths)) + u'</cols>')
+    parts.append(u'<sheetData>')
+    for r, row in enumerate(rows):
+        attrs = u' ht="{}" customHeight="1"'.format(heights[r]) if r in heights else u''
+        parts.append(u'<row r="{}"{}>'.format(r + 1, attrs))
+        for c, item in enumerate(row):
+            value, st = (item.value, item.style) if isinstance(item, StyledCell) else (item, None)
+            parts.append(_cell(u'{}{}'.format(column_letter(c), r + 1), value, book.of(st or style())))
+        parts.append(u'</row>')
+    parts.append(u'</sheetData>')
+    if merges:
+        parts.append(u'<mergeCells count="{}">{}</mergeCells>'.format(
+            len(merges), u''.join(u'<mergeCell ref="{}"/>'.format(m) for m in merges)))
+    parts.append(u'</worksheet>')
+    z = zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED)
+    try:
+        z.writestr('[Content_Types].xml', _CONTENT_TYPES.format(drawing=u'').encode('utf-8'))
+        z.writestr('_rels/.rels', _ROOT_RELS.encode('utf-8'))
+        z.writestr('xl/workbook.xml', _WORKBOOK.format(name=_esc(sheet_name[:31])).encode('utf-8'))
+        z.writestr('xl/_rels/workbook.xml.rels', _WORKBOOK_RELS.encode('utf-8'))
+        z.writestr('xl/styles.xml', book.xml().encode('utf-8'))
+        z.writestr('xl/worksheets/sheet1.xml', u''.join(parts).encode('utf-8'))
+    finally:
+        z.close()
+    return path
 
 
 def write_xlsx(path, sheet_name, rows, widths=None, heights=None, header_rows=(0,), images=None):

@@ -247,14 +247,6 @@ class DataToolsHubWindow(NOSAWindow):
         self.SetLoading(True, "Reading file...")
         try:
             headers, rows = _es_logic.load_file(self._es_csv_path)
-        except ImportError:
-            self.SetLoading(False)
-            forms.alert(
-                "openpyxl is required to read .xlsx files.\n"
-                "It should be available in your pyRevit environment.\n\n"
-                "Alternatively, save the file as CSV and use that instead."
-            )
-            return
         except Exception as e:
             self.SetLoading(False)
             forms.alert("Failed to read file:\n{}".format(e))
@@ -437,9 +429,6 @@ class DataToolsHubWindow(NOSAWindow):
         self.ES_BtnTblApply.IsEnabled = False
         try:
             sheets = _es_logic.list_workbook_sheets(self._es_tbl_path)
-        except ImportError:
-            forms.alert("openpyxl is required to read Excel workbooks.")
-            return
         except Exception as e:
             forms.alert("Failed to read workbook:\n{}".format(e))
             return
