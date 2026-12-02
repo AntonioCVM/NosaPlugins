@@ -41,6 +41,7 @@ stamp_provenance(elem, ctx)
 import csv
 import datetime
 import os
+import re
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.shared_params'
 
@@ -297,19 +298,25 @@ def ensure_bound(doc, categories=None, path=None):
     return report
 
 
+def is_guid(text):
+    """True for the 8-4-4-4-12 hexadecimal form, so System.Guid is not called (and logged) for names."""
+    return bool(re.match(r'^\{?[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\}?$', u'{}'.format(text or u'')))
+
+
 def _find_parameter(elem, guid_or_name):
     """GUID first (version-proof), falls back to lookup by name."""
-    try:
-        import System
-        guid_obj = System.Guid(guid_or_name)
-        param = elem.get_Parameter(guid_obj)
-        if param is not None:
-            return param
-    except Exception:
-        log_swallowed(_LOG, u'_find_parameter')
+    if is_guid(guid_or_name):
+        try:
+            import System
+            param = elem.get_Parameter(System.Guid(guid_or_name))
+            if param is not None:
+                return param
+        except Exception:
+            log_swallowed(_LOG, u'_find_parameter')
     try:
         return elem.LookupParameter(guid_or_name)
     except Exception:
+        log_swallowed(_LOG, u'_find_parameter.LookupParameter')
         return None
 
 
