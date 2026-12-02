@@ -19,6 +19,7 @@ from nosa_utils.json_io import read_json, write_json
 from nosa_utils.theme import ThemeManager
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.strings import t
 _LOG = u'nosa_utils.base_window'
 
 logger = Logger()
@@ -47,12 +48,12 @@ def _create_nosa_window(window_class, args, kwargs):
             except Exception:
                 forms.alert(
                     u'{} failed to initialise:\n{}'.format(name, e),
-                    title=u'NOSA — Window Error')
+                    title=t(u'window.error.title'))
                 return None
         else:
             forms.alert(
                 u'{} failed to initialise:\n{}'.format(name, e),
-                title=u'NOSA — Window Error')
+                title=t(u'window.error.title'))
             return None
     except Exception as e:
         # Prefer full traceback — IronPython NameError often shows only
@@ -65,7 +66,7 @@ def _create_nosa_window(window_class, args, kwargs):
             log_swallowed(_LOG, u'_create_nosa_window')
         forms.alert(
             u'{} failed to initialise:\n{}'.format(name, detail),
-            title=u'NOSA — Window Error')
+            title=t(u'window.error.title'))
         return None
     if not getattr(win, '_init_ok', True):
         try:
@@ -102,7 +103,7 @@ def launch_nosa_window(window_class, *args, **kwargs):
     except Exception as e:
         forms.alert(
             u'{} error while open:\n{}'.format(name, e),
-            title=u'NOSA — Window Error')
+            title=t(u'window.error.title'))
         return win
     _record_launch(window_class, win)
     return win
@@ -183,7 +184,7 @@ class NOSAWindow(WPFWindow):
             from pyrevit import forms
             forms.alert(
                 u'{} — XAML / window load failed:\n{}'.format(plugin_key, e),
-                title=u'NOSA — Window Error')
+                title=t(u'window.error.title'))
             raise
 
     # ------------------------------------------------------------------
@@ -452,12 +453,13 @@ class NOSAWindow(WPFWindow):
     # Loading / progress
     # ------------------------------------------------------------------
 
-    def SetLoading(self, is_loading, message="Processing..."):
+    def SetLoading(self, is_loading, message=None):
         """
         Toggle a loading overlay named 'LoadingPanel' (Visibility) and an
         optional status label named 'TxtStatus'.  Both are optional — if the
         control doesn't exist the call is silently ignored.
         """
+        message = message or t(u'loading.default')
         vis = System.Windows.Visibility
         state = vis.Visible if is_loading else vis.Collapsed
         try:
@@ -522,7 +524,7 @@ class NOSAWindow(WPFWindow):
         msg = "Created: {}\nSkipped: {}\nFailed:  {}".format(created, skipped, failed)
         if extra_lines:
             msg += "\n\n" + "\n".join(extra_lines)
-        title = "Done" if failed == 0 else "Done (with errors)"
+        title = t(u'result.title.done' if failed == 0 else u'result.title.errors')
         forms.alert(msg, title=title)
 
     # ------------------------------------------------------------------
