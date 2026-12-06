@@ -881,6 +881,7 @@ class BeamsMixin(object):
                 errors.append(u'Ground beam {}: cover {:.0f} mm (bottom {:.0f}) — SMDSC 6.7 asks for 75 mm where it '
                               u'is cast against the ground; set the host cover if so.'.format(
                                   get_id_value(host.Id), cover_mm, bottom_mm))
+        from nosa_utils import standards
         try:
             # T8.47, SMDSC 5.2/5.3: do the top and bottom layers fit inside the links?
             import fit_checks
@@ -890,7 +891,7 @@ class BeamsMixin(object):
                 width_mm, cover_mm, values['stirrup_dia'], values['bar_dia'], values['n_top'],
                 values.get('n_bottom', values['n_top']), label=label))
             # T8.37, SMDSC 6.3: link pitch, minimum shear ratio, legs across the width
-            from nosa_utils import links, standards
+            from nosa_utils import links
             try:
                 fck = standards.concrete_fck_mpa(self._host_std(host))
             except Exception:
@@ -914,6 +915,7 @@ class BeamsMixin(object):
         except Exception:
             log_swallowed(_LOG, u'beam fit check')
         lap_mm = None
+        depth_mm = None
         try:
             # Top bars of beams deeper than 250 mm are in poor bond (EC2 Fig. 8.2): the
             # one lap length used for every bar is the longer, top-bar one.
@@ -924,13 +926,19 @@ class BeamsMixin(object):
                 alpha3=standards.CONFINED_ALPHA3)
         except Exception:
             lap_mm = max(40.0 * values['bar_dia'], 15.0 * values['bar_dia'], 300.0)
+            log_swallowed(_LOG, u'beam lap length')
+            errors.append(u'Beam {}: lap length could not be computed — 40Ø (min. 300 mm) used.'.format(
+                get_id_value(host.Id)))
         try:
-            # anchorage into the columns, measured for the (poorer-bond) top bars
+            # anchorage into the columns, measured for the (poorer-bond) top bars; unknown depth: poor bond
             anchorage_mm = standards.anchorage_length_mm(
-                self._host_std(host), values['bar_dia'], depth_mm <= 250.0,
+                self._host_std(host), values['bar_dia'], depth_mm is not None and depth_mm <= 250.0,
                 alpha3=standards.CONFINED_ALPHA3)
         except Exception:
             anchorage_mm = None
+            log_swallowed(_LOG, u'beam anchorage length')
+            errors.append(u'Beam {}: anchorage length could not be computed — 40Ø used.'.format(
+                get_id_value(host.Id)))
 
         import nib_rebar
         from nosa_utils import nibs

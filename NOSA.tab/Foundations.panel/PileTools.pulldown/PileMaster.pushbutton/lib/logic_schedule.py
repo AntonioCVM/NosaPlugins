@@ -35,8 +35,8 @@ def list_pile_schedules(doc):
     return sorted(results, key=lambda x: x[0].lower())
 
 
-def create_or_open_schedule(doc, uidoc):
-    """Find NOSA pile schedule or create one with standard fields."""
+def create_or_open_schedule(doc, uidoc=None):
+    """Find or create the NOSA pile schedule; the caller activates it after commit."""
     existing = None
     for vs in DB.FilteredElementCollector(doc).OfClass(DB.ViewSchedule):
         try:
@@ -47,11 +47,7 @@ def create_or_open_schedule(doc, uidoc):
             log_swallowed(_LOG, u'create_or_open_schedule')
 
     if existing is not None:
-        try:
-            uidoc.ActiveView = existing
-        except Exception:
-            log_swallowed(_LOG, u'create_or_open_schedule')
-        return existing, False, u'Opened existing schedule.'
+        return existing, False, u'Found existing schedule.'
 
     cat = doc.Settings.Categories.get_Item(DB.BuiltInCategory.OST_StructuralFoundation)
     sched = DB.ViewSchedule.CreateSchedule(doc, cat.Id)
@@ -64,9 +60,5 @@ def create_or_open_schedule(doc, uidoc):
             added += 1
         except Exception:
             log_swallowed(_LOG, u'create_or_open_schedule')
-    try:
-        uidoc.ActiveView = sched
-    except Exception:
-        log_swallowed(_LOG, u'create_or_open_schedule')
     msg = u'Created schedule with {} field(s).'.format(added)
     return sched, True, msg

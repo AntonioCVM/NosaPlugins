@@ -582,12 +582,19 @@ class PileMasterWindow(NOSAWindow):
         try:
             with nosa_tx.guard(DB.Transaction(self.doc, u'NOSA — Pile Schedule')) as t:
                 t.Start()
-                _sched, _created, msg = create_or_open_schedule(self.doc, self.uidoc)
+                sched, _created, msg = create_or_open_schedule(self.doc)
                 t.Commit()
-            self._refresh_schedule_list()
-            forms.alert(msg, title=u'Pile Schedule')
         except Exception as e:
             forms.alert(u'Could not create schedule:\n{}'.format(e))
+            return
+        self._refresh_schedule_list()
+        try:
+            self.uidoc.ActiveView = sched
+            msg = u'{}\nThe schedule is now open.'.format(msg)
+        except Exception as e:
+            log_swallowed(_LOG, u'PileMasterWindow.ScheduleCreate_Click#activate')
+            msg = u'{}\nThe schedule could not be opened:\n{}'.format(msg, e)
+        forms.alert(msg, title=u'Pile Schedule')
 
     def ScheduleOpen_Click(self, sender, args):
         idx = self.LstSchedules.SelectedIndex

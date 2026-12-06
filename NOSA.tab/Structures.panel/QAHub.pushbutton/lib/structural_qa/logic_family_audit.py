@@ -76,7 +76,7 @@ def _param_completeness(family):
                 scores.append(1.0)
                 continue
             filled = sum(1 for p in params if p.HasValue)
-            scores.append(filled / len(params))
+            scores.append(float(filled) / len(params))
         return round(sum(scores) / len(scores), 2) if scores else 1.0
     except Exception:
         return 0.0

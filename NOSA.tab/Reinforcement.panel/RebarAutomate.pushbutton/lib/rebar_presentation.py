@@ -3710,10 +3710,10 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                 continue
             members.sort(key=lambda d: (round(d['first'][1], 3), round(d['first'][0], 3)))
             lead = dict(members[len(members) // 2], total=len(members))
-            bars = _cut_bars(view, lead, frame)
-            if not bars:
+            cut_list = _cut_bars(view, lead, frame)
+            if not cut_list:
                 continue
-            i, ref, point = bars[0]
+            i, ref, point = cut_list[0]
             try:
                 tag = DB.IndependentTag.Create(doc, _single_type(doc, lead, tag_types, cut_type), view.Id, ref, True,
                                                DB.TagOrientation.Horizontal, point)
@@ -3722,10 +3722,10 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                 pass
         cut = kept
     for d in cut:
-        bars = _cut_bars(view, d, frame)
-        if per_set and len(bars) > 1:
+        cut_list = _cut_bars(view, d, frame)
+        if per_set and len(cut_list) > 1:
             # a slab or base section cuts tens of bars of a set: its mark once, pointing at its middle bar
-            i, ref, point = bars[len(bars) // 2]
+            i, ref, point = cut_list[len(cut_list) // 2]
             try:
                 tag = DB.IndependentTag.Create(doc, tag_types.get(POINTER_TAG) or cut_type, view.Id, ref, True,
                                                DB.TagOrientation.Horizontal, point)
@@ -3733,18 +3733,18 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
             except Exception:
                 pass
             continue
-        for i, ref, point in bars:
+        for i, ref, point in cut_list:
             try:
                 tag = DB.IndependentTag.Create(doc, cut_type, view.Id, ref, False, DB.TagOrientation.Horizontal,
                                                point)
             except Exception:
                 continue
             entries.append(((d['id'], i), tag, point))
-        if _text(d['rebar'], u'NOSA_Rebar_Layer') == u'spacer' and bars:
+        if _text(d['rebar'], u'NOSA_Rebar_Layer') == u'spacer' and cut_list:
             # SMDSC 4th ed. MD B1 (user 2026-10-11): each spacer keeps its mark, and the set gets one calling-up
             # '4H25-01 SPACERS' pointing at the first
             try:
-                i, ref, point = bars[0]
+                i, ref, point = cut_list[0]
                 tag = DB.IndependentTag.Create(doc, tag_types.get(SPACER_TAG) or base, view.Id, ref, True,
                                                DB.TagOrientation.Horizontal, point)
                 entries.append((d['id'], tag, point))

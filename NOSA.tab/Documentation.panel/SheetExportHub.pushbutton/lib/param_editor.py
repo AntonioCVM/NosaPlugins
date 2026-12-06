@@ -14,9 +14,14 @@ from Autodesk.Revit import DB
 from pyrevit import revit
 
 from nosa_utils import sheet_protocol as _sp
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_swallowed, log_info
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'SheetExportHub/param_editor'
+
+try:
+    unicode
+except NameError:
+    unicode = str  # CPython 3 compat
 
 # Parameters this plugin will never write, even if present in a column
 # preset. Sheet Number renumbering belongs to Sheet Hub; Document Number
@@ -65,6 +70,39 @@ def resolve_parameter(element, param_name):
     return None
 
 
+def _write_parameter(p, new_val):
+    """Write new_val converted to p.StorageType; returns (written, reason)."""
+    if p is None:
+        return False, u'parameter not found'
+    if p.IsReadOnly:
+        return False, u'parameter is read-only'
+    text = unicode(new_val) if new_val is not None else u''
+    st = p.StorageType
+    try:
+        if st == DB.StorageType.String:
+            written = p.Set(text)
+        elif st == DB.StorageType.Integer:
+            written = p.Set(int(text.strip()))
+        elif st == DB.StorageType.Double:
+            try:
+                setter = p.SetValueString
+            except AttributeError:
+                setter = None
+            if setter is not None:
+                written = setter(text)
+            else:
+                written = p.Set(float(text.strip()))
+        elif st == DB.StorageType.ElementId:
+            return False, u'element ID parameters cannot be edited as text'
+        else:
+            return False, u'unsupported parameter storage type'
+    except ValueError:
+        return False, u'value "{}" is not valid for this parameter'.format(text)
+    if not written:
+        return False, u'Revit rejected the value "{}"'.format(text)
+    return True, u''
+
+
 def apply_changes(doc, elements_by_number, changes_by_number,
                    transaction_name=u'NOSA — Sheet Export Hub — Apply parameter edits'):
     """
@@ -101,12 +139,14 @@ def apply_changes(doc, elements_by_number, changes_by_number,
                             fail += 1
                         continue
                     p = resolve_parameter(element, param_name)
-                    if p is not None and not p.IsReadOnly:
-                        p.Set(new_val)
+                    written, reason = _write_parameter(p, new_val)
+                    if written:
                         ok += 1
                     else:
                         fail += 1
+                        log_info(_LOG, u'Sheet {} — {}: {}'.format(number, param_name, reason))
                 except Exception:
+                    log_swallowed(_LOG, u'apply_changes')
                     fail += 1
 
     return ok, fail

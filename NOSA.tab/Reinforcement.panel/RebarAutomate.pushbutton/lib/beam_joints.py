@@ -9,7 +9,9 @@ from Autodesk.Revit import DB
 
 from nosa_utils import joints
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.telemetry import log_swallowed
 
+_LOG = u'rebarautomate'
 _MM_PER_FT = 304.8
 FLUSH_MM = 50.0
 ASSUMED_SLAB_TOP_DIA_MM = 12.0
@@ -51,7 +53,8 @@ def _slab_on_top(doc, host, box):
                     DB.JoinGeometryUtils.IsCuttingElementInJoin(doc, floor, host):
                 continue              # the slab cuts the beam: the beam is reinforced below it, nothing to clear
         except Exception:
-            pass
+            # join state unknown: kept as a slab on the beam (links and top bars dropped), as before
+            log_swallowed(_LOG, u'beam_joints._slab_on_top join check')
         return floor
     return None
 
