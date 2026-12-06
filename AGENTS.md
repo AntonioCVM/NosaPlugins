@@ -304,6 +304,7 @@ _FT_TO_MM = 304.8
 | `revit_helpers.py` | `get_id_value(eid)` and other Revit utility functions |
 | `text_utils.py` | Case conversion helpers |
 | `pilecap_utils.py` | Pile tools: polygon checks, ungroup/regroup round-trip |
+| `dynamic_params.py` | Shared parameters with run-time names: deterministic GUIDs (uuid5, fixed NOSA namespace), defined in `NOSA_Configs/_shared_params_dynamic.txt`, never in the user's file; names already bound are left alone |
 
 ---
 
@@ -420,6 +421,9 @@ These rules extend sections 2–7. Where they overlap, the earlier sections win
 - The PostToolUse hook (`.claude/settings.json`) and `tools/git-hooks/pre-commit`
   both call this interpreter. Enable the git hook with
   `git config core.hooksPath tools/git-hooks`.
+- Tests (official command, from the extension root, no pytest needed):
+  `<python> -B -m unittest discover -s tests`. 5 test files still need pytest
+  (not installed) and error on import; every other test must pass.
 - Syntax: `<python> -m py_compile <file>`. This is the CPython 3.12 parser: it
   ACCEPTS f-strings, annotations and walrus, which crash IronPython 2.7. Pair it
   with the `syntax-checker` agent's grep rules for Python-3-only syntax.
