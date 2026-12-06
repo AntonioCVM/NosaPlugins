@@ -670,19 +670,21 @@ class BeamsMixin(object):
             errors.extend(u'Beam {}: {}'.format(get_id_value(host.Id), n) for n in notes)
         return drop
 
-    def _couple_hangers(self, name, hanger_rebars, errors):
+    def _couple_hangers(self, name, hanger_rebars, joints, uncoupled, errors):
         """T8.52, SMDSC 4th ed. App. D: a coupler at each joint where the line's hanger runs meet end to end."""
         import coupler_rebar
+        made, notes = [], []
         try:
             with nosa_tx.revit_transaction(u'NOSA — Beam Couplers'):
                 made, notes = coupler_rebar.couple(self.doc, hanger_rebars)
         except Exception as e:
             errors.append(u'{}: couplers not made — {}'.format(name, e))
-            return
         errors.extend(u'{}: {}'.format(name, n) for n in notes)
+        uncoupled.extend(coupler_rebar.uncoupled(self.doc, hanger_rebars, joints))
+        made = coupler_rebar.surviving(self.doc, made)
         if made:
             errors.append(u'{}: {} coupler joint(s) in the hanger bars instead of laps, in the central third of '
-                          u'the spans; the coupled bars are marked E (SMDSC 4th ed. App. D).'.format(name, made))
+                          u'the spans; the coupled bars are marked E (SMDSC 4th ed. App. D).'.format(name, len(made)))
 
     def _create_long_group(self, wrapper, host, group, bar_type, label, layer, errors, created_rebars):
         """One grouped set of longitudinal bars (one Rebar Set, else bar by bar)."""
@@ -774,8 +776,9 @@ class BeamsMixin(object):
             for host, group in data['hanger_sets']:
                 self._create_long_group(wrapper, host, group, bar_type, u'Beam Hanger Bar', u'top',
                                         errors, created_rebars)
-            if values.get('couplers') and len(created_rebars) - first_hanger > 1:
-                self._couple_hangers(name, created_rebars[first_hanger:], errors)
+            if data['coupler_joints']:
+                self._couple_hangers(name, created_rebars[first_hanger:], data['coupler_joints'],
+                                     values['_uncoupled'], errors)
         if support_type is not None:
             for host, group in data['support_sets']:
                 self._create_long_group(wrapper, host, group, support_type, u'Beam Support Bar',
@@ -1430,7 +1433,11 @@ class BeamsMixin(object):
     def _process_line_or_spans(self, line, values, wrapper, bar_types, errors, created_rebars):
         if len(line) > 1:
             try:
-                self._process_beam_line(line, values, wrapper, bar_types, errors, created_rebars)
+                import coupler_rebar
+                coupler_rebar.couplers_or_laps(
+                    self.doc, u'Beams {}'.format(u', '.join(str(get_id_value(h.Id)) for h in line)), values, errors,
+                    created_rebars, lambda v: self._process_beam_line(line, v, wrapper, bar_types, errors,
+                                                                      created_rebars))
                 return
             except Exception as e:
                 errors.append(u'Beams {}: not reinforced as one continuous line — {}. Each span '

@@ -1742,8 +1742,10 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
     else:
         segments, lap_notes = cb.lap_cuts(x_start, x_end, ordered, stock_length_mm, lap_length_mm)
         warnings.extend(lap_notes)
+    joint_xs = []
     if couplers and len(segments) > 1:
         from nosa_utils import couplers as _couplers
+        joint_xs = _couplers.butt_joints(segments)
         segments = _couplers.butt_cuts(segments)
     down = height.Negate().Multiply(bar_diameter_mm / _MM_PER_FT)     # contact lap under the bar
     leg0 = support_leg_mm(anchorage_mm, ext0, bar_diameter_mm, clear_mm) / _MM_PER_FT if ext0 and not flexible else 0.0
@@ -1842,6 +1844,7 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
                                     n_bottom_bars, lap_length_mm, warnings)
     else:
         end_u_sets = []
-    return {'hanger_sets': hanger_sets, 'support_sets': support_sets, 'spans': span_ends,
+    return {'coupler_joints': [at(line, x) for x in joint_xs for line in top_lines],
+            'hanger_sets': hanger_sets, 'support_sets': support_sets, 'spans': span_ends,
             'splice_sets': splice_sets, 'end_u_sets': end_u_sets, 'spacer_sets': spacer_sets,
             'warnings': warnings}

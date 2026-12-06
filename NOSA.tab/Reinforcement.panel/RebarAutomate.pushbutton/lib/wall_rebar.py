@@ -750,6 +750,7 @@ def build_wall_reinforcement(doc, host, cover_mm,
         faces.append(face_b)
 
     warnings = []
+    coupler_joints = []
     if both_faces and face_b is None:
         warnings.append(u'Only one side face found — mesh placed on a single face.')
 
@@ -1231,6 +1232,7 @@ def build_wall_reinforcement(doc, host, cover_mm,
                     from nosa_utils import couplers as _couplers
                     runs = _couplers.butt_pieces(bar_len, own_stock_mm)
                     a0, d = c0.GetEndPoint(0), c0.Direction
+                    coupler_joints.extend(a0 + d.Multiply(x1 / _MM_PER_FT) for _x0, x1 in runs[:-1])
                     for i, (x0, x1) in enumerate(runs):
                         piece = DB.Line.CreateBound(a0 + d.Multiply(x0 / _MM_PER_FT), a0 + d.Multiply(x1 / _MM_PER_FT))
                         tail = ms['curves'][1:] if i == len(runs) - 1 else []
@@ -1288,6 +1290,7 @@ def build_wall_reinforcement(doc, host, cover_mm,
         'top_ubars': top_ubars,
         'starter_bars': starter_bars,
         'starter_length_mm': starter_mm,
+        'coupler_joints': coupler_joints,
         'warnings': warnings,
     }
 

@@ -511,6 +511,11 @@ class ColumnsMixin(object):
             errors.append(u'Column {}: couplers not made — {}'.format(get_id_value(host.Id), e))
             return
         errors.extend(u'Column {}: {}'.format(get_id_value(host.Id), n) for n in notes)
+        kept = coupler_rebar.surviving(self.doc, made)
+        if notes or len(kept) < len(made):
+            errors.append(u'Column {}: SOME JOINTS HAVE NO COUPLER AND NO LAP — delete this column\'s vertical bars '
+                          u'and create them again without couplers.'.format(get_id_value(host.Id)))
+        made = len(kept)
         if made:
             errors.append(u'Column {}: {} coupler joint(s) instead of laps, {:.0f} mm above the kicker; the coupled '
                           u'bars are marked E (SMDSC 4th ed. App. D).'.format(get_id_value(host.Id), made,

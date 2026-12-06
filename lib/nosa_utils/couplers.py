@@ -46,6 +46,31 @@ def butt_cuts(segments):
     return [tuple(r) for r in runs]
 
 
+def butt_joints(segments):
+    """Where butt_cuts makes two runs meet: the centre of every lap."""
+    return [(nxt[0] + prev[1]) / 2.0 for prev, nxt in zip(segments, segments[1:]) if nxt[0] < prev[1]]
+
+
+def touching_ends(bars_a, bars_b, tol):
+    """
+    (end of a, end of b) where every bar of set a meets its bar of set b in one straight line, else None.
+    A set is [((point0, inward0), (point1, inward1))] per bar position; inward is the unit direction from that
+    end into the bar. Either end may meet either end: Revit does not keep the bars drawn in the same direction.
+    """
+    if not bars_a or len(bars_a) != len(bars_b):
+        return None
+
+    def meet(a, b):
+        near = sum((p - q) ** 2 for p, q in zip(a[0], b[0])) <= tol * tol
+        return near and sum(p * q for p, q in zip(a[1], b[1])) < -0.999
+
+    for i in (1, 0):
+        for j in (0, 1):
+            if all(meet(a[i], b[j]) for a, b in zip(bars_a, bars_b)):
+                return i, j
+    return None
+
+
 def butt_pieces(length_mm, stock_mm, step_mm=25.0):
     """
     Runs [(x0, x1)] of a bar too long for one stock length, meeting end to end for couplers: the fewest pieces,

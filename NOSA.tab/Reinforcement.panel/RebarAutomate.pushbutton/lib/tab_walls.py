@@ -291,9 +291,9 @@ class WallsMixin(object):
                                    hs.get('label', u'Wall Horizontal'), layer=u'horizontal',
                                    location=hs.get('location'))
 
-        if values.get('couplers'):
+        if reinforcement.get('coupler_joints'):
             self._couple_wall_bars(host, vertical_rebars, created_rebars[first_vertical + len(vertical_rebars):],
-                                   errors)
+                                   reinforcement['coupler_joints'], values['_uncoupled'], errors)
 
         tie_dia = values.get('tie_dia') or values['horiz_dia']
         bar_type_t = bar_types.get(tie_dia)
@@ -360,24 +360,25 @@ class WallsMixin(object):
                 wrapper, host, starters, bar_type_v, hook_90, u'Wall',
                 errors, created_rebars)
 
-    def _couple_wall_bars(self, host, vertical_rebars, horizontal_rebars, errors):
+    def _couple_wall_bars(self, host, vertical_rebars, horizontal_rebars, joints, uncoupled, errors):
         """T8.52, SMDSC 4th ed. App. D: a coupler at each joint where the cut pieces of the mesh meet end to end."""
         import coupler_rebar
-        made = 0
+        made = []
         for bars in (vertical_rebars, horizontal_rebars):
             if len(bars) < 2:
                 continue
             try:
                 with nosa_tx.revit_transaction(u'NOSA — Wall Couplers'):
-                    n, notes = coupler_rebar.couple(self.doc, bars)
+                    ids, notes = coupler_rebar.couple(self.doc, bars)
             except Exception as e:
                 errors.append(u'Wall {}: couplers not made — {}'.format(get_id_value(host.Id), e))
                 continue
-            made += n
+            made.extend(coupler_rebar.surviving(self.doc, ids))
             errors.extend(u'Wall {}: {}'.format(get_id_value(host.Id), note) for note in notes)
+        uncoupled.extend(coupler_rebar.uncoupled(self.doc, vertical_rebars + horizontal_rebars, joints))
         if made:
             errors.append(u'Wall {}: {} coupler joint(s) instead of laps; the coupled bars are marked E '
-                          u'(SMDSC 4th ed. App. D).'.format(get_id_value(host.Id), made))
+                          u'(SMDSC 4th ed. App. D).'.format(get_id_value(host.Id), len(made)))
 
     def _wall_joints(self, walls):
         """IStructE SMDSC 4th ed. MD W2: how each end of the selected straight walls meets the others."""
@@ -415,7 +416,10 @@ class WallsMixin(object):
         values = dict(values, _wall_joints=self._wall_joints(walls))
         for host in walls:
             try:
-                self._process_wall(host, values, wrapper, bar_types, errors, created_rebars)
+                import coupler_rebar
+                coupler_rebar.couplers_or_laps(
+                    self.doc, u'Wall {}'.format(get_id_value(host.Id)), values, errors, created_rebars,
+                    lambda v: self._process_wall(host, v, wrapper, bar_types, errors, created_rebars))
             except Exception as e:
                 errors.append(u'Wall {}: {}'.format(get_id_value(host.Id), e))
         return created_rebars, {'created': len(created_rebars), 'errors': errors}
