@@ -176,6 +176,20 @@ class StructuralQATests(unittest.TestCase):
         self.assertEqual(out[0]['count'], 2)
         self.assertAlmostEqual(out[0]['weight_kg'], 10.0 * math.pi / 4 * 0.016 ** 2 * 7850, delta=0.1)
 
+    def test_rebar_count_is_bars_not_sets(self):
+        out = self.m.aggregate_rebar([{'level': 'L1', 'diam_mm': 12, 'length_m': 30.0, 'bars': 10},
+                                      {'level': 'L1', 'diam_mm': 12, 'length_m': 6.0, 'bars': 2}])
+        self.assertEqual(out[0]['count'], 12)
+
+    def test_pile_cap_and_column_are_not_piles(self):
+        def fam(name):
+            return Namespace(Symbol=Namespace(Family=Namespace(Name=name)))
+        self.assertTrue(self.m._is_pile_family(fam(u'Pile-Steel Pipe Circular')))
+        self.assertTrue(self.m._is_pile_family(fam(u'Micropilote 150')))
+        self.assertFalse(self.m._is_pile_family(fam(u'Pile Cap-4 Pile')))
+        self.assertFalse(self.m._is_pile_family(fam(u'Encepado 2 pilotes')))
+        self.assertFalse(self.m._is_pile_family(fam(u'Pilar rectangular')))
+
     def test_qa_issues_missing_material_zero_volume_and_outlier(self):
         base = {'category': 'Floors', 'level': 'L1', 'has_material': True}
         rows = [dict(base, id=i, name='F%d' % i, volume_m3=1.0) for i in range(10)]
@@ -480,6 +494,41 @@ class ViewTemplateManagerTests(unittest.TestCase):
         self.assertIn(u'does not match pattern', issues[0]['detail'])
         self.assertIn(u'Name too short', issues[0]['detail'])
 
+    def test_shipped_rules_accept_nosa_drawings(self):
+        # B2.4 QA (2026-12-06): 64 of 65 findings on the test model were false positives
+        import re
+        m = _plugin('Documentation.panel', 'ViewHub.pushbutton', 'lib', 'view_templates',
+                    'logic_template_guard.py')
+        rules = m.load_rules()
+        for number in (u'4501', u'0001', u'S-101', u'GA101'):
+            self.assertTrue(re.match(rules['sheet_number_pattern'], number), number)
+        self.assertFalse(re.match(rules['sheet_number_pattern'], u'x1'))
+        self.assertIn(25, rules['allowed_scales'])
+        self.assertIn('DraftingView', rules['crop_exempt_view_types'])
+        self.assertIn('DraftingView', rules['scale_exempt_view_types'])
+        self.assertIn('EngineeringPlan', rules['required_view_types_with_template'])
+        self.assertLessEqual(rules['sheet_name_min_length'], 3)
+
+    def test_views_governed_by_their_template_are_not_flagged(self):
+        m = _plugin('Documentation.panel', 'ViewHub.pushbutton', 'lib', 'view_templates',
+                    'logic_template_guard.py')
+        views = [Namespace(Id=1, Name=u'Beam B1 - Section 1-1', ViewType='Section', DetailLevel='Coarse', governed=True),
+                 Namespace(Id=2, Name=u'Loose section', ViewType='Section', DetailLevel='Coarse', governed=False),
+                 Namespace(Id=3, Name=u'0900 General notes', ViewType='DraftingView', DetailLevel='Coarse',
+                           governed=False, Scale=1)]
+        saved = (m._collect_views, m.get_id_value, m._template_controls, m._sheet_for_view, m._get_scale)
+        m._collect_views, m.get_id_value = (lambda doc: views), (lambda eid: eid)
+        m._template_controls = lambda v, bip: v.governed
+        m._sheet_for_view = lambda doc, v: u'4506'
+        m._get_scale = lambda v: getattr(v, 'Scale', 20)
+        try:
+            detail = m.check_detail_level(None, {'allowed_detail_levels': {'Section': ['Medium', 'Fine']}})
+            scale = m.check_wrong_scale(None, {'allowed_scales': [20], 'scale_exempt_view_types': ['DraftingView']})
+        finally:
+            (m._collect_views, m.get_id_value, m._template_controls, m._sheet_for_view, m._get_scale) = saved
+        self.assertEqual([i['id'] for i in detail], [2])
+        self.assertEqual(scale, [])
+
 
 class ViewUtilitiesTests(unittest.TestCase):
     """'Documentation.panel/Views.pulldown/ViewUtilities.pushbutton'"""
@@ -671,6 +720,17 @@ class ModelHealthHubTests(unittest.TestCase):
         self.assertEqual(m._detect_fix_type(u'xx ' + keyword.upper() + u' yy'), action)
         self.assertIsNone(m.get_fixable_description(u'nothing to fix'))
 
+    def test_warning_rules_ship_with_the_triage(self):
+        # B3 QA (2026-12-06): the file was lost in T5.2, so every warning was classed 'Low'
+        path = os.path.join(_TAB, 'Structures.panel', 'QAHub.pushbutton', 'lib', 'model_health',
+                            'warning_rules.json')
+        with io.open(path, encoding='utf-8') as f:
+            rules = json.load(f)
+        m = self._m('logic_warnings_triage.py')
+        self.assertEqual(m._classify(u'There are identical rebar in the same place.', rules)[0], u'Medium')
+        self.assertEqual(m._classify(u'Highlighted elements are joined but do not intersect.', rules)[0] != u'Low',
+                         True)
+
     def test_calc_csv_columns_by_alias(self):
         m = self._m('logic_model_sync.py')
         header = u','.join([m._ID_ALIASES[0], m._LENGTH_ALIASES[0], m._SECTION_ALIASES[0]])
@@ -694,6 +754,13 @@ class RebarHubTests(unittest.TestCase):
         ui = _plugin('Reinforcement.panel', 'RebarAutomate.pushbutton', 'lib', 'rebar_hub', 'ui.py')
         for name in ('_bs_logic', '_sched_logic', '_aud_logic'):
             self.assertTrue(os.path.isfile(getattr(ui, name).__file__), name)
+
+    def test_inclined_column_axis_clamped_along_the_line(self):
+        # T8.58 (Revit QA 2026-12-06): clamping Z alone moved an inclined column's axis off its centreline
+        cr = _plugin('Reinforcement.panel', 'RebarAutomate.pushbutton', 'lib', 'column_rebar.py')
+        self.assertEqual(cr.point_at_z((0.0, 0.0, 0.0), (1500.0, 0.0, 3000.0), 1500.0), (750.0, 0.0, 1500.0))
+        self.assertEqual(cr.point_at_z((5.0, 6.0, 0.0), (5.0, 6.0, 3000.0), 10.0), (5.0, 6.0, 10.0))
+        self.assertEqual(cr.point_at_z((5.0, 6.0, 0.0), (9.0, 6.0, 0.0), 10.0), (5.0, 6.0, 10.0))
 
     def test_bs8666_groups_by_partition_and_mark(self):
         ui = _plugin('Reinforcement.panel', 'RebarAutomate.pushbutton', 'lib', 'rebar_hub', 'ui.py')

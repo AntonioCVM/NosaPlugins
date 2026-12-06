@@ -2280,7 +2280,7 @@ class RebarWrapper(object):
                            transaction_name=u'NOSA — Create Varying Rebar Set', tolerance_mm=5.0,
                            end_margin_mm=0.0):
         """
-        ONE shape-driven set with DistributionType = VaryingLength for rows of bars cut by an
+        ONE shape-driven set with varying lengths (set_varying) for rows of bars cut by an
         inclined face (user decision 2026-10-05, Revit's own "Varying Rebar Set"): the first
         chain's shape repeated square to its plane, every end constrained to the host face that
         makes each bar meet its wanted ends (curve_chains, first to last row). None, with

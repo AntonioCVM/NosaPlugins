@@ -19,8 +19,7 @@ if os.path.join(EXT_ROOT, 'lib') not in sys.path:
 sys.modules.pop('nosa_utils.revit_capabilities', None)
 from nosa_utils import revit_capabilities as rc
 
-import re
-if doc.PathName or not (re.match(u'^Project[0-9]+$', doc.Title) or u'template' in doc.Title):
+if not rc.is_test_model(doc.Title, doc.PathName):
     raise RuntimeError(u'not a test model: ' + doc.Title)
 _plugin = os.path.join(EXT_ROOT, 'NOSA.tab', 'Reinforcement.panel', 'RebarAutomate.pushbutton', 'lib')
 if _plugin not in sys.path:
@@ -193,6 +192,7 @@ def p_varying():
     if r is None:
         raise RuntimeError(u'no rebar set')
     _re.set_varying(r)          # DistributionType up to 2025, UseRebarConstraintsToProduceVaryingBars from 2026
+    doc.Regenerate()
     return u''
 
 
@@ -203,7 +203,7 @@ for name, fn in ((u'presentation_select', p_select), (u'multi_rebar_annotation',
 
 matrix = rc.merge(rc.load_matrix(OUT), version, flags, live)
 with io.open(OUT, 'w', encoding='utf-8', newline='') as f:
-    f.write(json.dumps(matrix, indent=2, ensure_ascii=False) + u'\n')
+    f.write(json.dumps(matrix, indent=2, ensure_ascii=False, sort_keys=True, separators=(",", ": ")) + u'\n')
 for name, _what, _where in rc.CAPABILITIES:
     _log.append(u'{}: api {} live {}'.format(name, flags.get(name), live.get(name)))
 RESULT = u'\n'.join(_log)

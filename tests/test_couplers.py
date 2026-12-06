@@ -18,3 +18,21 @@ def test_types_and_marks():
 
 def test_joints():
     assert couplers.joints_mm([3000.0, 6000.0], 75.0) == [3575.0, 6575.0]
+
+
+def test_butt_cuts_meet_at_the_lap_centres():
+    from nosa_utils import couplers
+    runs = couplers.butt_cuts([(0.0, 12000.0), (11000.0, 23000.0), (22000.0, 30000.0)])
+    assert runs == [(0.0, 11500.0), (11500.0, 22500.0), (22500.0, 30000.0)]
+    assert couplers.butt_cuts([(0.0, 5000.0)]) == [(0.0, 5000.0)]
+    assert couplers.butt_cuts([(0.0, 5000.0), (5000.0, 9000.0)]) == [(0.0, 5000.0), (5000.0, 9000.0)]
+
+
+def test_butt_pieces_for_a_wall_bar():
+    from nosa_utils import couplers
+    assert couplers.butt_pieces(9000.0, 12000.0) == [(0.0, 9000.0)]
+    runs = couplers.butt_pieces(20000.0, 12000.0)
+    assert runs == [(0.0, 10000.0), (10000.0, 20000.0)]
+    runs = couplers.butt_pieces(25010.0, 12000.0)
+    assert len(runs) == 3 and all(b - a <= 12000.0 for a, b in runs) and runs[-1][1] == 25010.0
+    assert runs[0][1] % 25.0 == 0.0 and runs[1][0] == runs[0][1]

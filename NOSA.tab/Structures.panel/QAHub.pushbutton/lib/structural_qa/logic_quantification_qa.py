@@ -66,14 +66,60 @@ def _level_name(doc, el):
             if lv: return lv.Name
     except Exception:
         log_swallowed(_LOG, u'_level_name')
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.FAMILY_LEVEL_PARAM)
-        if p:
-            lv = doc.GetElement(p.AsElementId())
-            if lv: return lv.Name
-    except Exception:
-        log_swallowed(_LOG, u'_level_name#2')
+    # Beams/braces have no LevelId: they carry a reference level instead
+    for bip in (DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
+                DB.BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM):
+        try:
+            p = el.get_Parameter(bip)
+            if p and p.AsElementId() != DB.ElementId.InvalidElementId:
+                lv = doc.GetElement(p.AsElementId())
+                if lv: return lv.Name
+        except Exception:
+            log_swallowed(_LOG, u'_level_name#2')
     return 'No Level'
+
+
+def _rebar_level_name(doc, el):
+    """Rebar has no level of its own: report the level of its host."""
+    level = _level_name(doc, el)
+    if level != 'No Level':
+        return level
+    try:
+        host = doc.GetElement(el.GetHostId())
+        if host is not None:
+            return _level_name(doc, host)
+    except Exception:
+        log_swallowed(_LOG, u'_rebar_level_name')
+    return 'No Level'
+
+
+def _rebar_total_length_ft(el):
+    """Total bar length of the set; CURVE_ELEM_LENGTH does not exist on Rebar."""
+    for bip in (DB.BuiltInParameter.REBAR_ELEM_TOTAL_LENGTH,
+                DB.BuiltInParameter.CURVE_ELEM_LENGTH):
+        try:
+            p = el.get_Parameter(bip)
+            if p and p.HasValue and p.AsDouble() > 0:
+                return p.AsDouble()
+        except Exception:
+            log_swallowed(_LOG, u'_rebar_total_length_ft')
+    return 0.0
+
+
+def _rebar_quantity(el):
+    try:
+        q = int(el.Quantity)
+        if q > 0:
+            return q
+    except Exception:
+        log_swallowed(_LOG, u'_rebar_quantity')
+    try:
+        p = el.get_Parameter(DB.BuiltInParameter.REBAR_ELEM_QUANTITY_OF_BARS)
+        if p and p.AsInteger() > 0:
+            return p.AsInteger()
+    except Exception:
+        log_swallowed(_LOG, u'_rebar_quantity#2')
+    return 1
 
 
 def _volume_m3(el):
@@ -131,13 +177,15 @@ def _is_existing_phase(doc, el):
 
 
 def _is_pile_family(el):
-    """Return True if element looks like a pile based on family name keywords."""
+    """True for pile families; pile caps ('Pile Cap', 'encepado') are not piles."""
     try:
         name = el.Symbol.Family.Name.lower()
-        return ('pile' in name or 'pilote' in name or 'pilotis' in name
-                or 'pila' in name or 'micro' in name)
     except Exception:
         return False
+    if 'cap' in name or 'encepado' in name:
+        return False
+    return ('pile' in name or 'pilote' in name or 'pilotis' in name
+            or 'micropil' in name)
 
 
 def _get_family_name(el):
@@ -204,12 +252,17 @@ def collect_concrete_quantities_v2(doc, selected_cats=None, selected_levels=None
                 fam_name = _get_family_name(el)
                 if excluded and fam_name in excluded:
                     continue
-                if exclude_piles and _is_pile_family(el):
+                if (exclude_piles and cat_name == 'Structural Foundations'
+                        and _is_pile_family(el)):
                     continue
                 level = _level_name(doc, el)
                 if selected_levels and level not in selected_levels:
                     continue
                 mat_name = _get_element_material_name(doc, el)
+                low = mat_name.lower()
+                if 'steel' in low or 'acero' in low:
+                    continue  # reported in the steel table
+
                 rows.append({
                     'id':            get_id_value(el.Id),
                     'name':          getattr(el, 'Name', str(el.Id)),
@@ -324,22 +377,19 @@ def collect_rebar_quantities(doc, selected_levels=None):
     rows = []
     for el in _collect(doc, _rebar_bic()):
         try:
-            level = _level_name(doc, el)
+            level = _rebar_level_name(doc, el)
             if selected_levels and level not in selected_levels:
                 continue
             diam_mm = 0.0
             p_diam = el.get_Parameter(DB.BuiltInParameter.REBAR_BAR_DIAMETER)
             if p_diam:
                 diam_mm = round(p_diam.AsDouble() * _uc10.FT_TO_MM, 1)
-            length_m = 0.0
-            p_len = el.get_Parameter(DB.BuiltInParameter.CURVE_ELEM_LENGTH)
-            if p_len:
-                length_m = round(p_len.AsDouble() * _FT_TO_M, 3)
             rows.append({
                 'id':       get_id_value(el.Id),
                 'level':    level,
                 'diam_mm':  diam_mm,
-                'length_m': length_m,
+                'length_m': round(_rebar_total_length_ft(el) * _FT_TO_M, 3),
+                'bars':     _rebar_quantity(el),
             })
         except Exception:
             log_swallowed(_LOG, u'collect_rebar_quantities')
@@ -354,7 +404,7 @@ def aggregate_rebar(rows):
         if key not in agg:
             agg[key] = {'level': r['level'], 'diam_mm': r['diam_mm'],
                         'count': 0, 'total_length_m': 0.0}
-        agg[key]['count']          += 1
+        agg[key]['count']          += r.get('bars', 1)
         agg[key]['total_length_m'] += r['length_m']
     result = sorted(agg.values(), key=lambda x: (x['level'], x['diam_mm']))
     for row in result:
@@ -482,7 +532,7 @@ def run_all(doc, selected_cats=None, selected_levels=None, excluded_families=Non
         'elements':       len(concrete),
         'steel_kg':       round(sum(r.get('weight_kg', 0)  for r in steel),    1),
         'rebar_kg':       round(sum(r.get('weight_kg', 0)  for r in agg_reb),  1),
-        'rebar_count':    len(rebar),
+        'rebar_count':    sum(r.get('bars', 1) for r in rebar),
         'rebar_length_m': round(sum(r['length_m']          for r in rebar),    1),
         'qa_issues':      len(qa),
     }

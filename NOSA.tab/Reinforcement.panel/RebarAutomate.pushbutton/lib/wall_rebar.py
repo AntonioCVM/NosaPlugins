@@ -678,7 +678,7 @@ def build_wall_reinforcement(doc, host, cover_mm,
                               vert_is_outer=True,
                               ubar_lap_length_mm=None,
                               anchorage_mm=None, stagger_laps=False, end_conditions=None,
-                              earth_normal=None, earth_cover_mm=50.0):
+                              earth_normal=None, earth_cover_mm=50.0, couplers=False):
     """
     Build vertical + horizontal mesh curve sets for one straight wall.
     earth_normal (IStructE SMDSC 4th ed. MD RW1/MD RW2, retaining walls): the face looking this way is the earth
@@ -691,6 +691,8 @@ def build_wall_reinforcement(doc, host, cover_mm,
     loop (four over 300 mm thick).
     stagger_laps (user decision 2026-10-05, optional): alternate bars lapped 1.3 l0 apart (T7.6);
     off, every bar of a set laps in the same section and the caller sizes the lap for 100 %.
+    couplers (T8.52, SMDSC 4th ed. App. D): bars over the stock length are cut into pieces meeting end to end, for a
+    coupler at each joint, instead of lapped.
 
     Optional:
       - Ties: straight through-wall ties linking both faces
@@ -1222,8 +1224,18 @@ def build_wall_reinforcement(doc, host, cover_mm,
                 if c0 is None:
                     continue
                 bar_len = c0.Length * _MM_PER_FT
-                if bar_len <= own_stock_mm + 1.0 or own_lap_mm is None:
+                if bar_len <= own_stock_mm + 1.0 or (own_lap_mm is None and not couplers):
                     out.append(ms)
+                    continue
+                if couplers and isinstance(c0, DB.Line):
+                    from nosa_utils import couplers as _couplers
+                    runs = _couplers.butt_pieces(bar_len, own_stock_mm)
+                    a0, d = c0.GetEndPoint(0), c0.Direction
+                    for i, (x0, x1) in enumerate(runs):
+                        piece = DB.Line.CreateBound(a0 + d.Multiply(x0 / _MM_PER_FT), a0 + d.Multiply(x1 / _MM_PER_FT))
+                        tail = ms['curves'][1:] if i == len(runs) - 1 else []
+                        out.append(dict(ms, curves=[piece] + tail, label=u'{} (segment {})'.format(
+                            ms.get('label', axis_label), i + 1)))
                     continue
                 count = ms.get('count', 1)
                 layouts = (parity_layouts(count, ms['spacing_mm']) if (count > 1 and stagger_laps)

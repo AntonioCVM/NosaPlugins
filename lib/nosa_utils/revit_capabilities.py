@@ -9,6 +9,7 @@ from __future__ import absolute_import, division, print_function, unicode_litera
 import io
 import json
 import os
+import re
 
 MATRIX_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'data', 'revit_capabilities.json'))
 
@@ -48,6 +49,14 @@ def api_flags(DB, DBS):
         u'hook_orientation': has(DBS, 'RebarHookOrientation'),
         u'terminations': has(DBS, 'BarTerminationsData'),
     }
+
+
+def is_test_model(title, path=u''):
+    """True for the models the probes may touch: an unsaved ProjectN or template, or a 'Rebar test ...' model."""
+    title = title or u''
+    if u'Rebar test' in title:
+        return True
+    return not path and (re.match(u'^Project[0-9]+$', title) is not None or u'template' in title)
 
 
 def load_matrix(path=MATRIX_PATH):

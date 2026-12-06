@@ -1645,10 +1645,12 @@ def _end_ubar_sets(axis0, top, bottom, side_a, side_b, cover_mm, bar_dia_mm, lin
 
 def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, stirrup_bar_diameter_mm,
                           support_bar_diameter_mm, n_support_bars, stock_length_mm, lap_length_mm,
-                          anchorage_mm, flexible=False, n_bottom_bars=2, top_drop_mm=0.0):
+                          anchorage_mm, flexible=False, n_bottom_bars=2, top_drop_mm=0.0, couplers=False):
     """
     Hanger (continuous top) bars and support bars of one line of spans, plus how each span's
     own bars must end (continuous_beam's rules — see that module).
+    couplers (T8.52, SMDSC 4th ed. App. D): the hanger runs meet end to end at the centre of each lap, in one
+    layer, for a coupler there instead of the lap.
     flexible (IStructE SMDSC 4th ed. 4.2.3 / MD B1): span bottom bars stop 25 short of the internal supports and
     lap with bottom splice bars across them (30 %, at least two, second layer); hanger bars stop 50
     short of them, the support bars giving the continuity.
@@ -1740,6 +1742,9 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
     else:
         segments, lap_notes = cb.lap_cuts(x_start, x_end, ordered, stock_length_mm, lap_length_mm)
         warnings.extend(lap_notes)
+    if couplers and len(segments) > 1:
+        from nosa_utils import couplers as _couplers
+        segments = _couplers.butt_cuts(segments)
     down = height.Negate().Multiply(bar_diameter_mm / _MM_PER_FT)     # contact lap under the bar
     leg0 = support_leg_mm(anchorage_mm, ext0, bar_diameter_mm, clear_mm) / _MM_PER_FT if ext0 and not flexible else 0.0
     leg1 = support_leg_mm(anchorage_mm, ext1, bar_diameter_mm, clear_mm) / _MM_PER_FT if ext1 and not flexible else 0.0

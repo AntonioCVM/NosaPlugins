@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-T8.57 scripted reinforcement test model: in the unsaved test project only, one rolled-back group builds every
+T8.57 scripted reinforcement test model: in a test model only (unsaved Project1 or 'Rebar test ...'), one rolled-back group builds every
 typology and shape the plugin claims (rectangular and circular columns; straight, inclined and curved beams over
 columns; rectangular slab with an opening, L-shaped slab, slab with a curved edge; straight wall with an opening,
 curved wall; pad foundation, pile cap), reinforces each through RebarAutomate's real path (ra_harness.py, one
@@ -11,6 +11,7 @@ harness report). Result: RESULT.
 import io
 import math
 import os
+import sys
 import time
 
 import clr
@@ -18,12 +19,36 @@ clr.AddReference('RevitAPI')
 from Autodesk.Revit import DB
 from Autodesk.Revit.DB import Structure as DBS
 
-import re
-if doc.PathName or not re.match(u'^Project[0-9]+$', doc.Title):      # a new, never saved project only
-    raise RuntimeError(u'not the unsaved test project: ' + doc.Title)
+if os.path.join(EXT_ROOT, 'lib') not in sys.path:
+    sys.path.insert(0, os.path.join(EXT_ROOT, 'lib'))
+from nosa_utils.revit_capabilities import is_test_model
+if not is_test_model(doc.Title, doc.PathName):
+    raise RuntimeError(u'not a test model: ' + doc.Title)
 
 _MM = 304.8
-X0 = 400000.0                      # far from anything in the test project
+
+
+def _free_x0(start=400000.0, step=100000.0):
+    """First strip (x0 .. x0 + 50 m, y -15 .. 25 m) with no structural element: a saved test model may keep a run."""
+    from System.Collections.Generic import List
+    cats = List[DB.BuiltInCategory]()
+    for c in (DB.BuiltInCategory.OST_StructuralColumns, DB.BuiltInCategory.OST_StructuralFraming,
+              DB.BuiltInCategory.OST_Floors, DB.BuiltInCategory.OST_Walls,
+              DB.BuiltInCategory.OST_StructuralFoundation, DB.BuiltInCategory.OST_Rebar):
+        cats.Add(c)
+    x0 = start
+    for _ in range(20):
+        box = DB.Outline(DB.XYZ((x0 - 2000.0) / _MM, -15000.0 / _MM, -1e4),
+                         DB.XYZ((x0 + 50000.0) / _MM, 25000.0 / _MM, 1e4))
+        found = DB.FilteredElementCollector(doc).WherePasses(DB.ElementMulticategoryFilter(cats))
+        hits = found.WherePasses(DB.BoundingBoxIntersectsFilter(box)).GetElementCount()
+        if hits == 0:
+            return x0
+        x0 += step
+    raise RuntimeError(u'no free strip for the regression model')
+
+
+X0 = _free_x0()                    # far from anything in the test model
 
 
 def f(mm):

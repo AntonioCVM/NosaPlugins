@@ -196,3 +196,32 @@ def test_link_zone_touching_a_support_face_is_not_inside_it():
     from nosa_utils import rebar_qa as q
     assert q.link_zone_issues([225.0, 325.0], [(-225.0, 225.0)]) == []
     assert q.link_zone_issues([], [(-225.0, 225.0)]) == []
+
+
+def test_lap_zones_without_the_design_forces():
+    assert qa.lap_zone_issue(u'beam', u'top', 0.5) is None                       # mid-span: low top tension
+    assert qa.lap_zone_issue(u'beam', u'top', 0.1)[0] == qa.WARNING              # over a support
+    assert u'0.10L' in qa.lap_zone_issue(u'beam', u'top', 0.9)[1]
+    assert qa.lap_zone_issue(u'beam', u'bottom', 0.2) is None                    # near a support
+    assert qa.lap_zone_issue(u'beam', u'bottom', 0.8) is None
+    assert qa.lap_zone_issue(u'beam', u'bottom', 0.5)[0] == qa.WARNING           # bottom bars lapped at mid-span
+    assert qa.lap_zone_issue(u'column', u'', 0.2) is None
+    assert qa.lap_zone_issue(u'column', u'', 0.6)[0] == qa.WARNING
+    assert qa.lap_zone_issue(u'slab', u'top', 0.5) is None                       # no rule without the spans
+    assert qa.lap_zone_issue(u'beam', u'top', 1.4) is None                       # lap in the next span: not ours
+
+
+def test_a_lap_is_judged_at_its_centre():
+    # Revit QA 2026-12-06: the closest point of two parallel bars is one end of the lap, half a lap off
+    centre = qa.overlap_centre((0.0, 0.0, 0.0), (1350.0, 0.0, 0.0), (450.0, 0.0, 0.0), (5700.0, 0.0, 0.0))
+    assert centre == (900.0, 0.0, 0.0)
+    assert qa.overlap_centre((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0)) == (0.0, 0.0, 0.0)
+
+
+
+def test_pairs_hands_the_laps_over_for_the_zone_check():
+    a = (_Bar(1), 16.0, [((0.0, 0.0, 0.0), (1350.0, 0.0, 0.0), False)], u'01')
+    b = (_Bar(2), 16.0, [((450.0, 0.0, 0.0), (5700.0, 0.0, 0.0), False)], u'02')
+    laps = []
+    assert qa._pairs([a, b], u'X', 20.0, _gid, laps=laps) == []
+    assert [(pair, mark, at) for pair, mark, at, _bar in laps] == [((1, 2), u'01 / 02', (900.0, 0.0, 0.0))]

@@ -27,3 +27,20 @@ def test_flags_and_merge():
 def test_matrix_file_is_valid():
     matrix = rc.load_matrix()
     assert u'versions' in matrix and isinstance(matrix.get(u'known_defects', []), list)
+
+
+def test_is_test_model():
+    assert rc.is_test_model(u'Project1')
+    assert rc.is_test_model(u'Project2')
+    assert rc.is_test_model(u'Rebar test 2026', u'C:/models/Rebar test 2026.rvt')
+    assert not rc.is_test_model(u'Project1', u'C:/jobs/Project1.rvt')
+    assert not rc.is_test_model(u'Hospital Block A', u'C:/jobs/Hospital.rvt')
+
+
+def test_varying_flag_reads_the_2026_accessor():
+    DB, DBS = _Fake(), _Fake()
+    accessor = _Fake()
+    accessor.UseRebarConstraintsToProduceVaryingBars = False
+    DBS.RebarShapeDrivenAccessor = accessor
+    assert rc.api_flags(DB, DBS)[u'varying_length']
+    assert not rc.api_flags(DB, _Fake())[u'varying_length']

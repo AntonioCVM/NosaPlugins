@@ -68,6 +68,7 @@ class BeamsMixin(object):
             errors.append(u'At least one top or bottom bar is required.')
         values['continuous'] = self.ChkBeamContinuous.IsChecked == True
         values['flexible'] = self.ChkBeamFlexible.IsChecked == True
+        values['couplers'] = self.ChkBeamCouplers.IsChecked == True
         if values['continuous'] and values.get('n_top', 0) < 2:
             errors.append(u'A continuous beam needs at least 2 top (hanger) bars.')
         # additional bars (2026-10-05): hogging over the supports, sagging in the spans
@@ -669,6 +670,20 @@ class BeamsMixin(object):
             errors.extend(u'Beam {}: {}'.format(get_id_value(host.Id), n) for n in notes)
         return drop
 
+    def _couple_hangers(self, name, hanger_rebars, errors):
+        """T8.52, SMDSC 4th ed. App. D: a coupler at each joint where the line's hanger runs meet end to end."""
+        import coupler_rebar
+        try:
+            with nosa_tx.revit_transaction(u'NOSA — Beam Couplers'):
+                made, notes = coupler_rebar.couple(self.doc, hanger_rebars)
+        except Exception as e:
+            errors.append(u'{}: couplers not made — {}'.format(name, e))
+            return
+        errors.extend(u'{}: {}'.format(name, n) for n in notes)
+        if made:
+            errors.append(u'{}: {} coupler joint(s) in the hanger bars instead of laps, in the central third of '
+                          u'the spans; the coupled bars are marked E (SMDSC 4th ed. App. D).'.format(name, made))
+
     def _create_long_group(self, wrapper, host, group, bar_type, label, layer, errors, created_rebars):
         """One grouped set of longitudinal bars (one Rebar Set, else bar by bar)."""
         hid = get_id_value(host.Id)
@@ -737,7 +752,8 @@ class BeamsMixin(object):
             values.get('support_dia') or values['bar_dia'], values.get('n_support', 0),
             values['stock_length'], lap_mm, anchorage_mm, flexible=values.get('flexible', False),
             top_drop_mm=drop_mm,
-            n_bottom_bars=values.get('n_bottom') or values['n_top'])
+            n_bottom_bars=values.get('n_bottom') or values['n_top'],
+            couplers=values.get('couplers', False))
         name = u'Beams {}'.format(u', '.join(str(get_id_value(h.Id)) for h in line))
         errors.extend(u'{}: {}'.format(name, w) for w in data['warnings'])
         if len(data['hanger_sets']) > 1:
@@ -754,9 +770,12 @@ class BeamsMixin(object):
         bar_type = bar_types.get(values['bar_dia'])
         support_type = bar_types.get(values.get('support_dia'))
         if bar_type is not None:
+            first_hanger = len(created_rebars)
             for host, group in data['hanger_sets']:
                 self._create_long_group(wrapper, host, group, bar_type, u'Beam Hanger Bar', u'top',
                                         errors, created_rebars)
+            if values.get('couplers') and len(created_rebars) - first_hanger > 1:
+                self._couple_hangers(name, created_rebars[first_hanger:], errors)
         if support_type is not None:
             for host, group in data['support_sets']:
                 self._create_long_group(wrapper, host, group, support_type, u'Beam Support Bar',

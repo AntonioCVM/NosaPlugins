@@ -118,6 +118,17 @@
                          VerticalContentAlignment="Center" Margin="0,0,0,6"
                          BorderBrush="{DynamicResource BorderColor}"
                          TextChanged="Suite_SearchViews_Changed"/>
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <ComboBox Name="SuiteCboLevel" Grid.Column="0" Height="24" FontSize="11"
+                              ToolTip="Show only views associated with this level"/>
+                    <ComboBox Name="SuiteCboViewType" Grid.Column="2" Height="24" FontSize="11"
+                              ToolTip="Show only views of this type"/>
+                </Grid>
                 <CheckBox Name="SuiteChkOnlySheets" Content="Only views on sheets"
                           FontSize="11" Click="Suite_FilterViews_Changed"/>
             </StackPanel>
