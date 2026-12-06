@@ -16,7 +16,8 @@ MATRIX_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'
 CAPABILITIES = (
     (u'presentation_select', u'typical bar of a set (SMDSC 4th ed. 6.2.2)', u'RebarPresentationMode.Select'),
     (u'multi_rebar_annotation', u'indicator lines (MRA)', u'DB.MultiReferenceAnnotation'),
-    (u'varying_length', u'sets following inclined faces', u'DistributionType.VaryingLength'),
+    (u'varying_length', u'sets following inclined faces',
+     u'DistributionType.VaryingLength (2024) / UseRebarConstraintsToProduceVaryingBars (2026)'),
     (u'varying_suffix', u'sub-marks of varying sets', u'ReinforcementSettings.RebarVaryingLengthNumberSuffix'),
     (u'free_form', u'bars with several shapes', u'Rebar.CreateFreeForm'),
     (u'couplers', u'mechanical couplers (T8.52)', u'RebarCoupler'),
@@ -38,7 +39,9 @@ def api_flags(DB, DBS):
     return {
         u'presentation_select': has(getattr(DBS, 'RebarPresentationMode', None), 'Select'),
         u'multi_rebar_annotation': has(DB, 'MultiReferenceAnnotation'),
-        u'varying_length': has(getattr(DBS, 'DistributionType', None), 'VaryingLength'),
+        u'varying_length': (has(getattr(DBS, 'DistributionType', None), 'VaryingLength')
+                            or has(getattr(DBS, 'RebarShapeDrivenAccessor', None),
+                                   'UseRebarConstraintsToProduceVaryingBars')),
         u'varying_suffix': settings is not None and has(settings, 'RebarVaryingLengthNumberSuffix'),
         u'free_form': has(getattr(DBS, 'Rebar', None), 'CreateFreeForm'),
         u'couplers': has(DBS, 'RebarCoupler'),
@@ -47,6 +50,24 @@ def api_flags(DB, DBS):
         u'hook_orientation': has(DBS, 'RebarHookOrientation'),
         u'terminations': has(DBS, 'BarTerminationsData'),
     }
+
+
+def make_varying_length(DBS, rebar):
+    """Varying bar lengths on a shape-driven set; returns the API used (DistributionType gone in Revit 2026)."""
+    enum = getattr(DBS, 'DistributionType', None)
+    if enum is not None and hasattr(enum, 'VaryingLength'):
+        rebar.DistributionType = enum.VaryingLength
+        return u'DistributionType'
+    rebar.GetShapeDrivenAccessor().UseRebarConstraintsToProduceVaryingBars = True
+    return u'UseRebarConstraintsToProduceVaryingBars'
+
+
+def is_test_model(title, path=u''):
+    """True for the models the probes may touch: unsaved Project1, a template, or a saved 'Rebar test ...' model."""
+    title = title or u''
+    if u'Rebar test' in title:
+        return True
+    return not path and (title == u'Project1' or u'template' in title)
 
 
 def load_matrix(path=MATRIX_PATH):
