@@ -109,6 +109,23 @@ def check_orphan_foundations(doc, tolerance_mm=2000.0):
         if hasattr(col, 'Location') and hasattr(col.Location, 'Point'):
             col_points.append(col.Location.Point)
 
+    footprints = []
+    for f in foundations:
+        try:
+            bb = f.get_BoundingBox(None)
+            if bb is not None:
+                footprints.append((get_id_value(f.Id), bb))
+        except Exception:
+            log_swallowed(_LOG, u'check_orphan_foundations')
+
+    def _under_other_foundation(f, fp):
+        # a pile under its pile cap (nested in it or not) is carried by the cap, not by a column
+        if getattr(f, 'SuperComponent', None) is not None:
+            return True
+        fid = get_id_value(f.Id)
+        return any(oid != fid and bb.Min.X <= fp.X <= bb.Max.X and bb.Min.Y <= fp.Y <= bb.Max.Y
+                   and bb.Min.Z > fp.Z - _mm_to_ft(1.0) for oid, bb in footprints)
+
     for f in foundations:
         try:
             if not hasattr(f, 'Location') or not hasattr(f.Location, 'Point'):
@@ -118,7 +135,7 @@ def check_orphan_foundations(doc, tolerance_mm=2000.0):
                 math.sqrt((fp.X - cp.X)**2 + (fp.Y - cp.Y)**2) < tol
                 for cp in col_points
             )
-            if not has_col:
+            if not has_col and not _under_other_foundation(f, fp):
                 issues.append({
                     'id': get_id_value(f.Id),
                     'name': getattr(f, 'Name', str(f.Id)),
@@ -258,17 +275,21 @@ def check_elements_not_on_level(doc):
         DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
         DB.BuiltInParameter.LEVEL_PARAM,
         DB.BuiltInParameter.STAIRS_BASE_LEVEL_PARAM,
-        DB.BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM,  # proxy — only exists if hosted to level
+        DB.BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM,   # beams and braces
+        DB.BuiltInParameter.SCHEDULE_LEVEL_PARAM,
     ]
     for bic in target_bics:
         for el in _collect(doc, bic):
             try:
                 has_level = False
-                for bip in level_bips[:3]:
+                for bip in level_bips:
                     p = el.get_Parameter(bip)
-                    if p and p.AsElementId() != DB.ElementId.InvalidElementId:
+                    if p and p.StorageType == DB.StorageType.ElementId and                             p.AsElementId() != DB.ElementId.InvalidElementId:
                         has_level = True
                         break
+                if not has_level:
+                    level_id = getattr(el, 'LevelId', None)
+                    has_level = level_id is not None and level_id != DB.ElementId.InvalidElementId
                 if not has_level:
                     issues.append({
                         'id': get_id_value(el.Id),

@@ -14,17 +14,20 @@ _LOG = u'viewtemplatemanager'
 _RULES_FILE = os.path.join(os.path.dirname(__file__), 'rules.json')
 
 _DEFAULT_RULES = {
-    "allowed_scales": [5, 10, 20, 50, 100, 200, 500, 1000],
-    "sheet_number_pattern": r"^[A-Z]{1,3}[-_]?\d{2,5}$",
-    "sheet_name_min_length": 4,
-    "required_view_types_with_template": ["FloorPlan","CeilingPlan","Section","Elevation","Detail"],
+    "allowed_scales": [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 1250, 2500],
+    "scale_exempt_view_types": ["DraftingView"],
+    "sheet_number_pattern": r"^(?:[A-Z]{1,3}[-_]?)?\d{2,5}$",   # NOSA numbers sheets 4501, others S-101
+    "sheet_name_min_length": 3,
+    "required_view_types_with_template": ["FloorPlan","CeilingPlan","EngineeringPlan","Section","Elevation","Detail"],
     "allowed_detail_levels": {
         "FloorPlan": ["Medium","Fine"],
+        "EngineeringPlan": ["Medium","Fine"],
         "Section":   ["Medium","Fine"],
         "Elevation": ["Medium","Fine"],
         "Detail":    ["Fine"],
     },
     "require_crop_on_sheet_views": True,
+    "crop_exempt_view_types": ["DraftingView", "Legend", "Schedule", "DrawingSheet"],
     "flag_manual_overrides": True,
 }
 
@@ -109,6 +112,19 @@ def _detail_level_name(view):
         return None
 
 
+def _template_controls(view, bip):
+    """True when the view's template governs this parameter: the template is what to check, not each view."""
+    try:
+        tid = view.ViewTemplateId
+        if tid is None or tid == DB.ElementId.InvalidElementId:
+            return False
+        template = view.Document.GetElement(tid)
+        pid = DB.ElementId(bip)
+        return pid in list(template.GetTemplateParameterIds()) and             pid not in list(template.GetNonControlledTemplateParameterIds())
+    except Exception:
+        return False
+
+
 def _has_manual_overrides(view):
     """True if view has any graphic overrides applied (simplified check)."""
     try:
@@ -153,8 +169,11 @@ def check_views_without_template(doc, rules):
 
 def check_wrong_scale(doc, rules):
     allowed = rules.get('allowed_scales', [])
+    exempt = set(rules.get('scale_exempt_view_types', []))
     issues = []
     for v in _collect_views(doc):
+        if _view_type_name(v) in exempt:
+            continue
         scale = _get_scale(v)
         if scale and allowed and scale not in allowed:
             issues.append({
@@ -201,6 +220,8 @@ def check_viewport_overrides(doc, rules):
     issues = []
     for v in _collect_views(doc):
         try:
+            if _template_controls(v, DB.BuiltInParameter.VIS_GRAPHICS_MODEL):
+                continue
             if _has_manual_overrides(v):
                 issues.append({
                     'id':    get_id_value(v.Id),
@@ -228,8 +249,9 @@ def check_crop_region(doc, rules):
                 sheet_view_ids.add(get_id_value(vp.ViewId))
             except Exception:
                 log_swallowed(_LOG, u'check_crop_region')
+    exempt = set(rules.get('crop_exempt_view_types', []))
     for v in _collect_views(doc):
-        if get_id_value(v.Id) not in sheet_view_ids:
+        if get_id_value(v.Id) not in sheet_view_ids or _view_type_name(v) in exempt:
             continue
         try:
             if not v.CropBoxActive:
@@ -252,7 +274,7 @@ def check_detail_level(doc, rules):
     for v in _collect_views(doc):
         vtype = _view_type_name(v)
         allowed = allowed_map.get(vtype)
-        if not allowed:
+        if not allowed or _template_controls(v, DB.BuiltInParameter.VIEW_DETAIL_LEVEL):
             continue
         dl = _detail_level_name(v)
         if dl and dl not in allowed:

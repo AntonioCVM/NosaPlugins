@@ -801,8 +801,17 @@ class SheetExportHubWindow(NOSAWindow):
         flagged = []
         for el in elements:
             try:
-                if hasattr(el, 'IsTemporaryHideIsolateActive') and el.IsTemporaryHideIsolateActive():
-                    flagged.append(getattr(el, 'Name', str(el.Id)))
+                # Temporary hide/isolate lives on the placed views, never on the sheet itself
+                views = [el]
+                if isinstance(el, DB.ViewSheet):
+                    views += [el.Document.GetElement(vid) for vid in el.GetAllPlacedViews()]
+                for v in views:
+                    if v is not None and hasattr(v, 'IsTemporaryHideIsolateActive') \
+                            and v.IsTemporaryHideIsolateActive():
+                        name = getattr(v, 'Name', str(v.Id))
+                        if v.Id != el.Id:
+                            name = u'{} → {}'.format(getattr(el, 'SheetNumber', ''), name)
+                        flagged.append(name)
             except Exception:
                 log_swallowed(_LOG, u'_pre_export_check')
         return flagged

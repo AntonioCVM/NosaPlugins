@@ -27,10 +27,24 @@ _anno = _load_module('suite_anno', os.path.join(os.path.dirname(__file__), 'logi
 _gbb  = _load_module('suite_gbb', os.path.join(os.path.dirname(__file__), 'logic_grid_bubbles.py'))
 
 
+_ALL_LEVELS = u'All levels'
+_ALL_TYPES = u'All view types'
+
+
+def _view_level_name(view):
+    try:
+        level = view.GenLevel
+        return level.Name if level else u''
+    except Exception:
+        return u''
+
+
 class ViewItem(object):
     def __init__(self, view):
         self.View      = view
-        self.Name      = u'{} ({})'.format(view.Name, str(view.ViewType).split(u'.')[-1])
+        self.ViewTypeName = str(view.ViewType).split(u'.')[-1]
+        self.LevelName = _view_level_name(view)
+        self.Name      = u'{} ({})'.format(view.Name, self.ViewTypeName)
         self.IsChecked = False
 
 
@@ -73,7 +87,23 @@ class AnnotationSuiteWindow(NOSAWindow):
 
     def _load_views(self):
         self._all_view_items = [ViewItem(v) for v in _anno.get_structural_views(self.doc)]
+        for combo, everything, values in (
+                (self.SuiteCboLevel, _ALL_LEVELS, [vi.LevelName for vi in self._all_view_items]),
+                (self.SuiteCboViewType, _ALL_TYPES, [vi.ViewTypeName for vi in self._all_view_items])):
+            combo.Items.Clear()
+            combo.Items.Add(everything)
+            for value in sorted(set(v for v in values if v)):
+                combo.Items.Add(value)
+            combo.SelectedIndex = 0
+            combo.SelectionChanged += self.Suite_FilterViews_Changed
         self._apply_view_filter()
+
+    def _combo_value(self, combo, everything):
+        try:
+            value = combo.SelectedItem
+        except Exception:
+            return u''
+        return u'' if value is None or value == everything else value
 
     def _apply_view_filter(self):
         try:
@@ -84,9 +114,15 @@ class AnnotationSuiteWindow(NOSAWindow):
             only_sheets = self.SuiteChkOnlySheets.IsChecked == True
         except Exception:
             only_sheets = False
+        level = self._combo_value(self.SuiteCboLevel, _ALL_LEVELS)
+        view_type = self._combo_value(self.SuiteCboViewType, _ALL_TYPES)
         self._view_items.Clear()
         for vi in self._all_view_items:
             if search and search not in vi.Name.lower():
+                continue
+            if level and vi.LevelName != level:
+                continue
+            if view_type and vi.ViewTypeName != view_type:
                 continue
             if only_sheets and get_id_value(vi.View.Id) not in self._sheet_view_ids:
                 continue
@@ -182,7 +218,9 @@ class AnnotationSuiteWindow(NOSAWindow):
         lines, errors = [], []
         self.SetLoading(True, u'Tagging...')
         try:
-            for view in views:
+            for index, view in enumerate(views):
+                self.SetProgress(index, len(views), u'Tagging view {} of {}: {}'.format(
+                    index + 1, len(views), view.Name))
                 keys = ticked
                 if recommended:
                     template = self.doc.GetElement(view.ViewTemplateId)

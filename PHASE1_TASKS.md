@@ -19,7 +19,7 @@
 - [x] **B1.1** `logic.py` — check_elements_without_material, check_elements_without_analytical, check_orphan_foundations, check_elements_with_warnings, check_parameter_completeness, check_level_offsets, calculate_score
 - [x] **B1.2** `ui.py` + `ui.xaml` — sidebar category filters, score gauge, results table, Export CSV, Select in Model, dark mode, config persistence
 - [x] **B1.3** `script.py` — imp.load_source entrypoint, __title__, __doc__, __version__
-- [ ] **B1.4** QA — smoke test empty model, smoke test real model, score reproducible ×3 runs *(requires Revit)*
+- [x] **B1.4** QA — smoke test empty model, smoke test real model, score reproducible ×3 runs *(Revit 2026, 2026-12-06: empty project 100.0 ×3; "Rebar test 2026" 61.7 → 74.7 ×3 after two fixes — beams read their level from INSTANCE_REFERENCE_LEVEL_PARAM (4 false 'not on level'), piles under a pile cap are not orphan foundations (4 false). The 38 remaining flags are real: pad F1 and cap PC1 have no column over them, the 4 piles have no material and no Mark, 14 duplicate-rebar warnings)*
 
 ---
 
@@ -29,7 +29,7 @@
 - [x] **B2.2** `ui.py` + `ui.xaml` — rule toggles sidebar, results table, severity filter, Select in Model, Export Report, Edit Rules button
 - [x] **B2.3** `rules.json` — base config: allowed scales, sheet naming patterns, detail level rules
 - [x] **B2.4** `script.py`
-- [ ] QA (false positive rate < 5%) *(requires Revit)*
+- [x] QA (false positive rate < 5%) *(Revit 2026, 2026-12-06: 65 findings, 64 false (98%) → 1 finding, 0 false (0%). Fixes: NOSA numeric sheet numbers (4501) accepted, 1:25 and the other UK scales allowed, drafting views exempt from crop and scale, views whose template governs detail level or V/G not flagged one by one, EngineeringPlan views checked. The one left is real: 'First floor' has no template)*
 
 ---
 
@@ -39,7 +39,7 @@
 - [x] **B3.2** `ui.py` + `ui.xaml` — severity filter sidebar, triage table with row colours, counter header, Select in Model, Export Report, Ignore Selected
 - [x] **B3.3** `warning_rules.json` — mapping common structural warnings → severity + suggested action
 - [x] **B3.4** `script.py`
-- [ ] QA *(requires Revit)*
+- [x] QA *(Revit 2026, 2026-12-06: `warning_rules.json` had been lost in T5.2, so every warning came out 'Low'; restored. 14 of 14 warnings classed (identical rebar → Medium), empty project 0)*
 
 ---
 
@@ -48,16 +48,16 @@
 - [x] **B4.1** `logic.py` — collect_concrete_elements, extract_volume_and_area, collect_rebar_elements, check_elements_without_material, check_volume_outliers, calculate_rebar_ratio, group_by_level_and_category
 - [x] **B4.2** `ui.py` + `ui.xaml` — category + level filter sidebar, Quantities tab, QA Issues tab, totals/subtotals by level, Export CSV per category
 - [x] **B4.3** `script.py`
-- [ ] QA (validate against manual takeoff) *(requires Revit)*
+- [x] QA (validate against manual takeoff) — 2026-12-06, Revit 2026 `Rebar test 2026`: matches an independent takeoff (63.786 m³, 4,900.8 kg, 3,730.8 m, 1,198 bars) after fixing rebar length/count/level and the pile filter (b928587)
 
 ---
 
 ## BLOQUE 5 — Mejoras plugins existentes
 
-- [x] **B5.1** ExportSheets — Force Black toggle, pre-export temp-override check
-- [x] **B5.2** ClashReport — severity column (intersection volume), HTML export, category-pair summary table
-- [x] **B5.3** TagAll — view filter by level/type, real per-view progress
-- [x] **B5.4** PileMaster — relative imports replaced with imp.load_source; migrated to NOSAWindow
+- [x] **B5.1** ExportSheets — Force Black toggle, pre-export temp-override check *(verified 2026-12-06 in Revit 2026: the check now looks at the views placed on each sheet — it never fired for sheets before)*
+- [x] **B5.2** ClashReport — severity column (intersection volume), HTML export, category-pair summary table *(verified 2026-12-06 in Revit 2026: 0 clashes, agreeing with ElementIntersectsElementFilter; severity bands and HTML checked)*
+- [x] **B5.3** TagAll — view filter by level/type, real per-view progress *(lost when TagAll2 was retired in T8.3; restored in AnnotationSuite's Tag All 2026-12-06, verified in Revit 2026)*
+- [x] **B5.4** PileMaster — relative imports replaced with imp.load_source; migrated to NOSAWindow *(verified 2026-12-06: both hub tabs build as NOSAWindow in Revit 2026; now via bootstrap.load_module)*
 - [x] **B5.5** All plugins — imp.load_source for ui.py, SaveConfig/LoadConfig present; 0 `from pyrevit import DB` violations, 0 `{Binding type}` conflicts, 100% NOSAWindow (50/50 plugins)
 
 ---
@@ -85,4 +85,4 @@
 B0 → B1 → B5.4 → B2 → B3 → B4 → B5.1-B5.5 → B6 → B7  ✅ COMPLETE
 ```
 
-> Remaining open items: QA smoke tests (B1.4, B2.4, B3.4, B4.4) require Revit — run against QA_CHECKLIST.md.
+> All Phase 1 QA done in Revit 2026 on 2026-12-06 (B1–B5).

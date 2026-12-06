@@ -99,3 +99,23 @@ def test_distribution_pitch_md_s1():
 def test_bars_in_contact_are_not_congested():
     assert qa.pair_issue(1.1 * 12.0 + 0.5, 1.0, 500.0, 12.0, 12.0) is None       # a hole U-bar beside its cut bar
     assert qa.pair_issue(25.0, 1.0, 500.0, 12.0, 12.0)[0] == qa.WARNING           # a 12 mm gap is congestion
+
+
+def test_lap_zones_without_the_design_forces():
+    assert qa.lap_zone_issue(u'beam', u'top', 0.5) is None                       # mid-span: low top tension
+    assert qa.lap_zone_issue(u'beam', u'top', 0.1)[0] == qa.WARNING              # over a support
+    assert u'0.10L' in qa.lap_zone_issue(u'beam', u'top', 0.9)[1]
+    assert qa.lap_zone_issue(u'beam', u'bottom', 0.2) is None                    # near a support
+    assert qa.lap_zone_issue(u'beam', u'bottom', 0.8) is None
+    assert qa.lap_zone_issue(u'beam', u'bottom', 0.5)[0] == qa.WARNING           # bottom bars lapped at mid-span
+    assert qa.lap_zone_issue(u'column', u'', 0.2) is None
+    assert qa.lap_zone_issue(u'column', u'', 0.6)[0] == qa.WARNING
+    assert qa.lap_zone_issue(u'slab', u'top', 0.5) is None                       # no rule without the spans
+    assert qa.lap_zone_issue(u'beam', u'top', 1.4) is None                       # lap in the next span: not ours
+
+
+def test_a_lap_is_judged_at_its_centre():
+    # Revit QA 2026-12-06: the closest point of two parallel bars is one end of the lap, half a lap off
+    centre = qa.overlap_centre((0.0, 0.0, 0.0), (1350.0, 0.0, 0.0), (450.0, 0.0, 0.0), (5700.0, 0.0, 0.0))
+    assert centre == (900.0, 0.0, 0.0)
+    assert qa.overlap_centre((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0)) == (0.0, 0.0, 0.0)

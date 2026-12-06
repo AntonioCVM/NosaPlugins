@@ -169,6 +169,17 @@ def _length(a, b):
     return math.sqrt(_dot(_sub(b, a), _sub(b, a)))
 
 
+def overlap_centre(p1, p2, q1, q2):
+    """The middle of the length two parallel segments share, on the first (mm): where a lap is judged."""
+    la = _length(p1, p2)
+    if la < 1e-9:
+        return p1
+    u = tuple(c / la for c in _sub(p2, p1))
+    lo, hi = sorted((_dot(_sub(q1, p1), u), _dot(_sub(q2, p1), u)))
+    m = (max(0.0, lo) + min(la, hi)) / 2.0
+    return tuple(p1[k] + u[k] * m for k in range(3))
+
+
 def is_lap(dist_mm, cos, overlap_mm, len1_mm, len2_mm, dia1_mm, dia2_mm):
     """
     Two parallel bars on (nearly) one line overlapping over part of their length only: a lap, modelled with the bars
@@ -176,6 +187,38 @@ def is_lap(dist_mm, cos, overlap_mm, len1_mm, len2_mm, dia1_mm, dia2_mm):
     """
     return (cos >= PARALLEL_COS and dist_mm < (dia1_mm + dia2_mm) / 2.0 and overlap_mm > 0.0 and
             overlap_mm < min(len1_mm, len2_mm) - 1.0)
+
+
+LAP_ZONES = {
+    # EC2 8.7.2(1): laps away from high stress. Without the design forces the usual zones of a gravity-loaded
+    # member: top bars lap in the middle third of a span, bottom bars near the supports, column bars low in the lift
+    (u'beam', u'top'): (1.0 / 3.0, 2.0 / 3.0, u'top bars lapped {:.2f}L from the support: lap them in the middle '
+                                                 u'third of the span'),
+    (u'beam', u'bottom'): (None, 0.25, u'bottom bars lapped at {:.2f}L, away from the supports: lap them within '
+                                       u'L/4 of a support'),
+    (u'column', u''): (0.0, 1.0 / 3.0, u'column bars lapped {:.2f} of the way up the lift: lap them in its lower '
+                                      u'third, above the kicker'),
+}
+
+
+def lap_zone_issue(kind, face, frac):
+    """
+    (WARNING, text) when a lap centre sits outside the usual low-stress zone of its member, else None. frac: the
+    lap centre along the span (beam, 0..1 between supports) or up the lift (column, 0 at the bottom).
+    """
+    rule = LAP_ZONES.get((kind, face if kind == u'beam' else u''))
+    if rule is None or frac is None or frac < 0.0 or frac > 1.0:
+        return None
+    lo, hi, text = rule
+    if lo is None:                        # near either support: within hi of one end
+        near = min(frac, 1.0 - frac)
+        if near <= hi + 1e-6:
+            return None
+        return WARNING, (text + u' (EC2 8.7.2(1); confirm with the design forces)').format(frac)
+    if lo - 1e-6 <= frac <= hi + 1e-6:
+        return None
+    return WARNING, (text + u' (EC2 8.7.2(1); confirm with the design forces)').format(
+        min(frac, 1.0 - frac) if kind == u'beam' else frac)
 
 
 def gaps_clear(positions_mm, dias_mm):
@@ -869,11 +912,46 @@ def _audit_host(doc, DB, host, rebars, fck_mpa, aggregate_mm, element_name, get_
         issue = vibrator_issue(depth, gaps_clear([p for p, _d in top_layer], [d for _p, d in top_layer]))
         if issue:
             out.append(Finding(u'', label, u'', u'Vibrator gap', WARNING, issue, host.Id))
-    out.extend(_pairs(samples, label, aggregate_mm, get_id_value))
+    laps = []
+    out.extend(_pairs(samples, label, aggregate_mm, get_id_value, laps=laps))
+    out.extend(_lap_zones(kind, box, axis_curve, axis, laps, label))
     return out, samples, label
 
 
-def _pairs(samples, label, aggregate_mm, get_id_value, owner=None):
+def _lap_zones(kind, box, axis_curve, axis, laps, label):
+    """T8.48: laps of the host's own bars outside the usual low-stress zones, one finding per pair of sets."""
+    out, seen = [], set()
+    if kind not in (u'beam', u'column') or not laps:
+        return out
+    bottom, top = box.Min.Z * _MM, box.Max.Z * _MM
+    if kind == u'beam':
+        if axis is None:
+            return out
+        start = _xyz(axis_curve.GetEndPoint(0))
+        u = (axis.X, axis.Y, axis.Z)
+        corners = [(x, y) for x in (box.Min.X, box.Max.X) for y in (box.Min.Y, box.Max.Y)]
+        along = [_dot(_sub((x * _MM, y * _MM, start[2]), start), u) for x, y in corners]
+        lo, hi = min(along), max(along)
+    for pair, mark, at, rebar in laps:
+        if pair in seen:
+            continue
+        if kind == u'beam':
+            if hi - lo < 1.0:
+                continue
+            frac = (_dot(_sub(at, start), u) - lo) / (hi - lo)
+            face = u'top' if at[2] > (bottom + top) / 2.0 else u'bottom'
+        else:
+            if top - bottom < 1.0:
+                continue
+            frac, face = (at[2] - bottom) / (top - bottom), u''
+        found = lap_zone_issue(kind, face, frac)
+        if found:
+            seen.add(pair)
+            out.append(Finding(u'', label, mark, u'Lap zone', found[0], found[1], rebar.Id))
+    return out
+
+
+def _pairs(samples, label, aggregate_mm, get_id_value, owner=None, laps=None):
     """
     Clashes and crowding between bars of different sets, one finding per pair of sets; owner {rebar id: host}:
     only pairs of bars of different members (a joint).
@@ -902,7 +980,10 @@ def _pairs(samples, label, aggregate_mm, get_id_value, owner=None):
                 continue
             dist, cos, overlap, at = segment_distance(si[3], si[4], sj[3], sj[4])
             if is_lap(dist, cos, overlap, _length(si[3], si[4]), _length(sj[3], sj[4]), si[2], sj[2]):
-                continue                  # two bars lapped: modelled on one line, in contact on site
+                if laps is not None:      # two bars lapped: modelled on one line, in contact on site
+                    laps.append((pair, u'{} / {}'.format(si[7], sj[7]), overlap_centre(si[3], si[4], sj[3], sj[4]),
+                                 si[1]))
+                continue
             found = pair_issue(dist, cos, overlap, si[2], sj[2], aggregate_mm, si[8] or sj[8])
             if found:
                 seen.add(pair)

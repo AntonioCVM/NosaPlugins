@@ -33,6 +33,39 @@ def joints_mm(slab_tops_mm, kicker_mm=0.0, above_mm=JOINT_ABOVE_SLAB_MM):
     return [z + kicker_mm + above_mm for z in slab_tops_mm]
 
 
+def butt_cuts(segments):
+    """
+    Lapped runs [(x0, x1)] of one bar turned into runs meeting end to end at the centre of each lap, for a coupler
+    there: the joints stay where the laps were placed (a beam's in the central third of its span).
+    """
+    runs = [list(s) for s in segments]
+    for prev, nxt in zip(runs, runs[1:]):
+        if nxt[0] < prev[1]:
+            joint = (nxt[0] + prev[1]) / 2.0
+            prev[1] = nxt[0] = joint
+    return [tuple(r) for r in runs]
+
+
+def butt_pieces(length_mm, stock_mm, step_mm=25.0):
+    """
+    Runs [(x0, x1)] of a bar too long for one stock length, meeting end to end for couplers: the fewest pieces,
+    all but the last a whole step_mm and equal, none over the stock length.
+    """
+    import math
+    if length_mm <= stock_mm + 1e-6:
+        return [(0.0, length_mm)]
+    n = int(math.ceil(length_mm / stock_mm - 1e-9))
+    piece = step_mm * math.ceil(length_mm / n / step_mm)
+    if piece > stock_mm:
+        piece = step_mm * math.floor(stock_mm / step_mm)
+    runs, x = [], 0.0
+    while length_mm - x > piece + 1e-6:
+        runs.append((x, x + piece))
+        x += piece
+    runs.append((x, length_mm))
+    return runs
+
+
 def has_coupler(rebar):
     """A bar (set) with a Revit Rebar Coupler at either end: its mark takes the 'E' (Revit, read-only)."""
     from Autodesk.Revit import DB

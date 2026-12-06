@@ -227,6 +227,19 @@ def _base_top_z_ft_from_level_params(host):
     return base_z_ft, top_z_ft
 
 
+def _xyz_tuple(p):
+    return (p.X, p.Y, p.Z)
+
+
+def point_at_z(lo, hi, z):
+    """The point of the line lo-hi (x, y, z tuples, lo below hi) at elevation z: lo itself for a level line."""
+    dz = hi[2] - lo[2]
+    if abs(dz) < 1e-12:
+        return (lo[0], lo[1], z)
+    t = (z - lo[2]) / dz
+    return (lo[0] + (hi[0] - lo[0]) * t, lo[1] + (hi[1] - lo[1]) * t, z)
+
+
 def get_column_axis(host):
     """
     The column's vertical centreline, as a DB.Line — PHASE 3.1 FIX for
@@ -380,8 +393,9 @@ def get_column_axis(host):
             # than producing an inverted or zero-length axis.
             clamped_lo_z, clamped_hi_z = clamp_lo_z, clamp_hi_z
         if abs(clamped_lo_z - lo.Z) > 1e-9 or abs(clamped_hi_z - hi.Z) > 1e-9:
-            new_lo = DB.XYZ(lo.X, lo.Y, clamped_lo_z)
-            new_hi = DB.XYZ(hi.X, hi.Y, clamped_hi_z)
+            # along the line: an inclined column's axis (T8.58) moves sideways as it rises
+            new_lo = DB.XYZ(*point_at_z(_xyz_tuple(lo), _xyz_tuple(hi), clamped_lo_z))
+            new_hi = DB.XYZ(*point_at_z(_xyz_tuple(lo), _xyz_tuple(hi), clamped_hi_z))
             result = (DB.Line.CreateBound(new_lo, new_hi) if p0.Z <= p1.Z
                       else DB.Line.CreateBound(new_hi, new_lo))
 
@@ -419,7 +433,9 @@ def _column_faces(cover_mgr, axis_dir):
         see module SCOPE note (e.g. circular columns).
     """
     # a beam or floor running through the column cuts its solid: one face per plane
-    sides = [f for f in _ensure_engine().merge_coplanar_faces(cover_mgr.faces) if abs(f.normal.Z) < 0.3]
+    # side faces run along the axis: square to it, so an inclined column's (T8.58) count as well
+    sides = [f for f in _ensure_engine().merge_coplanar_faces(cover_mgr.faces)
+             if abs(f.normal.Normalize().DotProduct(axis_dir)) < 0.3]
     if len(sides) > 4:
         # chamfered arrises add narrow faces at 45 degrees: drop them when they are small beside the
         # four faces square to the largest one (a faceted circle keeps all its faces and is refused)
