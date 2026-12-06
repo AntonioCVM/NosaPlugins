@@ -740,18 +740,55 @@ class StructuralQAWindow(NOSAWindow):
         if not checked:
             return
 
-        names = '\n'.join('  • ' + r.Name for r in checked[:10])
-        if len(checked) > 10:
-            names += '\n  ...and {} more'.format(len(checked) - 10)
+        try:
+            counts = _fa_logic.count_instances_by_family(self.doc)
+            count_of = lambda r: counts.get(get_id_value(r.Id), 0)
+        except Exception:
+            log_swallowed(_LOG, u'FA_Purge_Click count')
+            count_of = lambda r: r.InstanceCount
+        unused = [r for r in checked if count_of(r) == 0]
+        used   = [(r, count_of(r)) for r in checked if count_of(r) > 0]
 
-        if not forms.alert(
-            "Permanently delete {} family(ies) from the project?\n\n{}".format(
-                len(checked), names),
-            yes=True, no=True
-        ):
+        if used:
+            used_instances = sum(n for _, n in used)
+            lines = u'\n'.join(u'  • {} ({} instance(s))'.format(r.Name, n)
+                               for r, n in used[:15])
+            if len(used) > 15:
+                lines += u'\n  ...and {} more'.format(len(used) - 15)
+            opt_unused = u'Purge unused only'
+            opt_all    = u'Also delete used families and their {} instances'.format(used_instances)
+            options = ([opt_unused] if unused else []) + [opt_all, u'Cancel']
+            choice = forms.alert(
+                u'{} unused family(ies) will be purged.\n\n'
+                u'{} ticked family(ies) have placed instances and are excluded by default:\n\n{}'.format(
+                    len(unused), len(used), lines),
+                title=u'Purge Families',
+                options=options
+            )
+            if choice == opt_all:
+                to_delete = unused + [r for r, _ in used]
+                skipped   = 0
+            elif choice == opt_unused:
+                to_delete = unused
+                skipped   = len(used)
+            else:
+                return
+        else:
+            names = u'\n'.join(u'  • ' + r.Name for r in unused[:15])
+            if len(unused) > 15:
+                names += u'\n  ...and {} more'.format(len(unused) - 15)
+            if not forms.alert(
+                u'{} unused family(ies) will be purged from the project.\n\n{}'.format(
+                    len(unused), names),
+                yes=True, no=True
+            ):
+                return
+            to_delete = unused
+            skipped   = 0
+
+        fids = [r.Id for r in to_delete]
+        if not fids:
             return
-
-        fids = [r.Id for r in checked]
         self.SetLoading(True, "Purging...")
         try:
             deleted, failed = _fa_logic.purge_families(self.doc, fids)
@@ -761,7 +798,8 @@ class StructuralQAWindow(NOSAWindow):
             return
 
         self.SetLoading(False)
-        forms.alert("Deleted: {}  |  Failed: {}".format(deleted, len(failed)),
+        forms.alert(u'Purged: {}  |  Skipped (in use): {}  |  Failed: {}'.format(
+                        deleted, skipped, len(failed)),
                     title="Purge Complete")
         self.FA_Scan_Click(None, None)
 
@@ -1139,6 +1177,28 @@ class StructuralQAWindow(NOSAWindow):
         except Exception as e:
             forms.alert("Could not select: {}".format(e))
 
+    def _qq_count_type_instances(self, type_params):
+        """Placed elements whose type id value is a key of type_params, in one collector pass."""
+        cat_ids = []
+        all_have_cat = True
+        for type_el, _ in type_params.values():
+            cat = type_el.Category
+            if cat is None:
+                all_have_cat = False
+            elif all(get_id_value(c) != get_id_value(cat.Id) for c in cat_ids):
+                cat_ids.append(cat.Id)
+        col = DB.FilteredElementCollector(self.doc).WhereElementIsNotElementType()
+        if cat_ids and all_have_cat:
+            col = col.WherePasses(DB.ElementMulticategoryFilter(List[DB.ElementId](cat_ids)))
+        count = 0
+        for el in col:
+            try:
+                if get_id_value(el.GetTypeId()) in type_params:
+                    count += 1
+            except Exception:
+                log_swallowed(_LOG, u'_qq_count_type_instances')
+        return count
+
     def QQ_AssignMaterial_Click(self, sender, args):
         """Assign a material to QA-selected elements with missing material."""
         rows = [r for r in (self.QQ_GridQA.SelectedItems or []) if r.Id]
@@ -1160,37 +1220,77 @@ class StructuralQAWindow(NOSAWindow):
             mat = next((m for m in mats if m.Name == chosen), None)
             if not mat:
                 return
-            ok = fail = 0
-            with nosa_tx.revit_transaction("NOSA — Assign Material"):
-                for row in rows:
-                    assigned = False
+            ok = fail = skipped = 0
+            # classify first: no dialog may open while the transaction is running
+            inst_params = []
+            type_rows   = []
+            type_params = {}
+            for row in rows:
+                try:
+                    el = self.doc.GetElement(element_id_from_int(row.Id))
+                    if not el:
+                        fail += 1
+                        continue
+                    p = el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
+                    if p and not p.IsReadOnly:
+                        inst_params.append(p)
+                        continue
+                    found = False
                     try:
-                        el = self.doc.GetElement(element_id_from_int(row.Id))
-                        if not el:
-                            fail += 1
-                            continue
-                        p = el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
-                        if p and not p.IsReadOnly:
+                        type_id = el.GetTypeId()
+                        if type_id and type_id != DB.ElementId.InvalidElementId:
+                            type_el = self.doc.GetElement(type_id)
+                            if type_el:
+                                tp = type_el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
+                                if tp and not tp.IsReadOnly:
+                                    type_params[get_id_value(type_id)] = (type_el, tp)
+                                    type_rows.append(get_id_value(type_id))
+                                    found = True
+                    except Exception:
+                        log_swallowed(_LOG, u'QQ_AssignMaterial_Click')
+                    if not found:
+                        fail += 1
+                except Exception:
+                    fail += 1
+
+            if type_params:
+                affected = self._qq_count_type_instances(type_params)
+                if not forms.alert(
+                    u'{} element(s) have a read-only instance material, so the material can only be '
+                    u'set on their type.\n\nThis changes {} type(s) and every placed instance of '
+                    u'them: {} instance(s) in total.\n\nAssign the material at type level?'.format(
+                        len(type_rows), len(type_params), affected),
+                    title=u'Assign Material',
+                    yes=True, no=True
+                ):
+                    skipped = len(type_rows)
+                    type_rows   = []
+                    type_params = {}
+
+            if inst_params or type_params:
+                with nosa_tx.revit_transaction("NOSA — Assign Material"):
+                    for p in inst_params:
+                        try:
                             p.Set(mat.Id)
                             ok += 1
-                            continue
-                        try:
-                            type_id = el.GetTypeId()
-                            if type_id and type_id != DB.ElementId.InvalidElementId:
-                                type_el = self.doc.GetElement(type_id)
-                                if type_el:
-                                    tp = type_el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
-                                    if tp and not tp.IsReadOnly:
-                                        tp.Set(mat.Id)
-                                        ok += 1
-                                        assigned = True
                         except Exception:
-                            log_swallowed(_LOG, u'QQ_AssignMaterial_Click')
-                        if not assigned:
                             fail += 1
-                    except Exception:
-                        fail += 1
-            forms.alert("Material '{}' assigned.\n\nUpdated: {}\nFailed: {}".format(chosen, ok, fail))
+                    type_done = {}
+                    for key, (type_el, tp) in type_params.items():
+                        try:
+                            tp.Set(mat.Id)
+                            type_done[key] = True
+                        except Exception:
+                            log_swallowed(_LOG, u'QQ_AssignMaterial_Click type')
+                    for key in type_rows:
+                        if type_done.get(key):
+                            ok += 1
+                        else:
+                            fail += 1
+            msg = u"Material '{}' assigned.\n\nUpdated: {}\nFailed: {}".format(chosen, ok, fail)
+            if skipped:
+                msg += u'\nSkipped (type-level change declined): {}'.format(skipped)
+            forms.alert(msg)
         except Exception as e:
             forms.alert("Error: {}".format(e))
 

@@ -69,28 +69,56 @@ def _is_legend_or_schedule(view):
 
 # ── clone sheets ──────────────────────────────────────────────────────────────
 
-def clone_sheet(doc, source_sheet, new_number, new_name, titleblock_id):
+def _rollback_sub(st):
+    """Roll back a SubTransaction that was started and has not ended."""
+    try:
+        if st.HasStarted() and not st.HasEnded():
+            st.RollBack()
+    except Exception:
+        log_swallowed(_LOG, u'_rollback_sub')
+
+
+def _in_subtransaction(doc, work, *args):
+    """Run work(*args) in a SubTransaction: committed on success, rolled back and re-raised on failure."""
+    st = DB.SubTransaction(doc)
+    try:
+        st.Start()
+        result = work(*args)
+        st.Commit()
+        return result
+    except Exception as ex:
+        _rollback_sub(st)
+        raise ex
+    finally:
+        st.Dispose()
+
+
+def _place_view(doc, sheet_id, view, center):
+    if _is_legend_or_schedule(view):
+        DB.Viewport.Create(doc, sheet_id, view.Id, center)
+    else:
+        dup_id = view.Duplicate(DB.ViewDuplicateOption.WithDetailing)
+        DB.Viewport.Create(doc, sheet_id, dup_id, center)
+
+
+def clone_sheet(doc, source_sheet, new_number, new_name, titleblock_id, warnings=None):
     new_sheet = DB.ViewSheet.Create(doc, titleblock_id)
     new_sheet.SheetNumber = new_number
     new_sheet.Name        = new_name
     for vp_id in list(source_sheet.GetAllViewports()):
+        view_name = u''
         try:
             vp   = doc.GetElement(vp_id)
             view = doc.GetElement(vp.ViewId)
+            view_name = view.Name
             center = vp.GetBoxCenter()
-            if _is_legend_or_schedule(view):
-                try:
-                    DB.Viewport.Create(doc, new_sheet.Id, view.Id, center)
-                except Exception:
-                    log_swallowed(_LOG, u'clone_sheet')
-            else:
-                try:
-                    dup_id = view.Duplicate(DB.ViewDuplicateOption.WithDetailing)
-                    DB.Viewport.Create(doc, new_sheet.Id, dup_id, center)
-                except Exception:
-                    log_swallowed(_LOG, u'clone_sheet')
-        except Exception:
+            # a failed Viewport.Create must not leave the duplicated view behind
+            _in_subtransaction(doc, _place_view, doc, new_sheet.Id, view, center)
+        except Exception as ex:
             log_swallowed(_LOG, u'clone_sheet')
+            if warnings is not None:
+                warnings.append(u'{}: view "{}" not placed — {}'.format(
+                    new_number, view_name, ex))
     return new_sheet
 
 
@@ -146,11 +174,13 @@ def duplicate_sheets_with_viewports(doc, source_elements, titleblock_id,
             cand = allocate_unique_sheet_number(lowered, stem)
             nm_src = src.Name or u''
             nm = ((nm_src or u'') + name_suffix).strip()
+            vp_warnings = []
             try:
-                clone_sheet(doc, src, cand, nm, titleblock_id)
+                _in_subtransaction(doc, clone_sheet, doc, src, cand, nm, titleblock_id, vp_warnings)
                 created += 1
+                errors.extend(vp_warnings)
             except Exception as ex:
-                errors.append(u'{}: {}'.format(cand, ex))
+                errors.append(u'{} "{}": not created, changes undone — {}'.format(cand, nm, ex))
         t.Commit()
     return created, errors
 
@@ -205,9 +235,12 @@ def duplicate_sheets_nosa_incremental(doc, source_sheets, count, titleblock_id,
                 nm = (base_name + name_suffix).strip()
                 if count > 1:
                     nm = u'{} {}'.format(nm, i).strip()
+                vp_warnings = []
+                st = DB.SubTransaction(doc)
                 try:
+                    st.Start()
                     if copy_viewports:
-                        new_sheet = clone_sheet(doc, src, new_f7, nm, titleblock_id)
+                        new_sheet = clone_sheet(doc, src, new_f7, nm, titleblock_id, vp_warnings)
                     else:
                         new_sheet = DB.ViewSheet.Create(doc, titleblock_id)
                         new_sheet.SheetNumber = new_f7
@@ -224,9 +257,14 @@ def duplicate_sheets_nosa_incremental(doc, source_sheets, count, titleblock_id,
                                         p.Set(pkg)
                                 except Exception:
                                     log_swallowed(_LOG, u'duplicate_sheets_nosa_incremental')
+                    st.Commit()
                     created += 1
+                    errors.extend(vp_warnings)
                 except Exception as ex:
-                    errors.append(u'{}: {}'.format(new_f7, ex))
+                    _rollback_sub(st)
+                    errors.append(u'{} "{}": not created, changes undone — {}'.format(new_f7, nm, ex))
+                finally:
+                    st.Dispose()
         t.Commit()
     return created, errors
 
@@ -239,38 +277,92 @@ def clone_sheets_batch(doc, source_sheet, count, start_number, name_template, ti
         t.Start()
         for i in range(count):
             num = "{}{}".format(source_num_prefix, start_number + i)
+            name = name_template.replace('{n}', str(i + 1))
+            vp_warnings = []
             try:
-                name = name_template.replace('{n}', str(i + 1))
-                clone_sheet(doc, source_sheet, num, name, titleblock_id)
+                _in_subtransaction(doc, clone_sheet, doc, source_sheet, num, name, titleblock_id,
+                                   vp_warnings)
                 created += 1
+                errors.extend(vp_warnings)
             except Exception as e:
-                errors.append("Sheet {}: {}".format(num, e))
+                errors.append(u'Sheet {} "{}": not created, changes undone — {}'.format(num, name, e))
         t.Commit()
     return created, errors
 
 
 # ── renumber sheets ───────────────────────────────────────────────────────────
 
+def _list_lines(lines, limit=10):
+    shown = u'\n'.join(u'- ' + ln for ln in lines[:limit])
+    if len(lines) > limit:
+        shown += u'\n…and {} more'.format(len(lines) - limit)
+    return shown
+
+
+def _renumber_conflicts(doc, sheets, targets):
+    """Target numbers already used by sheets outside the selection, or repeated in the targets."""
+    selected = set(get_id_value(s.Id) for s in sheets)
+    outside = {}
+    for s in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet).ToElements():
+        if get_id_value(s.Id) in selected:
+            continue
+        sn = (s.SheetNumber or u'').strip().lower()
+        if sn:
+            outside[sn] = s
+    conflicts = []
+    seen = set()
+    for num in targets:
+        key = num.strip().lower()
+        if key in outside:
+            conflicts.append(u'{} (already used by sheet "{}")'.format(
+                num, outside[key].Name or u''))
+        elif key in seen:
+            conflicts.append(u'{} (repeated in the new numbering)'.format(num))
+        seen.add(key)
+    return conflicts
+
+
 def renumber_sheets(doc, sheet_ids, prefix, start, step, suffix, pad):
+    """All selected sheets are renumbered or none: raises with the reason otherwise."""
+    sheets = []
+    for sid in sheet_ids:
+        s = doc.GetElement(coerce_element_id(sid))
+        if s is None:
+            raise ValueError(u'No sheets were renumbered: a selected sheet no longer exists. '
+                             u'Refresh the list and try again.')
+        sheets.append(s)
+    targets = []
+    for i in range(len(sheets)):
+        n = start + i * step
+        num_part = str(n).zfill(pad) if pad > 0 else str(n)
+        targets.append(u'{}{}{}'.format(prefix, num_part, suffix))
+    conflicts = _renumber_conflicts(doc, sheets, targets)
+    if conflicts:
+        raise ValueError(u'No sheets were renumbered: these new numbers clash.\n\n'
+                         + _list_lines(conflicts))
+
     ok = failed = 0
     temp_prefix = '__NOSA_TEMP_{}__'.format(id(sheet_ids))
     with nosa_tx.guard(DB.Transaction(doc, u"NOSA — Sheet Composer — Renumber Sheets")) as t:
         t.Start()
-        for i, sid in enumerate(sheet_ids):
+        for i, s in enumerate(sheets):
             try:
-                s = doc.GetElement(coerce_element_id(sid))
                 s.SheetNumber = "{}{}".format(temp_prefix, i)
-            except Exception:
-                log_swallowed(_LOG, u'renumber_sheets')
-        for i, sid in enumerate(sheet_ids):
+            except Exception as ex:
+                # the guard rolls the transaction back as the exception leaves the with-block
+                raise RuntimeError(
+                    u'No sheets were renumbered (changes undone): sheet "{}" could not be '
+                    u'renumbered — {}'.format(s.SheetNumber, ex))
+        pass_two_errors = []
+        for s, num in zip(sheets, targets):
             try:
-                s = doc.GetElement(coerce_element_id(sid))
-                n = start + i * step
-                num_part = str(n).zfill(pad) if pad > 0 else str(n)
-                s.SheetNumber = "{}{}{}".format(prefix, num_part, suffix)
+                s.SheetNumber = num
                 ok += 1
-            except Exception:
-                failed += 1
+            except Exception as ex:
+                pass_two_errors.append(u'{} "{}": {}'.format(num, s.Name or u'', ex))
+        if pass_two_errors:
+            raise RuntimeError(u'No sheets were renumbered (changes undone):\n\n'
+                               + _list_lines(pass_two_errors))
         t.Commit()
     return ok, failed
 
@@ -424,7 +516,9 @@ def create_sheets_from_data(doc, rows, titleblock_id):
             if not num:
                 errors.append("Skipped: missing sheet number")
                 continue
+            st = DB.SubTransaction(doc)
             try:
+                st.Start()
                 new_sheet = DB.ViewSheet.Create(doc, titleblock_id)
                 new_sheet.SheetNumber = num
                 if name:
@@ -438,9 +532,13 @@ def create_sheets_from_data(doc, rows, titleblock_id):
                             write_param(new_sheet, pname, val, doc)
                         except Exception:
                             log_swallowed(_LOG, u'create_sheets_from_data')
+                st.Commit()
                 created += 1
             except Exception as e:
-                errors.append("{}: {}".format(num, e))
+                _rollback_sub(st)
+                errors.append(u'{} "{}": not created, changes undone — {}'.format(num, name, e))
+            finally:
+                st.Dispose()
         t.Commit()
     return created, errors
 
@@ -499,7 +597,9 @@ def import_sheets_from_csv(doc, rows, titleblock_id, mode='create'):
                     skipped += 1
             else:
                 if mode in ('create', 'both'):
+                    st = DB.SubTransaction(doc)
                     try:
+                        st.Start()
                         new_sheet = DB.ViewSheet.Create(doc, titleblock_id)
                         new_sheet.SheetNumber = num
                         if name:
@@ -513,9 +613,14 @@ def import_sheets_from_csv(doc, rows, titleblock_id, mode='create'):
                                     write_param(new_sheet, pname, val, doc)
                                 except Exception:
                                     log_swallowed(_LOG, u'import_sheets_from_csv')
+                        st.Commit()
                         created += 1
                     except Exception:
+                        log_swallowed(_LOG, u'import_sheets_from_csv')
+                        _rollback_sub(st)
                         skipped += 1
+                    finally:
+                        st.Dispose()
                 else:
                     skipped += 1
         t.Commit()

@@ -8,43 +8,56 @@ from System.Collections.Generic import List
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.revit_helpers import element_name
-from nosa_utils.collectors import (collect_views, collect_view_templates,
-                                   placed_view_ids, used_view_template_ids)
+from nosa_utils.collectors import (collect_view_templates, unplaced_views,
+                                   used_view_template_ids)
 import math
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_swallowed, log_info
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'DataToolsHub'
 
 
 
+_ORPHAN_SKIP_TYPE_NAMES = ('Schedule', 'DrawingSheet', 'Legend',
+                           'ProjectBrowser', 'SystemBrowser', 'Undefined')
+
+
 def find_orphan_views(doc):
-    """Views not placed on any sheet."""
-    placed = placed_view_ids(doc)
+    """Views on no sheet whose deletion would not delete a placed view."""
     orphans = []
-    skip_types = (DB.ViewType.Schedule, DB.ViewType.DrawingSheet, DB.ViewType.Legend,
-                  DB.ViewType.ProjectBrowser, DB.ViewType.SystemBrowser, DB.ViewType.Undefined)
-    for v in collect_views(doc, exclude_types=skip_types):
+    stats = {}
+    views = unplaced_views(doc, _ORPHAN_SKIP_TYPE_NAMES, stats=stats)
+    if stats.get('protected'):
+        log_info(_LOG, u'{} orphan view(s) hidden: deleting them would delete views placed '
+                       u'on sheets.'.format(stats['protected']))
+    for v in views:
         try:
-            if get_id_value(v.Id) not in placed:
-                try:
-                    vname = v.Name or str(v.Id)
-                except Exception:
-                    vname = str(v.Id)
-                try:
-                    vtype = str(v.ViewType).split('.')[-1]
-                except Exception:
-                    vtype = 'Unknown'
-                orphans.append({'id': get_id_value(v.Id), 'name': vname, 'type': vtype})
+            try:
+                vname = v.Name or str(v.Id)
+            except Exception:
+                vname = str(v.Id)
+            try:
+                vtype = str(v.ViewType).split('.')[-1]
+            except Exception:
+                vtype = 'Unknown'
+            orphans.append({'id': get_id_value(v.Id), 'name': vname, 'type': vtype})
         except Exception:
             log_swallowed(_LOG, u'find_orphan_views')
     return sorted(orphans, key=lambda x: x['type'] + x['name'])
 
 def purge_orphan_views(doc, view_ids):
-    """Delete orphan views by ElementId integers. Returns (deleted, failed)."""
+    """Delete orphan views by ElementId integers, only those still safe. Returns (deleted, failed)."""
     deleted = failed = 0
+    wanted = set(int(vid) for vid in view_ids)
+    safe = set(get_id_value(v.Id) for v in unplaced_views(
+        doc, _ORPHAN_SKIP_TYPE_NAMES, only_ids=wanted))
     with nosa_tx.guard(DB.Transaction(doc, u"NOSA — ModelCleanup — Delete Orphan Views")) as t:
         t.Start()
         for vid in view_ids:
+            if int(vid) not in safe:
+                failed += 1
+                log_info(_LOG, u'View {} not deleted: placed on a sheet or owns a placed '
+                               u'view.'.format(vid))
+                continue
             try:
                 doc.Delete(List[DB.ElementId]([element_id_from_int(vid)]))
                 deleted += 1

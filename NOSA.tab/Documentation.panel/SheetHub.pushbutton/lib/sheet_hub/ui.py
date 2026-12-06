@@ -772,6 +772,7 @@ class SheetHubWindow(NOSAWindow):
             return
         allow_renumber = bool(self.ChkAllowRenumber.IsChecked)
         ok = fail = warn_sheets = 0
+        failed_labels = []
         self.SetLoading(True, u'Applying changes to Revit…')
         try:
             with nosa_tx.guard(DB.Transaction(self.doc, u'NOSA — Sheet Hub Apply')) as t:
@@ -782,6 +783,7 @@ class SheetHubWindow(NOSAWindow):
                     row._field_warnings = {}
                     if sheet is None:
                         fail += 1
+                        failed_labels.append(label)
                         self.LogLine(u'[Sheets] FAIL {} — sheet not found.'.format(label))
                         continue
                     vals = row.grid_field_values()
@@ -792,10 +794,13 @@ class SheetHubWindow(NOSAWindow):
                     errors = sn.validate_fields(f1, f3, f4, f5, f6, f7, f8)
                     if errors:
                         fail += 1
+                        failed_labels.append(label)
                         self.LogLine(u'[Sheets] FAIL {} — {}.'.format(
                             label, u'; '.join(errors)))
                         continue
+                    st = DB.SubTransaction(self.doc)
                     try:
+                        st.Start()
                         applied, results, warnings = sn.apply_nosa_to_sheet(
                             self.doc, sheet, f1, f3, f4, f5, f6, f7, f8,
                             new_name=f9 or None, debug=True,
@@ -827,23 +832,35 @@ class SheetHubWindow(NOSAWindow):
                             self.LogLine(u'[Sheets] WARN {} — not written: {}.'.format(
                                 label, names or u', '.join(warnings)))
                         if not applied:
+                            # apply_nosa_to_sheet swallows its own errors: undo anything half-written
+                            st.RollBack()
                             fail += 1
-                            self.LogLine(u'[Sheets] FAIL {} — parameters not written.'.format(
-                                label))
-                            continue
-                        pkg_changed = _norm_val(pkg) != _norm_val(row._current_package)
-                        if pkg_changed:
-                            if not self._write_sheet_package(sheet, pkg):
-                                self.LogLine(
-                                    u'[Sheets] WARN {} — NOSA fields OK, Package not written.'.format(
-                                        label))
-                        ok += 1
-                        self.LogLine(u'[Sheets] OK {}{}.'.format(
-                            label,
-                            u', Package updated' if pkg_changed else u''))
+                            failed_labels.append(label)
+                            self.LogLine(u'[Sheets] FAIL {} — parameters not written, '
+                                         u'changes undone.'.format(label))
+                        else:
+                            pkg_changed = _norm_val(pkg) != _norm_val(row._current_package)
+                            if pkg_changed:
+                                if not self._write_sheet_package(sheet, pkg):
+                                    self.LogLine(
+                                        u'[Sheets] WARN {} — NOSA fields OK, Package not written.'.format(
+                                            label))
+                            st.Commit()
+                            ok += 1
+                            self.LogLine(u'[Sheets] OK {}{}.'.format(
+                                label,
+                                u', Package updated' if pkg_changed else u''))
                     except Exception as ex:
+                        try:
+                            if st.HasStarted() and not st.HasEnded():
+                                st.RollBack()
+                        except Exception:
+                            log_swallowed(_LOG, u'SheetHubWindow.SheetsApply_Click')
                         fail += 1
-                        self.LogLine(u'[Sheets] FAIL {} — {}.'.format(label, ex))
+                        failed_labels.append(label)
+                        self.LogLine(u'[Sheets] FAIL {} — {} (changes undone).'.format(label, ex))
+                    finally:
+                        st.Dispose()
                 t.Commit()
             try:
                 self.doc.Regenerate()
@@ -865,8 +882,15 @@ class SheetHubWindow(NOSAWindow):
             summary += u', {} warning(s)'.format(warn_sheets)
         self.TxtSheetsStatus.Text = summary + u'.'
         self.LogLine(u'[Sheets] Apply complete: {}.'.format(summary))
-        if ok or warn_sheets:
-            forms.alert(summary, title=u'Sheet Hub — Apply')
+        if ok or warn_sheets or fail:
+            message = summary
+            if failed_labels:
+                shown = u'\n'.join(u'- ' + lbl for lbl in failed_labels[:10])
+                if len(failed_labels) > 10:
+                    shown += u'\n…and {} more'.format(len(failed_labels) - 10)
+                message += u'\n\nNot applied ({}), any partial changes undone:\n{}'.format(
+                    len(failed_labels), shown)
+            forms.alert(message, title=u'Sheet Hub — Apply')
 
     def SheetsExportCsv_Click(self, sender, args):
         from pyrevit import forms
@@ -983,7 +1007,9 @@ class SheetHubWindow(NOSAWindow):
         fail = 0
         with nosa_tx.guard(DB.Transaction(self.doc, u'NOSA — Sheet Hub Quick Apply')) as t:
             t.Start()
+            st = DB.SubTransaction(self.doc)
             try:
+                st.Start()
                 if mode in ('number', 'both'):
                     applied, _, _ = sn.apply_nosa_to_sheet(
                         self.doc, av, f1, f3, f4, f5, f6, f7, f8, debug=True,
@@ -992,11 +1018,24 @@ class SheetHubWindow(NOSAWindow):
                         fail = 1
                 if mode in ('name', 'both') and f9:
                     av.Name = f9
+                if fail:
+                    st.RollBack()
+                else:
+                    st.Commit()
             except Exception as e:
+                try:
+                    if st.HasStarted() and not st.HasEnded():
+                        st.RollBack()
+                except Exception:
+                    log_swallowed(_LOG, u'SheetHubWindow.SnApply_Click')
                 self.LogLine(u'[Quick] Error: {}'.format(e))
                 fail = 1
+            finally:
+                st.Dispose()
             t.Commit()
         self.LogLine(u'[Quick] Applied to active sheet. {} error(s).'.format(fail))
+        if fail:
+            self.LogLine(u'[Quick] Changes to the active sheet were undone.')
         cfg = self.LoadConfig()
         cfg.update({'f1': f1, 'f3': f3, 'f4': f4, 'f5': f5, 'f6': f6,
                     'f7': f7, 'f8': f8, 'dark_mode': self.dark_mode})

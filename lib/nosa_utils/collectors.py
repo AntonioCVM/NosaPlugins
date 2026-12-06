@@ -190,3 +190,134 @@ def placed_view_ids(doc, all_placed=False):
             except Exception:
                 log_swallowed(_LOG, u'placed_view_ids')
     return ids
+
+
+def sheet_placed_view_ids(doc):
+    """Integer IDs of every view on a sheet: viewports, GetAllPlacedViews() and schedule instances."""
+    from nosa_utils.revit_helpers import get_id_value
+    ids = placed_view_ids(doc) | placed_view_ids(doc, all_placed=True)
+    instance_classes = []
+    try:
+        instance_classes.append(DB.ScheduleSheetInstance)
+    except AttributeError:
+        log_swallowed(_LOG, u'sheet_placed_view_ids.ScheduleSheetInstance')
+    try:
+        from Autodesk.Revit.DB.Electrical import PanelScheduleSheetInstance
+        instance_classes.append(PanelScheduleSheetInstance)
+    except ImportError:
+        log_swallowed(_LOG, u'sheet_placed_view_ids.PanelScheduleSheetInstance')
+    for cls in instance_classes:
+        try:
+            instances = DB.FilteredElementCollector(doc).OfClass(cls).ToElements()
+        except Exception:
+            log_swallowed(_LOG, u'sheet_placed_view_ids')
+            continue
+        for inst in instances:
+            try:
+                sid = getattr(inst, 'ScheduleId', None)
+                if sid is not None:
+                    ids.add(get_id_value(sid))
+            except Exception:
+                log_swallowed(_LOG, u'sheet_placed_view_ids')
+    return ids
+
+
+UNPLACED_SKIP_TYPE_NAMES = ('Schedule', 'ColumnSchedule', 'PanelSchedule', 'Legend',
+                            'DrawingSheet', 'ProjectBrowser', 'SystemBrowser',
+                            'Internal', 'Undefined')
+
+
+def _view_types_by_name(names):
+    types = set()
+    for name in names or ():
+        try:
+            types.add(getattr(DB.ViewType, name))
+        except AttributeError:
+            log_swallowed(_LOG, u'_view_types_by_name')
+    return types
+
+
+def _dependent_view_ids(view, view_filter):
+    from nosa_utils.revit_helpers import get_id_value
+    found = {}
+    try:
+        for eid in view.GetDependentViewIds():
+            found[get_id_value(eid)] = eid
+    except Exception:  # AttributeError on API without it, InvalidOperation on odd views
+        log_swallowed(_LOG, u'_dependent_view_ids.GetDependentViewIds')
+    if view_filter is not None:
+        try:
+            for eid in view.GetDependentElements(view_filter):
+                found[get_id_value(eid)] = eid
+        except Exception:  # AttributeError before Revit 2018.1
+            log_swallowed(_LOG, u'_dependent_view_ids.GetDependentElements')
+    found.pop(get_id_value(view.Id), None)
+    return found
+
+
+def _deletes_placed_view(doc, view, placed, view_filter, memo, visiting):
+    from nosa_utils.revit_helpers import get_id_value
+    vid = get_id_value(view.Id)
+    if vid in memo:
+        return memo[vid]
+    if vid in visiting:
+        return False
+    visiting.add(vid)
+    unsafe = False
+    for child_int, child_id in _dependent_view_ids(view, view_filter).items():
+        if child_int in placed:
+            unsafe = True
+            break
+        child = doc.GetElement(child_id)
+        if child is not None and _deletes_placed_view(doc, child, placed, view_filter,
+                                                      memo, visiting):
+            unsafe = True
+            break
+    visiting.discard(vid)
+    memo[vid] = unsafe
+    return unsafe
+
+
+def _can_delete(doc, element_id):
+    try:
+        return bool(DB.DocumentValidation.CanDeleteElement(doc, element_id))
+    except Exception:
+        log_swallowed(_LOG, u'_can_delete')
+    return True
+
+
+def unplaced_views(doc, skip_type_names=UNPLACED_SKIP_TYPE_NAMES, only_ids=None, stats=None):
+    """Deletable non-template views on no sheet whose deletion would not delete any placed view."""
+    from nosa_utils.revit_helpers import get_id_value
+    placed = sheet_placed_view_ids(doc)
+    skip_types = _view_types_by_name(skip_type_names)
+    try:
+        view_filter = DB.ElementClassFilter(DB.View)
+    except Exception:
+        log_swallowed(_LOG, u'unplaced_views.ElementClassFilter')
+        view_filter = None
+    memo = {}
+    protected = not_deletable = 0
+    result = []
+    for v in collect_views(doc, exclude_types=skip_types):
+        try:
+            if isinstance(v, DB.ViewSheet):
+                continue
+            vid = get_id_value(v.Id)
+            if only_ids is not None and vid not in only_ids:
+                continue
+            if vid in placed:
+                continue
+            if not _can_delete(doc, v.Id):
+                not_deletable += 1
+                continue
+            if _deletes_placed_view(doc, v, placed, view_filter, memo, set()):
+                protected += 1
+                continue
+            result.append(v)
+        except Exception:
+            log_swallowed(_LOG, u'unplaced_views')
+    if stats is not None:
+        stats['protected'] = protected
+        stats['not_deletable'] = not_deletable
+    return result

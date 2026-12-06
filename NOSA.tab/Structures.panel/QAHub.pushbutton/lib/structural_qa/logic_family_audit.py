@@ -136,6 +136,24 @@ def collect_families(doc):
     return rows
 
 
+def count_instances_by_family(doc):
+    """Placed FamilyInstance count per family id value, in one collector pass."""
+    counts = {}
+    col = (DB.FilteredElementCollector(doc)
+           .OfClass(DB.FamilyInstance)
+           .WhereElementIsNotElementType())
+    for inst in col:
+        try:
+            sym = inst.Symbol
+            fam = sym.Family if sym is not None else None
+            if fam is not None:
+                k = get_id_value(fam.Id)
+                counts[k] = counts.get(k, 0) + 1
+        except Exception:
+            log_swallowed(_LOG, u'count_instances_by_family')
+    return counts
+
+
 def purge_families(doc, family_ids):
     """
     Delete the given family ElementIds from the document.

@@ -27,7 +27,8 @@ class FakeId(object):
 
 INVALID = FakeId(-1)
 VT = revit_stubs.namespace(FloorPlan='FloorPlan', Section='Section',
-                           Legend='Legend', DrawingSheet='DrawingSheet')
+                           Legend='Legend', DrawingSheet='DrawingSheet',
+                           PanelSchedule='PanelSchedule')
 
 
 class View(object):
@@ -70,6 +71,30 @@ class Viewport(object):
         self.ViewId = FakeId(view_id)
 
 
+class DepView(View):
+    def __init__(self, vid, name, view_type, dependent_ids=(), owned_ids=None):
+        View.__init__(self, vid, name, view_type)
+        self._dependent = [FakeId(x) for x in dependent_ids]
+        self._owned = owned_ids
+
+    def GetDependentViewIds(self):
+        return list(self._dependent)
+
+    def GetDependentElements(self, element_filter):
+        if self._owned is None:
+            raise AttributeError('GetDependentElements')
+        return [FakeId(x) for x in self._owned]
+
+
+class ScheduleSheetInstance(object):
+    def __init__(self, vid, schedule_id):
+        self.Id = FakeId(vid)
+        self.ScheduleId = FakeId(schedule_id)
+
+
+NOT_DELETABLE = set()
+
+
 ELEMENTS = []
 
 
@@ -99,6 +124,10 @@ DB, _ = revit_stubs.install_revit_stubs(db_attrs=dict(
     ViewSheet=ViewSheet,
     ViewType=VT,
     ElementId=revit_stubs.namespace(InvalidElementId=INVALID),
+    ScheduleSheetInstance=ScheduleSheetInstance,
+    ElementClassFilter=lambda cls: ('class-filter', cls),
+    DocumentValidation=revit_stubs.namespace(
+        CanDeleteElement=lambda doc, eid: eid.Value not in NOT_DELETABLE),
     Transaction=object,
     BuiltInParameter=object,
     StorageType=object,
@@ -186,6 +215,52 @@ class CollectorTests(unittest.TestCase):
 
     def test_placed_view_ids_all_placed_skips_failing_sheets(self):
         self.assertEqual(collectors.placed_view_ids(DOC, all_placed=True), {20, 23})
+
+
+PRIMARY = DepView(60, 'Primary', VT.FloorPlan, dependent_ids=[61], owned_ids=[60, 61])
+DEPENDENT = DepView(61, 'Primary - Dependent 1', VT.FloorPlan, owned_ids=[])
+PARENT = DepView(62, 'Parent', VT.FloorPlan, owned_ids=[62, 63])
+CALLOUT = DepView(63, 'Callout', VT.FloorPlan, owned_ids=[63, 64])
+NESTED = DepView(64, 'Nested callout', VT.FloorPlan, owned_ids=[])
+FREE = DepView(65, 'Free plan', VT.FloorPlan, owned_ids=[])
+PANEL_PLACED = DepView(66, 'Panel A', VT.PanelSchedule, owned_ids=[])
+PANEL_FREE = DepView(67, 'Panel B', VT.PanelSchedule, owned_ids=[])
+LOCKED = DepView(68, 'Locked', VT.FloorPlan, owned_ids=[])
+OLD_API = DepView(69, 'Old API', VT.FloorPlan, owned_ids=None)
+TPL_DEP = View(70, 'Template', VT.FloorPlan, is_template=True)
+SHEET_D = ViewSheet(80, viewport_ids=[90, 91], placed=[61, 64])
+VP_DEP = Viewport(90, 61)
+VP_NESTED = Viewport(91, 64)
+SSI_PANEL = ScheduleSheetInstance(92, 66)
+
+DEP_ALL = [PRIMARY, DEPENDENT, PARENT, CALLOUT, NESTED, FREE, PANEL_PLACED,
+           PANEL_FREE, LOCKED, OLD_API, TPL_DEP, SHEET_D, VP_DEP, VP_NESTED, SSI_PANEL]
+NARROW_SKIP = ('DrawingSheet', 'Legend')
+
+
+class UnplacedViewsTests(unittest.TestCase):
+
+    def setUp(self):
+        ELEMENTS[:] = DEP_ALL
+        NOT_DELETABLE.clear()
+        NOT_DELETABLE.add(68)
+
+    def test_sheet_placed_view_ids_includes_schedule_instances(self):
+        self.assertEqual(collectors.sheet_placed_view_ids(DOC), {61, 64, 66})
+
+    def test_excludes_views_owning_placed_views_at_any_depth(self):
+        stats = {}
+        views = collectors.unplaced_views(DOC, stats=stats)
+        self.assertEqual(views, [FREE, OLD_API])
+        self.assertEqual(stats, {'protected': 3, 'not_deletable': 1})
+
+    def test_narrow_skip_list_keeps_unplaced_panel_schedules_only(self):
+        views = collectors.unplaced_views(DOC, NARROW_SKIP)
+        self.assertEqual(views, [FREE, PANEL_FREE, OLD_API])
+
+    def test_only_ids_restricts_candidates(self):
+        views = collectors.unplaced_views(DOC, NARROW_SKIP, only_ids={60, 65, 66})
+        self.assertEqual(views, [FREE])
 
 
 if __name__ == '__main__':

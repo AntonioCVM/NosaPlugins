@@ -2,7 +2,7 @@
 import os, sys
 
 from Autodesk.Revit import DB
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_swallowed, log_info
 _LOG = u'viewmanager'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
@@ -11,7 +11,8 @@ if _lib not in sys.path:
 
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.collectors import (apply_view_template, collect_view_templates,
-                                   collect_views, placed_view_ids)
+                                   UNPLACED_SKIP_TYPE_NAMES,
+                                   unplaced_views as shared_unplaced_views)
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
@@ -170,26 +171,18 @@ def duplicate_views(doc, view_ids, mode='duplicate', copies=1, name_pattern=u'{n
 
 def unplaced_views(doc):
     """
-    Views not placed on any sheet (excluding templates, sheets, schedules,
-    legends, and system browser views). Returns list of dicts.
+    Views safe to delete: on no sheet and owning no placed view (excluding templates,
+    sheets, schedules, legends, and system browser views). Returns list of dicts.
     """
-    placed = placed_view_ids(doc, all_placed=True)
-    skip_types = set()
-    for name in ('Schedule', 'ColumnSchedule', 'PanelSchedule', 'Legend',
-                 'DrawingSheet', 'ProjectBrowser', 'SystemBrowser',
-                 'Internal', 'Undefined'):
-        try:
-            skip_types.add(getattr(DB.ViewType, name))
-        except AttributeError:
-            log_swallowed(_LOG, u'unplaced_views')
+    stats = {}
+    views = shared_unplaced_views(doc, UNPLACED_SKIP_TYPE_NAMES, stats=stats)
+    if stats.get('protected'):
+        log_info(_LOG, u'{} unplaced view(s) hidden: deleting them would delete views placed '
+                       u'on sheets.'.format(stats['protected']))
     result = []
-    for v in collect_views(doc, exclude_types=skip_types):
+    for v in views:
         try:
-            if isinstance(v, DB.ViewSheet):
-                continue
             vid = get_id_value(v.Id)
-            if vid in placed:
-                continue
             result.append({
                 'id_obj': v.Id,
                 'id':     vid,
@@ -203,11 +196,19 @@ def unplaced_views(doc):
 
 
 def delete_views(doc, id_objs):
-    """Delete views by ElementId. Returns (deleted, failed)."""
+    """Delete views by ElementId, only those still safe to delete. Returns (deleted, failed)."""
     deleted = failed = 0
+    wanted = set(get_id_value(eid) for eid in id_objs)
+    safe = set(get_id_value(v.Id) for v in shared_unplaced_views(
+        doc, UNPLACED_SKIP_TYPE_NAMES, only_ids=wanted))
     with nosa_tx.guard(DB.Transaction(doc, u'NOSA — Delete Unplaced Views')) as t:
         t.Start()
         for eid in id_objs:
+            if get_id_value(eid) not in safe:
+                failed += 1
+                log_info(_LOG, u'View {} not deleted: placed on a sheet or owns a placed '
+                               u'view.'.format(get_id_value(eid)))
+                continue
             try:
                 doc.Delete(eid)
                 deleted += 1
