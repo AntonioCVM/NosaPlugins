@@ -176,6 +176,20 @@ class StructuralQATests(unittest.TestCase):
         self.assertEqual(out[0]['count'], 2)
         self.assertAlmostEqual(out[0]['weight_kg'], 10.0 * math.pi / 4 * 0.016 ** 2 * 7850, delta=0.1)
 
+    def test_rebar_count_is_bars_not_sets(self):
+        out = self.m.aggregate_rebar([{'level': 'L1', 'diam_mm': 12, 'length_m': 30.0, 'bars': 10},
+                                      {'level': 'L1', 'diam_mm': 12, 'length_m': 6.0, 'bars': 2}])
+        self.assertEqual(out[0]['count'], 12)
+
+    def test_pile_cap_and_column_are_not_piles(self):
+        def fam(name):
+            return Namespace(Symbol=Namespace(Family=Namespace(Name=name)))
+        self.assertTrue(self.m._is_pile_family(fam(u'Pile-Steel Pipe Circular')))
+        self.assertTrue(self.m._is_pile_family(fam(u'Micropilote 150')))
+        self.assertFalse(self.m._is_pile_family(fam(u'Pile Cap-4 Pile')))
+        self.assertFalse(self.m._is_pile_family(fam(u'Encepado 2 pilotes')))
+        self.assertFalse(self.m._is_pile_family(fam(u'Pilar rectangular')))
+
     def test_qa_issues_missing_material_zero_volume_and_outlier(self):
         base = {'category': 'Floors', 'level': 'L1', 'has_material': True}
         rows = [dict(base, id=i, name='F%d' % i, volume_m3=1.0) for i in range(10)]
