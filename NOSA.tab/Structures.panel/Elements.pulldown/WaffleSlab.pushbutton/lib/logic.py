@@ -20,6 +20,7 @@ from nosa_utils import geometry
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.revit_helpers import element_name
 
 MM_TO_FEET = _uc10.MM_TO_FT
 FEET_TO_MM = _uc10.FT_TO_MM
@@ -238,6 +239,29 @@ def create_floor_type_with_thickness(doc, thickness_mm, type_name, output):
         return get_structural_floor_type(doc, output)
 
 
+def resolve_slab_level(doc, elevation_ft):
+    """Return the active view's level, else the nearest level at or below elevation_ft, else the closest."""
+    try:
+        gen_level = doc.ActiveView.GenLevel
+    except AttributeError:
+        gen_level = None
+    if gen_level is not None:
+        return gen_level
+
+    levels = list(DB.FilteredElementCollector(doc)
+                  .OfClass(DB.Level)
+                  .WhereElementIsNotElementType()
+                  .ToElements())
+    if not levels:
+        return None
+
+    tolerance = 1.0 * MM_TO_FEET
+    below = [lv for lv in levels if lv.Elevation <= elevation_ft + tolerance]
+    if below:
+        return max(below, key=lambda lv: lv.Elevation)
+    return min(levels, key=lambda lv: abs(lv.Elevation - elevation_ft))
+
+
 class WaffleSlabBuilder:
     """Creates real waffle slab with Floor elements and openings"""
 
@@ -357,6 +381,9 @@ class WaffleSlabBuilder:
 
             self.output.print_md("Successfully added {} voids to floor sketch".format(voids_added))
 
+            if level is None:
+                raise Exception("No host level for the floor")
+
             floor = DB.Floor.Create(self.doc, curve_loops, floor_type.Id, level.Id)
 
             if not floor:
@@ -405,6 +432,9 @@ class WaffleSlabBuilder:
 
             curve_loops = List[DB.CurveLoop]()
             curve_loops.Add(boundary_loop)
+
+            if level is None:
+                raise Exception("No host level for the floor")
 
             floor = DB.Floor.Create(self.doc, curve_loops, floor_type.Id, level.Id)
 
@@ -520,7 +550,15 @@ class WaffleSlabBuilder:
             elev_base = min(p.Z for p in points)
 
             if not level:
-                level = self.doc.ActiveView.GenLevel
+                level = resolve_slab_level(self.doc, elev_base)
+                if level is None:
+                    self.output.print_md(
+                        u"❌ **Error**: No level found in the model to host the waffle slab.")
+                    return False
+                if getattr(self.doc.ActiveView, 'GenLevel', None) is None:
+                    self.output.print_md(
+                        u"Active view has no associated level — using level **{}**.".format(
+                            element_name(level)))
 
             self.output.print_md("Calculating waffle void positions...")
 
