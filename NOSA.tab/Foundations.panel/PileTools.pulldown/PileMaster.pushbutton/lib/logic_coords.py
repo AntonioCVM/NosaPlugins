@@ -8,6 +8,7 @@ from nosa_utils.pilecap_utils import ungroup_targets as _ungroup_targets
 from nosa_utils.pilecap_utils import regroup_restore as _regroup_restore
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.dynamic_params import ensure_dynamic_bound
 _LOG = u'pilemaster'
 
 
@@ -195,91 +196,13 @@ class CoordinateLogic:
             return 0.0
 
     def ensure_parameters(self, param_definitions):
-        """
-        Ensure parameter definitions exist.
-        param_definitions: dict { 'Name': SpecTypeId/ParameterType }
-        """
-        app = self.doc.Application
-        
-        # 1. Check if all exist to avoid overhead
-        iterator = self.doc.ParameterBindings.ForwardIterator()
-        existing_names = set()
-        while iterator.MoveNext():
-            if iterator.Key:
-                existing_names.add(iterator.Key.Name)
-                
-        missing = {name: ptype for name, ptype in param_definitions.items() if name not in existing_names}
-        if not missing:
-            return 0, None
-            
-        # 2. Setup Shared Param File logic (Reused from logic_sheets)
-        import os
-        import tempfile
-        
-        original_file = app.SharedParametersFilename
-        temp_file = None
-        
-        try:
-            if not original_file or not os.path.exists(original_file):
-                tf = tempfile.NamedTemporaryFile(delete=False, suffix=".txt")
-                tf.close()
-                temp_file = tf.name
-                app.SharedParametersFilename = temp_file
-            
-            def_file = app.OpenSharedParameterFile()
-            if not def_file:
-                # Force temp
-                tf = tempfile.NamedTemporaryFile(delete=False, suffix=".txt")
-                tf.close()
-                temp_file = tf.name
-                app.SharedParametersFilename = temp_file
-                def_file = app.OpenSharedParameterFile()
-                
-            if not def_file:
-                return 0, "Could not open Shared Parameter file"
-
-            grp = def_file.Groups.get_Item("NOSA_Coordinates")
-            if not grp:
-                grp = def_file.Groups.Create("NOSA_Coordinates")
-                
-            with nosa_tx.revit_transaction(u"NOSA — Create Coordinate Parameters"):
-                cats = app.Create.NewCategorySet()
-                cat = self.doc.Settings.Categories.get_Item(DB.BuiltInCategory.OST_StructuralFoundation)
-                cats.Insert(cat)
-                binding = app.Create.NewInstanceBinding(cats)
-                
-                # Determine Group (Data)
-                group_id = DB.GroupTypeId.Data
-
-                for name, req_type in missing.items():
-                    defn = grp.Definitions.get_Item(name)
-                    if not defn:
-                        # Create definition
-                        try:
-                            # 2022+ support (ForgeTypeId/SpecTypeId)
-                            # check if req_type is SpecTypeId (property of class)
-                            # or just try/except
-                            opt = DB.ExternalDefinitionCreationOptions(name, req_type)
-                            defn = grp.Definitions.Create(opt)
-                        except Exception as e:
-                            # Fallback for older revit if req_type passed was SpecTypeId
-                            # We need to map SpecTypeId back to ParameterType if we are in old Revit
-                            # But here I assume I pass valid types for the running version in the caller
-                            # Or I handle it here.
-                            log_swallowed(_LOG, u'CoordinateLogic.ensure_parameters')
-
-                    if defn and not self.doc.ParameterBindings.Contains(defn):
-                        self.doc.ParameterBindings.Insert(defn, binding, group_id)
-                        
-        except Exception as e:
-            return 0, str(e)
-        finally:
-             if original_file: app.SharedParametersFilename = original_file
-             if temp_file and os.path.exists(temp_file):
-                 try: os.remove(temp_file)
-                 except Exception: log_swallowed(_LOG, u'CoordinateLogic.ensure_parameters')
-                 
-        return len(missing), None
+        """Bind {name: SpecTypeId} to Structural Foundations; returns (count_added, error_or_None)."""
+        result = ensure_dynamic_bound(
+            self.doc, u'PileMaster', u'NOSA_Coordinates', param_definitions,
+            ['OST_StructuralFoundation'],
+            group_type_name='Data',
+            transaction_name=u'NOSA — Create Coordinate Parameters')
+        return len(result['bound']), u'; '.join(result['errors']) or None
 
     def _write_coords_to_element(self, el, param_x_name, param_y_name, param_rot_name,
                                   coord_mode, update_rotation, inv):

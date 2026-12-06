@@ -6,6 +6,7 @@ from Autodesk.Revit import DB
 from pyrevit import revit
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.dynamic_params import ensure_dynamic_bound
 _LOG = u'pilemaster'
 class SheetLogic:
     def __init__(self, doc):
@@ -31,97 +32,16 @@ class SheetLogic:
         return mapping
 
     def ensure_parameters(self, param_names, category_set):
-        """
-        Ensure the specified Yes/No parameters exist for OST_StructuralFoundation.
-        Returns: (created_count, error_message)
-        """
-        app = self.doc.Application
-        
-        # 1. Check existing
-        iterator = self.doc.ParameterBindings.ForwardIterator()
-        existing_names = set()
-        while iterator.MoveNext():
-            if iterator.Key:
-                existing_names.add(iterator.Key.Name)
-        
-        missing = [n for n in param_names if n not in existing_names]
-        if not missing:
-            return 0, None
-
-        # 2. Setup Shared Parameter File
-        original_file = app.SharedParametersFilename
-        temp_file = None
-        
-        # Use a safe temp path (in user's temp dir)
-        import os
-        import tempfile
-        
-        try:
-            # If no SP file is set, create a new one
-            if not original_file or not os.path.exists(original_file):
-                tf = tempfile.NamedTemporaryFile(delete=False, suffix=".txt")
-                tf.close()
-                temp_file = tf.name
-                app.SharedParametersFilename = temp_file
-            
-            # Open the file (original or temp)
-            def_file = app.OpenSharedParameterFile()
-            if not def_file:
-                # Fallback: Force create a temp one if original failed to open
-                tf = tempfile.NamedTemporaryFile(delete=False, suffix=".txt")
-                tf.close()
-                temp_file = tf.name
-                app.SharedParametersFilename = temp_file
-                def_file = app.OpenSharedParameterFile()
-                
-            if not def_file:
-                return 0, "Could not open any Shared Parameter file."
-
-            # Get/Create Group
-            grp = def_file.Groups.get_Item("NOSA_Visibility")
-            if not grp:
-                grp = def_file.Groups.Create("NOSA_Visibility")
-            
-            # 3. Create Definitions and Bindings
-            with nosa_tx.revit_transaction(u"NOSA — Create Visibility Parameters"):
-                # Prepare Category Set
-                cats = app.Create.NewCategorySet()
-                cat = self.doc.Settings.Categories.get_Item(DB.BuiltInCategory.OST_StructuralFoundation)
-                cats.Insert(cat)
-                
-                # Instance Binding
-                binding = app.Create.NewInstanceBinding(cats)
-                
-                for name in missing:
-                    # Check if def exists in group to avoid cleanup errors
-                    defn = grp.Definitions.get_Item(name)
-                    if not defn:
-                        opt = DB.ExternalDefinitionCreationOptions(name, DB.SpecTypeId.Boolean.YesNo)
-                        defn = grp.Definitions.Create(opt)
-                    
-                    # Bind
-                    if not self.doc.ParameterBindings.Contains(defn):
-                        self.doc.ParameterBindings.Insert(defn, binding, DB.GroupTypeId.Visibility)
-                    
-        except Exception as e:
-            return 0, str(e)
-            
-        finally:
-            # Cleanup
-            try:
-                if original_file and os.path.exists(original_file):
-                    app.SharedParametersFilename = original_file
-                elif temp_file and os.path.exists(temp_file):
-                     # If we switched to temp, maybe keep it attached? No, risky. 
-                     # But we can't set it to None.
-                     pass
-                     
-                if temp_file and os.path.exists(temp_file):
-                    os.remove(temp_file)
-            except Exception:
-                log_swallowed(_LOG, u'SheetLogic.ensure_parameters')
-                
-        return len(missing), None
+        """Bind the Yes/No 'Show_in_' parameters to Structural Foundations; returns (count_added, error_or_None)."""
+        # category_set is ignored: the binding is always OST_StructuralFoundation (kept for callers/tests)
+        yes_no = DB.SpecTypeId.Boolean.YesNo
+        result = ensure_dynamic_bound(
+            self.doc, u'PileMaster', u'NOSA_Visibility',
+            [(name, yes_no) for name in param_names],
+            ['OST_StructuralFoundation'],
+            group_type_name='Visibility',
+            transaction_name=u'NOSA — Create Visibility Parameters')
+        return len(result['bound']), u'; '.join(result['errors']) or None
 
     def update_visibility(self, elements, zone_mapping):
         """
