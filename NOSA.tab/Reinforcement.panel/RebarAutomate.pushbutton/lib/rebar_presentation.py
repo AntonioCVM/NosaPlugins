@@ -17,7 +17,10 @@ from Autodesk.Revit.DB import Structure as DBS
 
 from nosa_utils import presentation
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.telemetry import log_swallowed
 
+_LOG = u'rebarautomate'
+_WARNINGS = []     # the current apply() run's report['warnings']
 _MM_PER_FT = 304.8
 LINE_STYLE = u'NOSA Bar Ends'
 DRAWING_PARAM = u'NOSA_Rebar_Group'
@@ -36,6 +39,12 @@ def _point(view, xy, like):
     depth = like.DotProduct(view.ViewDirection)
     return (view.RightDirection.Multiply(xy[0] / _MM_PER_FT) + view.UpDirection.Multiply(xy[1] / _MM_PER_FT)
             + view.ViewDirection.Multiply(depth))
+
+
+def _warn(where, message):
+    """Log the exception being handled and add a line to the current run's report['warnings']."""
+    log_swallowed(_LOG, where)
+    _WARNINGS.append(message)
 
 
 def _text(element, name):
@@ -93,7 +102,7 @@ def _line_style(doc, name=LINE_STYLE, pen=3):
                 if sub.GetLineWeight(DB.GraphicsStyleType.Projection) != pen:
                     sub.SetLineWeight(pen, DB.GraphicsStyleType.Projection)
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_line_style: line weight')
             return sub.GetGraphicsStyle(DB.GraphicsStyleType.Projection)
     try:
         sub = doc.Settings.Categories.NewSubcategory(lines, name)
@@ -262,7 +271,7 @@ def _main_line(rebar, i, view=None):
                 return DB.Line.CreateBound(arc.GetEndPoint(0), arc.GetEndPoint(1))
             at = arc.Project(view.Origin).Parameter
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_main_line: arc cut by the view plane')
     frame = arc.ComputeDerivatives(at, False)
     tangent = frame.BasisX.Normalize()
     half = min(arc.Length / 4.0, 50.0 / _MM_PER_FT)
@@ -275,6 +284,7 @@ def shown_positions(rebar, view):
     them, by each one's hidden status - for a set shown by its middle bar Revit still reports none hidden.
     """
     from Autodesk.Revit.DB.Structure import RebarPresentationMode
+    from Autodesk.Revit.Exceptions import ArgumentException, InvalidOperationException
     try:
         n = rebar.NumberOfBarPositions
     except Exception:
@@ -292,8 +302,8 @@ def shown_positions(rebar, view):
         try:
             if rebar.IsBarHidden(view, i):
                 continue
-        except Exception:
-            pass
+        except (ArgumentException, InvalidOperationException):
+            log_swallowed(_LOG, u'shown_positions: IsBarHidden')
         out.append(i)
     return out
 
@@ -411,7 +421,7 @@ def _estimate(view, tag, text=None):
         if tag.TagOrientation == DB.TagOrientation.Vertical:
             return t, w, (0.0, 0.0)
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_estimate: TagOrientation')
     return w, t, (0.0, 0.0)
 
 
@@ -624,7 +634,7 @@ def _mra(doc, view, mra_type, rebar, origin, direction, head, leader):
         try:
             options.TagHasLeader = leader
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_mra: TagHasLeader')
         ids = NetList[DB.ElementId]()
         ids.Add(rebar.Id)
         options.SetElementsToDimension(ids)
@@ -641,12 +651,14 @@ def _is_plan(view):
 def _cut_depth(view):
     """Depth along the view direction of the plane the view cuts at (a plan's cut plane, a section's origin)."""
     if isinstance(view, DB.ViewPlan):
+        from Autodesk.Revit.Exceptions import ArgumentException, InvalidOperationException
         try:
             rng = view.GetViewRange()
             level = view.Document.GetElement(rng.GetLevelId(DB.PlanViewPlane.CutPlane))
-            return level.Elevation + rng.GetOffset(DB.PlanViewPlane.CutPlane)
-        except Exception:
-            pass
+            if level is not None:
+                return level.Elevation + rng.GetOffset(DB.PlanViewPlane.CutPlane)
+        except (ArgumentException, InvalidOperationException):
+            log_swallowed(_LOG, u'_cut_depth: view range')
     return view.Origin.DotProduct(view.ViewDirection)
 
 
@@ -659,7 +671,9 @@ def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, k
     Replaces the rebars' own annotations in the view.
     Returns {'typical', 'mra', 'marks', 'notes', 'ticks', 'inside'}.
     """
-    report = {'typical': 0, 'mra': 0, 'marks': 0, 'notes': 0, 'ticks': 0, 'inside': 0}
+    global _WARNINGS
+    report = {'typical': 0, 'mra': 0, 'marks': 0, 'notes': 0, 'ticks': 0, 'inside': 0, 'warnings': []}
+    _WARNINGS = report['warnings']
     made_ticks = []
     scale = max(1, int(getattr(view, 'Scale', 50) or 50))
     gap, outside, row = GAP_PAPER_MM * scale, OUTSIDE_PAPER_MM * scale, ROW_PAPER_MM * scale
@@ -685,7 +699,7 @@ def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, k
         if p is not None and not p.IsReadOnly:
             p.Set(0)                         # calling-up outside the member stays visible
     except Exception:
-        pass
+        log_swallowed(_LOG, u'apply: annotation crop off')
     members = hosts or [doc.GetElement(r.GetHostId()) for r in visible]
     box = None
     if not _is_plan(view) and kind not in ELEVATION_KINDS:
@@ -868,7 +882,7 @@ def _hide_foreign(doc, view, rebars, hosts=()):
         try:
             view.HideElements(ids)
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_hide_foreign: HideElements')
 
 
 CONCRETE_CUT_RGB = (255, 192, 155)     # NOSA 'Concrete - Generic' cut colour, when a member has no material
@@ -1043,7 +1057,7 @@ def _skew_mark_boxes(view, viewer, line, head):
         ks = [(p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1] for p in pts]
         k0, k1 = min(ks + [0.0]), max(ks + [L])
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_skew_mark_boxes: viewer bounding box')
     out = []
     step = head
     k = k0
@@ -1260,7 +1274,7 @@ def _typical_singles(doc, view, rebars, clusters, style, ranges=None, leads=None
         try:
             view.HideElements(hide)
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_typical_singles: HideElements')
     # the lines placed once only the typical bars are drawn, off them and off the zones' indicator lines (W2: with
     # every bar still drawn no place was clear and each group's line fell on the zones' line)
     doc.Regenerate()
@@ -1361,7 +1375,9 @@ def _geometry(doc, view, hosts, kind, box, placed, scale):
             try:
                 doc.Delete(dim.Id)
             except Exception:
-                pass
+                _warn(u'_geometry: delete stale dimension',
+                      u'Dimension {}: an earlier size dimension could not be deleted in view {}'.format(
+                          get_id_value(dim.Id), view.Name))
     lo_y = min([box[1]] + [q[1] for q in placed])
     hi_x = max([box[2]] + [q[2] for q in placed])
     lo_x = min([box[0]] + [q[0] for q in placed])
@@ -1520,7 +1536,7 @@ def _crop_bottom(view, y):
             return
         view.CropBox = crop
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_crop_bottom: CropBox')
 
 
 SECTION_STYLE = u'NOSA Section Marks'
@@ -1762,7 +1778,7 @@ def _put_end_mark(view, tag, centre, offset, tip, main):
         if refs:
             tag.SetLeaderEnd(refs[0], _point(view, tip, main.GetEndPoint(0)))
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_put_end_mark: leader')
 
 
 def _drawn_box(doc, view, tag):
@@ -1863,7 +1879,7 @@ def _fit_crop(view, boxes, margin):
         crop.Min, crop.Max = lo, hi
         view.CropBox = crop
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_fit_crop: CropBox')
 
 
 def made_origin(zones, sid):
@@ -1976,7 +1992,7 @@ def _zones(doc, view, zones, mra_type, det, box, gap, outside, row, placed, repo
                 if short is not None:
                     doc.GetElement(mra.TagId).ChangeTypeId(short)
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_zones: short tag type')
         pending.append((d, mra, a3, b3, junction))
     doc.Regenerate()
     made, line_up = {}, []
@@ -1989,7 +2005,7 @@ def _zones(doc, view, zones, mra_type, det, box, gap, outside, row, placed, repo
             try:
                 tag.TagOrientation = DB.TagOrientation.Vertical
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_zones: TagOrientation')
     doc.Regenerate()
     if flat or joint is not None:
         return _aligned_zones(doc, view, pending, joint if joint is not None else {'gap': gap})
@@ -2016,7 +2032,7 @@ def _zones(doc, view, zones, mra_type, det, box, gap, outside, row, placed, repo
         try:
             tag.HasLeader = bool(r['outside'])
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_zones: HasLeader')
         if r['outside']:
             if not _square_mra(view, tag, a, b, r, length, a3):
                 # on its line's extension: the leader's attach point put on the line
@@ -2070,7 +2086,7 @@ def _beside_column(view, tag, a, b, junction, like, w, h, offset, box, placed, g
                     tag.SetLeaderEnd(refs[0], _point(view, (junction[0], land_y), like))
                     tag.SetLeaderElbow(refs[0], _point(view, (cx - sign * w / 2.0, land_y), like))
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_beside_column: leader')
             return True
     return False
 
@@ -2200,7 +2216,7 @@ def _layout_joint(doc, view, joint, box, gap, outside, placed, report, style, ke
             try:
                 t.HasLeader = False             # measured bare first; its own leader goes on once it is placed
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_layout_joint: HasLeader')
             if zone:
                 made[k] = r['box']
                 report['aligned'] = report.get('aligned', 0) + 1
@@ -2255,7 +2271,7 @@ def _square_mra(view, tag, a, b, r, length, like):
         if refs:
             tag.SetLeaderElbow(refs[0], _point(view, elbow, like))
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_square_mra: SetLeaderElbow')
     return True
 
 
@@ -2360,7 +2376,7 @@ def _curtailment(doc, view, items, box, placed, scale, style):
             try:
                 dim.Below = LAP_TEXT
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_curtailment: lap text')
         placed.append((a, y - row / 2.0, b, y + row / 2.0))
         made += 1
     return made
@@ -2387,7 +2403,7 @@ def _support_limits(doc, view, box, placed, scale, style):
             if label:
                 seg.Below = label
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_support_limits: segment labels')
     placed.append((xs[0], y - row / 2.0, xs[-1], y + row / 2.0))
     return 1
 
@@ -2478,7 +2494,8 @@ def _arc_setting_out(doc, view, hosts, box, scale, style, text_type, placed=()):
             if style is not None:
                 c.LineStyle = style
         except Exception:
-            pass
+            _warn(u'_arc_setting_out: setting-out line',
+                  u'A setting-out line of a curved beam could not be drawn in view {}'.format(view.Name))
 
     def note(xy, text, like, angle=0.0):
         try:
@@ -2523,10 +2540,10 @@ def _arc_setting_out(doc, view, hosts, box, scale, style, text_type, placed=()):
             m = (out[0] ** 2 + out[1] ** 2) ** 0.5 or 1.0
             o = (out[0] / m, out[1] / m)
             half_w = 300.0
-            try:
-                half_w = host.Symbol.LookupParameter(u'b').AsDouble() * _MM_PER_FT / 2.0
-            except Exception:
-                pass
+            sym = getattr(host, 'Symbol', None)
+            width = sym.LookupParameter(u'b') if sym is not None else None
+            if width is not None:
+                half_w = width.AsDouble() * _MM_PER_FT / 2.0
             a = (q[0] - o[0] * (half_w + tick), q[1] - o[1] * (half_w + tick))
             b = (q[0] + o[0] * (half_w + tick), q[1] + o[1] * (half_w + tick))
             line(a, b, like)
@@ -2617,7 +2634,9 @@ def _strips(doc, view, hosts, box, placed, scale, style, text_type):
                         if style is not None:
                             curve.LineStyle = style
                     except Exception:
-                        pass
+                        _warn(u'_strips: strip limit line',
+                              u'Slab {}: a strip limit line could not be drawn in view {}'.format(
+                                  get_id_value(host.Id), view.Name))
                 width = len(label) * text_h * 0.8
                 if b - a < width + gap:
                     continue                      # too narrow to be labelled at this scale
@@ -2813,7 +2832,7 @@ def _starter_dims(doc, view, rebars, box, placed, scale, style):
                     for c in _centreline(r, i) or []:
                         mat.extend(_xy(view, c.GetEndPoint(k))[1] - radius for k in (0, 1))
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_starter_dims: bottom mat underside')
             continue
         if layer != u'dowel':
             continue
@@ -2842,7 +2861,7 @@ def _starter_dims(doc, view, rebars, box, placed, scale, style):
             if label:
                 seg.Below = label
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_starter_dims: segment labels')
     placed.append((x - row / 2.0, xs[0], x + row / 2.0, xs[-1]))
     return 1
 
@@ -2913,7 +2932,7 @@ def _column_laps(doc, view, items, box, placed, scale, style):
         try:
             dim.Below = LAP_TEXT
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_column_laps: lap text')
         placed.append((x - row / 2.0, t0, x + row / 2.0, t1))
         made += 1
     return made
@@ -2993,7 +3012,7 @@ def _beam_links(doc, view, zones, mra_type, det, box, gap, outside, row, placed,
                 try:
                     tag.ChangeTypeId(qty_type)
                 except Exception:
-                    pass
+                    log_swallowed(_LOG, u'_beam_links: zone quantity tag type')
         doc.Regenerate()
         texts = []
         for d, mra, a, b in pending:
@@ -3011,7 +3030,7 @@ def _beam_links(doc, view, zones, mra_type, det, box, gap, outside, row, placed,
             try:
                 tag.HasLeader = False
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_beam_links: zone tag HasLeader')
             bx = (centre[0] - w / 2.0, centre[1] - h / 2.0, centre[0] + w / 2.0, centre[1] + h / 2.0)
             placed.append(bx)
             placed.append((a, y_zone - gap, b, y_zone + gap))
@@ -3034,7 +3053,7 @@ def _beam_links(doc, view, zones, mra_type, det, box, gap, outside, row, placed,
                     if label:
                         seg.Below = label
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_beam_links: segment labels')
         if callout_type is None or not callout:
             continue
         tag, _i = _tag_bar(doc, view, main['rebar'], _shown_bar(view, main['rebar'], main['count']), callout_type)
@@ -3049,7 +3068,7 @@ def _beam_links(doc, view, zones, mra_type, det, box, gap, outside, row, placed,
         try:
             tag.HasLeader = False
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_beam_links: callout HasLeader')
         placed.append((centre[0] - w / 2.0, centre[1] - h / 2.0, centre[0] + w / 2.0, centre[1] + h / 2.0))
         report['callouts'] = report.get('callouts', 0) + 1
     return made
@@ -3243,7 +3262,7 @@ def _tag_bars(doc, view, asked, strict=False):
                 mine.append(('whole', index, DB.Reference(rebar),
                              line.Evaluate(0.5, True) if line is not None else view.Origin))
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_tag_bars: whole FreeForm reference')
         if subs:
             order = []
             for i in [index, 0, len(subs) - 1] + sorted(range(len(subs)), key=lambda i: (abs(i - index), i)):
@@ -3557,7 +3576,7 @@ def _pointers(doc, view, items, det, tag_types, box, gap, outside, placed, repor
                             anchor = arc.Evaluate(raw, False)
                             tags[i] = (d, tag, anchor)
                 except Exception:
-                    pass
+                    log_swallowed(_LOG, u'_pointers: slide along arc')
             along += w + 2.0 * gap
             a = _xy(view, anchor)
             c0 = _xy(view, arc.Center)
@@ -3592,7 +3611,7 @@ def _pointers(doc, view, items, det, tag_types, box, gap, outside, placed, repor
                 if squared:
                     pending.append((tag, squared[0], squared[1]))
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_pointers: leader')
         if not places[d['id']].get('taken'):
             placed.append((c[0] - w / 2.0, c[1] - h / 2.0, c[0] + w / 2.0, c[1] + h / 2.0))
         report['marks'] += 1
@@ -3612,6 +3631,7 @@ def _crop_frame(view):
 
 def _cut_bars(view, d, frame):
     """[(bar index, reference, point on it)] of the bars of a set cut by the view, inside its crop and depth."""
+    from Autodesk.Revit.Exceptions import ArgumentException, InvalidOperationException
     rebar = d['rebar']
     try:
         subs = list(rebar.GetSubelements())
@@ -3622,8 +3642,8 @@ def _cut_bars(view, d, frame):
         try:
             if rebar.IsBarHidden(view, i):
                 continue
-        except Exception:
-            pass
+        except (ArgumentException, InvalidOperationException):
+            log_swallowed(_LOG, u'_cut_bars: IsBarHidden')
         line = _main_line(rebar, i, view)
         if line is None:
             continue
@@ -3719,7 +3739,8 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                                                DB.TagOrientation.Horizontal, point)
                 entries.append((lead['id'], tag, point))
             except Exception:
-                pass
+                _warn(u'_marks: cut links calling-up',
+                      u'Bar {}: mark could not be placed in view {}'.format(get_id_value(lead['rebar'].Id), view.Name))
         cut = kept
     for d in cut:
         cut_list = _cut_bars(view, d, frame)
@@ -3731,7 +3752,8 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                                                DB.TagOrientation.Horizontal, point)
                 entries.append((d['id'], tag, point))
             except Exception:
-                pass
+                _warn(u'_marks: per-set mark',
+                      u'Bar {}: mark could not be placed in view {}'.format(get_id_value(d['rebar'].Id), view.Name))
             continue
         for i, ref, point in cut_list:
             try:
@@ -3749,7 +3771,9 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                                                DB.TagOrientation.Horizontal, point)
                 entries.append((d['id'], tag, point))
             except Exception:
-                pass
+                _warn(u'_marks: spacer calling-up',
+                      u'Bar {}: spacer calling-up could not be placed in view {}'.format(
+                          get_id_value(d['rebar'].Id), view.Name))
     if not entries:
         return
     doc.Regenerate()
@@ -3821,7 +3845,7 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
             try:
                 tag.HasLeader = False
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_marks: cut mark HasLeader')
             placed.append(places[key]['box'])
             report['marks'] += 1
             continue
@@ -3838,7 +3862,7 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                 if squared:
                     pending.append((tag, squared[0], squared[1]))
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_marks: leader')
         placed.append(places[key]['box'])
         report['marks'] += 1
     _line_up(doc, view, pending)
@@ -4021,7 +4045,7 @@ def foreign_bars(doc, view, own_ids, hosts):
         try:
             view.HideElements(hide)
         except Exception:
-            pass
+            log_swallowed(_LOG, u'foreign_bars: HideElements')
     return hide.Count, see_drawing(doc, view, keep, hosts)
 
 

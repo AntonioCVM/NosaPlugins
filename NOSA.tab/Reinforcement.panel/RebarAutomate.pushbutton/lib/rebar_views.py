@@ -815,7 +815,9 @@ def _place_group(doc, kind, created, group, view_plan, sheet_numbers, report):
         def retag(view):
             fn = group['retag'].get(get_id_value(view.Id))
             if fn is not None:
-                fn(view)
+                result = fn(view)
+                if isinstance(result, dict):
+                    report['errors'].extend(result.get('warnings', []))
         details, typical = _typical(doc, group['hosts'], group['rebars'])
         # a drawing of several members goes on to a second sheet rather than below the SMDSC reading scales
         sheets = _place_on_sheets(doc, created + details, titleblock, sheet_numbers, view_plan,
@@ -877,7 +879,8 @@ def _number_in_reading_order(doc, created, kind, label):
         try:
             view.Name = u'{} - {}'.format(view.Name.split(u' - ')[0], u'tmp {}'.format(n))
         except Exception:
-            pass
+            from nosa_utils.telemetry import log_swallowed
+            log_swallowed(u'rebarautomate', u'_number_in_reading_order: temporary view rename')
     for view, spec, _scale in order:
         try:
             view.Name = _unique_view_name(doc, u'{} {} - {}'.format(_TITLES.get(kind, u''), label, spec['title']))
@@ -1515,17 +1518,24 @@ def _place_on_sheets(doc, created, titleblock, sheet_numbers, view_plan, name, r
             ports[i] = DB.Viewport.Create(doc, sheets[sheet_index].Id, view_id, centre)
     for i, port in enumerate(ports):
         # Revit numbers the viewports of a sheet 1, 2 ... itself: clear of the section numbers first
-        try:
-            port.get_Parameter(DB.BuiltInParameter.VIEWPORT_DETAIL_NUMBER).Set(u'tmp{}'.format(i + 1))
-        except Exception:
-            pass
+        number = port.get_Parameter(DB.BuiltInParameter.VIEWPORT_DETAIL_NUMBER)
+        if number is not None and not number.IsReadOnly:
+            try:
+                number.Set(u'tmp{}'.format(i + 1))
+            except Exception:
+                # a later 'detail number already in use' clash follows from this one
+                from nosa_utils.telemetry import log_swallowed
+                log_swallowed(u'rebarautomate', u'_place_on_sheets: temporary detail number')
     for i, (port, (_view, spec, _scale)) in enumerate(zip(ports, created)):
         if not spec.get('letter'):
             # out of the way of the section numbers 1, 2 ... (detail numbers are unique on a sheet)
-            try:
-                port.get_Parameter(DB.BuiltInParameter.VIEWPORT_DETAIL_NUMBER).Set(u'V{}'.format(i + 1))
-            except Exception:
-                pass
+            number = port.get_Parameter(DB.BuiltInParameter.VIEWPORT_DETAIL_NUMBER)
+            if number is not None and not number.IsReadOnly:
+                try:
+                    number.Set(u'V{}'.format(i + 1))
+                except Exception:
+                    from nosa_utils.telemetry import log_swallowed
+                    log_swallowed(u'rebarautomate', u'_place_on_sheets: unlettered view detail number')
     for port, (_view, spec, _scale) in zip(ports, created):
         if spec.get('letter'):
             # the section's mark on the plans reads A / B, its title Section A-A (SMDSC 4th ed. 3.17)
@@ -1656,16 +1666,17 @@ def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet
             # the sections first: fitting their crop moves their marks on the plans and elevations, whose
             # calling-ups keep off those marks (2026-10-18 audit: texts laid out round where the heads had been)
             for view, spec, _scale in sorted(created, key=lambda c: c[0].ViewType != DB.ViewType.Section):
-                rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
-                                         kind=spec['kind'], sections=section_refs(created, view, spec))
+                shown = rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
+                                                 kind=spec['kind'], sections=section_refs(created, view, spec))
+                report['errors'].extend(shown.get('warnings', []))
         if sheet_group is not None and tag and rebars:
             # T9.7: the views wait for the drawing of their kind; their calling-up is redone there at a coarser
             # scale when the sheet needs it
             def regroup(view, created=created, rebars=rebars, hosts=hosts, mra_type_id=mra_type_id):
                 sp = dict((get_id_value(v.Id), x) for v, x, _s in created).get(get_id_value(view.Id)) or \
                     {'plan': False, 'kind': None}
-                rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
-                                         kind=sp.get('kind'), sections=section_refs(created, view, sp))
+                return rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
+                                                kind=sp.get('kind'), sections=section_refs(created, view, sp))
             for v, _sp, _sc in created:
                 sheet_group['retag'][get_id_value(v.Id)] = regroup
         if sheet_group is not None:
@@ -1684,8 +1695,9 @@ def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet
                 def retag(view):
                     # a view taken to a coarser scale to fit the sheet: its calling-up laid out again at it
                     sp = specs_of.get(get_id_value(view.Id)) or {'plan': False, 'kind': None}
-                    rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
-                                             kind=sp.get('kind'), sections=section_refs(created, view, sp))
+                    shown = rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
+                                                     kind=sp.get('kind'), sections=section_refs(created, view, sp))
+                    report['errors'].extend(shown.get('warnings', []))
             details, typical = _typical(doc, hosts, rebars)
             report['sheets'] = _place_on_sheets(doc, created + details, titleblock, sheet_numbers, view_plan,
                                                 u'{} {} reinforcement'.format(_TITLES.get(kind, u''), label),

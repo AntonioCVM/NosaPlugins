@@ -7,6 +7,8 @@ pointers stay as short and straight as they can. View coordinates in model mm; b
 """
 import itertools
 
+from nosa_utils.telemetry import log_swallowed
+_LOG = u'nosa_utils.callout_layout'
 
 TOUCH = 1e-6
 
@@ -493,7 +495,7 @@ def _dump_layout(items, box, gap, outside, placed, lift, obstacles, neighbours, 
                 'native': native, 'blockers': list(blockers)}
         write_json(name, data, indent=None)
     except Exception:
-        pass
+        log_swallowed(_LOG, u'_dump_layout: write debug dump')
 
 
 def _boxed(segs):

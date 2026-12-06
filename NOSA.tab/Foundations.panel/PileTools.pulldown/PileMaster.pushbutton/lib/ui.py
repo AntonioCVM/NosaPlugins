@@ -417,7 +417,7 @@ class PileMasterWindow(NOSAWindow):
         # Save current config so the DMU picks up any param name changes
         _dmu_write_config(self._current_config_from_ui())
 
-        s, f = self.logic_coords.update_coordinates(
+        s, f, param_error = self.logic_coords.update_coordinates(
             elements,
             px,
             py,
@@ -425,10 +425,10 @@ class PileMasterWindow(NOSAWindow):
             update_rotation=True,
             coord_mode=coord_mode,
         )
-        forms.alert(
-            "Coordinates Updated!\n\nSuccess: {}\nFailed: {}".format(s, f),
-            title="Coordinates Report"
-        )
+        msg = u"Coordinates Updated!\n\nSuccess: {}\nFailed: {}".format(s, f)
+        if param_error:
+            msg += u'\n\nSome coordinate parameters could not be created:\n{}'.format(param_error)
+        forms.alert(msg, title="Coordinates Report")
 
     def run_numbering(self, elements):
         modes = []

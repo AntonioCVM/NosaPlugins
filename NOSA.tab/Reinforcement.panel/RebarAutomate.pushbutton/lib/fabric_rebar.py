@@ -9,7 +9,9 @@ from Autodesk.Revit import DB
 from Autodesk.Revit.DB import Structure as DBS
 
 from nosa_utils import fabric
-from nosa_utils.revit_helpers import element_name
+from nosa_utils.revit_helpers import element_name, get_id_value
+from nosa_utils.telemetry import log_swallowed
+_LOG = u'rebarautomate'
 
 _MM_PER_FT = 304.8
 
@@ -30,8 +32,8 @@ def _wire_type(doc, dia_mm):
     return wid
 
 
-def sheet_type(doc, ref):
-    """The BS 4483 sheet type `ref` (e.g. 'A193'): main (major) wires along the 4.8 m sheet, made on first use."""
+def sheet_type(doc, ref, warnings=None):
+    """The BS 4483 sheet type `ref` (e.g. 'A193'), made on first use; problems appended to `warnings`."""
     for t in DB.FilteredElementCollector(doc).OfClass(DBS.FabricSheetType):
         if element_name(t) == ref:
             return t.Id
@@ -47,7 +49,10 @@ def sheet_type(doc, ref):
     try:
         st.SheetMass = fabric.sheet_mass_kg(ref)        # the schedule's mass (no material density on the type)
     except Exception:
-        pass
+        log_swallowed(_LOG, u'sheet_type: SheetMass')
+        if warnings is not None:
+            warnings.append(u'{} fabric sheet type (id {}): its sheet mass could not be set, so the fabric schedule '
+                            u'mass is wrong; set Sheet Mass on the type by hand.'.format(ref, get_id_value(sid)))
     return sid
 
 
@@ -62,7 +67,8 @@ def place(doc, floor, ref, face=u'bottom', main_along=u'x', fck_mpa=30.0):
     wires along X or Y, laps of SMDSC 4th ed. 5.4.5 (main: a tension lap, alpha3 = 1.0) and Table 5.8 (secondary).
     Returns (FabricArea, [notes]).
     """
-    sid = sheet_type(doc, ref)
+    warnings = []
+    sid = sheet_type(doc, ref, warnings)
     direction = DB.XYZ.BasisX if main_along == u'x' else DB.XYZ.BasisY
     area = DBS.FabricArea.Create(doc, floor, direction, _area_type(doc), sid)
     area.FabricLocation = DBS.FabricLocation.TopOrExternal if face == u'top' else DBS.FabricLocation.BottomOrInternal
@@ -72,7 +78,7 @@ def place(doc, floor, ref, face=u'bottom', main_along=u'x', fck_mpa=30.0):
     doc.Regenerate()
     n = area.GetFabricSheetElementIds().Count
     notes = [u'{} fabric, {} face, main wires along {}: {} sheet(s) of 4.8 x 2.4 m, laps {:.0f} main / {:.0f} '
-             u'secondary (SMDSC 4th ed. 5.4.5, Table 5.8).'.format(ref, face, main_along.upper(), n, main_lap, cross_lap)]
+             u'secondary (SMDSC 4th ed. 5.4.5, Table 5.8).'.format(ref, face, main_along.upper(), n, main_lap, cross_lap)] + warnings
     return area, notes
 
 

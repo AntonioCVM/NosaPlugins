@@ -139,7 +139,8 @@ def _leader(tag, f):
             if tag.HasLeaderElbow(ref):
                 pts.append(f.xy(tag.GetLeaderElbow(ref)))
         except Exception:
-            pass
+            from nosa_utils.telemetry import log_swallowed
+            log_swallowed(u'rebarautomate.drawing_audit', u'_leader: leader elbow')
         pts.append(end)
         out.extend(zip(pts, pts[1:]))
     return out
@@ -473,7 +474,8 @@ def audit_view(doc, view, sheet_number):
             if tag.TagOrientation != DB.TagOrientation.Horizontal:
                 issue(u'A5', _id(tag.Id), fam, u'label turned ({})'.format(tag.TagOrientation))
         except Exception:
-            pass
+            from nosa_utils.telemetry import log_swallowed
+            log_swallowed(u'rebarautomate.drawing_audit', u'audit_view: tag orientation')
         for i, s in enumerate(_leader(tag, f)):
             leaders[u'{}-L{}'.format(key, i)] = s
     for note in _elements(doc, view, DB.TextNote):
@@ -504,7 +506,8 @@ def audit_view(doc, view, sheet_number):
             if c.LineStyle is not None and c.LineStyle.Name == SECTION_STYLE:
                 continue                 # the plugin's own section marks: their number stands at the arrow
         except Exception:
-            pass
+            from nosa_utils.telemetry import log_swallowed
+            log_swallowed(u'rebarautomate.drawing_audit', u'audit_view: detail line style')
         try:
             pts = [f.xy(p) for p in c.GeometryCurve.Tessellate()]
         except Exception:

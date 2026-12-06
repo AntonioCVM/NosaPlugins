@@ -10,6 +10,9 @@ from __future__ import absolute_import, division, print_function, unicode_litera
 import math
 import re
 
+from nosa_utils.telemetry import log_swallowed
+_LOG = u'nosa_utils.rebar_qa'
+
 REAL_DIA = 1.10            # SMDSC 4th ed. Table 5.3: a deformed bar is about 10 % over its nominal size
 AGGREGATE_MM = 20.0
 DELTA_CDEV_MM = 10.0
@@ -451,7 +454,7 @@ def _depth_mm(DB, host, kind, box):
         try:
             return host.Width * _MM
         except Exception:
-            pass
+            log_swallowed(_LOG, u'_depth_mm: wall width')
     if kind in (u'slab', u'foundation'):
         # the member's own solid: a pile cap family can carry its piles' geometry too (PC10 read 6825 mm deep)
         solids = _solids(DB, host)
@@ -461,7 +464,7 @@ def _depth_mm(DB, host, kind, box):
                 zs = [bb.Transform.OfPoint(p).Z for p in (bb.Min, bb.Max)]
                 return (max(zs) - min(zs)) * _MM
             except Exception:
-                pass
+                log_swallowed(_LOG, u'_depth_mm: largest solid depth')
         return (box.Max.Z - box.Min.Z) * _MM
     return min(box.Max.X - box.Min.X, box.Max.Y - box.Min.Y) * _MM
 

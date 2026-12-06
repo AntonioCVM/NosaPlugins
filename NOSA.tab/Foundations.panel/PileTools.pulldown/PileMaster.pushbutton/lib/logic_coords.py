@@ -6,7 +6,7 @@ import math
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.pilecap_utils import ungroup_targets as _ungroup_targets
 from nosa_utils.pilecap_utils import regroup_restore as _regroup_restore
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_swallowed, log_info
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 from nosa_utils.dynamic_params import ensure_dynamic_bound
 _LOG = u'pilemaster'
@@ -249,16 +249,18 @@ class CoordinateLogic:
           - 'project_base': Spot-style relative to Project Base Point.
 
         X and Y are written as mm text with comma grouping and 3 decimal places.
-        Returns (success_count, fail_count).
+        Returns (success_count, fail_count, parameter_error_or_None).
         """
         spec_text = DB.SpecTypeId.String.Text
         spec_angle = DB.SpecTypeId.Angle
 
-        self.ensure_parameters({
+        _added, param_error = self.ensure_parameters({
             param_x_name:   spec_text,
             param_y_name:   spec_text,
             param_rot_name: spec_angle,
         })
+        if param_error is not None:
+            log_info(_LOG, u'update_coordinates: coordinate parameters not bound: {}'.format(param_error))
 
         success = 0
         fail    = 0
@@ -277,4 +279,4 @@ class CoordinateLogic:
             if restore:
                 _regroup_restore(self.doc, restore)
 
-        return success, fail
+        return success, fail, param_error

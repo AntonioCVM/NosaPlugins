@@ -127,7 +127,7 @@ class ShellMixin(object):
         try:
             self.TxtDocInfo.Text = u'{} · IStructE SMDSC 4th ed. · EC2 (UK NA)'.format(self.doc.Title)
         except Exception:
-            pass
+            log_swallowed(_LOG, u'ShellMixin._init_shell: document info label')
         self._slab_grid = self.TabSlabs.Content
         self._slab_filter = u'floors'
         self._apply_category_visibility()
@@ -202,7 +202,7 @@ class ShellMixin(object):
             cfg['last_tab'] = self._active_tab()
             self.SaveConfig(cfg)
         except Exception:
-            pass
+            log_swallowed(_LOG, u'ShellMixin._shell_tab_changed: save last tab')
 
     def _update_generate_state(self):
         element = [t for t, _h, _l in ELEMENT_TABS]
@@ -257,7 +257,7 @@ class ShellMixin(object):
                 self.uidoc.Selection.SetElementIds(List[DB.ElementId](found))
                 self.TxtActionStatus.Text = u'{} element(s) selected in the model from the run log.'.format(len(found))
         except Exception:
-            pass
+            log_swallowed(_LOG, u'ShellMixin._select_from_log: select from run log')
 
     # ── QA badge ────────────────────────────────────────────────────────
 
@@ -287,14 +287,12 @@ class ShellMixin(object):
         tab = tab_for(self._selection_counts)
         if tab and self._active_tab() not in (t for t, _h, _l in ELEMENT_TABS):
             self._select_tab(tab)
-        try:
-            self._update_preview()
-            self._update_column_preview()
-            self._update_beam_preview()
-            self._update_wall_preview()
-            self._update_stair_preview()
-        except Exception:
-            pass
+        for name in ('_update_preview', '_update_column_preview', '_update_beam_preview',
+                     '_update_wall_preview', '_update_stair_preview'):
+            try:
+                getattr(self, name)()
+            except Exception:
+                log_swallowed(_LOG, u'ShellMixin._refresh_selection_click: {}'.format(name))
 
     def _refresh_selection(self):
         counts, marks = {}, []

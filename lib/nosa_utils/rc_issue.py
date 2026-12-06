@@ -10,6 +10,9 @@ from __future__ import absolute_import, division, print_function, unicode_litera
 
 import re
 
+from nosa_utils.telemetry import log_swallowed
+_LOG = u'nosa_utils.rc_issue'
+
 ERROR, WARNING, INFO, PASSED = u'Error', u'Warning', u'Info', u'Passed'
 DRAWING_PARAM = u'NOSA_Rebar_Group'
 SERIES = (4000, 4999)            # NOSA construction details: the reinforcement drawings
@@ -112,12 +115,11 @@ def _signature(doc, rebar):
         size = element_name(doc.GetElement(rebar.GetTypeId()))
     except Exception:
         size = u'?'
-    length = 0.0
-    try:
-        from Autodesk.Revit import DB
-        length = rebar.get_Parameter(DB.BuiltInParameter.REBAR_ELEM_LENGTH).AsDouble() * _MM
-    except Exception:
-        pass
+    from Autodesk.Revit import DB
+    p = rebar.get_Parameter(DB.BuiltInParameter.REBAR_ELEM_LENGTH)
+    if p is None or not p.HasValue:
+        return u'{} {} ?'.format(size, shape)       # unknown length: '?', never a length a real bar could have
+    length = p.AsDouble() * _MM
     return u'{} {} {:.0f}'.format(size, shape, 5.0 * round(length / 5.0))
 
 
@@ -245,8 +247,9 @@ def check(doc):
             from nosa_utils import general_notes
             if general_notes.find_view(doc) is None:
                 add(WARNING, u'References', u'The notes refer to the general notes (0900): no such view.')
-        except Exception:
-            pass
+        except Exception as e:
+            log_swallowed(_LOG, u'check: general notes reference')
+            add(INFO, u'References', u'General notes reference could not be checked: {}'.format(e))
         # title block: placeholders block a For Construction issue
         revision = sp.read_nosa_fields_from_sheet(doc, sheets[0]).get(u'f8', u'')
         empty = [what for bip, what in (('SHEET_DRAWN_BY', u'Drawn by'), ('SHEET_CHECKED_BY', u'Checked by'),
