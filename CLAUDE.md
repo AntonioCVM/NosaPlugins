@@ -342,3 +342,92 @@ _FT_TO_MM = 304.8
 | `/new-plugin` | Scaffold a new NOSA plugin with correct structure |
 | `/check-plugin` | Validate a plugin against all NOSA conventions |
 | `/audit-nosa` | Full audit of all 50+ plugins — find Spanish text, bad imports, missing files |
+
+---
+
+## 12. Engines, Transactions, Performance, Output (added 2026-12-06)
+
+These rules extend sections 2–7. Where they overlap, the earlier sections win
+(e.g. `from Autodesk.Revit import DB`, never `from pyrevit import DB`).
+
+### Decisions (owner, 2026-12-06)
+- **Revit versions in production: 2024, 2025, 2026, 2027.** Strict multi-version
+  compatibility, always through the wrappers (`revit_compat`, `get_id_value`,
+  `element_id_from_int`, `element_name`).
+- **Engine: 100 % IronPython 2.7.** Do NOT migrate any script to CPython 3
+  (`#! python3`) unless the owner explicitly asks for it.
+- **Shared parameters:** project parameters usually carry the `NOSA_` prefix.
+  Infer and respect existing names; **never rename** a parameter, family type or
+  schedule field the code reads — that breaks families and schedules.
+- **Two `lib/` levels:**
+  - logic used by **2 or more** buttons → `lib/nosa_utils/`;
+  - logic specific to **one** complex button → that button's local `lib/`.
+- **`NOSA.Panel`** keeps its capitalised name for now (do not rename it).
+- **Git:** refactoring happens on `refactor/claude-optimization`, never directly
+  on `develop` or `main`.
+
+### Python engines
+- A script **without** a `#! python3` first line runs on **IronPython 2.7**.
+  FORBIDDEN there: f-strings, type hints / annotations, `pathlib`, `asyncio`,
+  `nonlocal`, keyword-only args, `yield from`, walrus `:=`, `async`/`await`.
+  Use `u'...'.format(...)` or `%` formatting.
+- A script **with** `#! python3` runs on **CPython 3 (pythonnet)**. .NET methods
+  that expect collections need `System.Collections.Generic.List[T]` explicitly
+  (`List[DB.ElementId](ids)`), never a bare Python list.
+- Shared code in `lib/` should stay parseable by both engines (see the `unicode`
+  shim, §2), but IronPython 2.7 is the only supported runtime.
+- As of 2026-12-06 every plugin runs on IronPython 2.7 (no `#! python3` headers).
+
+### Transactions
+- Every model write goes through a named transaction whose name starts with
+  `NOSA` (lint NOSA005) and that is **guaranteed to roll back** on error.
+- Preferred: `nosa_utils.transactions.nosa_transaction(doc, u'NOSA — Action')`
+  (commits on success, rolls back on any exception).
+- Raw `DB.Transaction` is allowed only inside `try/except` with `RollBack()`
+  when `t.HasStarted()` and not committed. Group multi-step operations with
+  `DB.TransactionGroup` + `Assimilate()` / `RollBack()`.
+- Never leave a transaction open across a WPF event or a `forms` dialog.
+
+### Performance
+- Never iterate an unfiltered `FilteredElementCollector`: always add a quick
+  filter (`OfCategory`, `OfClass`, `WhereElementIsNotElementType` /
+  `WhereElementIsElementType`) before any slow filter or Python-side loop.
+  Prefer view-scoped collectors (`FilteredElementCollector(doc, view.Id)`)
+  when the task is per view.
+- Do not create collectors inside loops; build once, index into a dict.
+- Call `.Dispose()` on collectors, `Options`, geometry and `SubTransaction`
+  objects created inside large loops (thousands of iterations).
+- Reuse `nosa_utils.collectors` before writing a new collector helper.
+
+### Revit API version compatibility
+- Element ids: `nosa_utils.revit_helpers.get_id_value(eid)` /
+  `element_id_from_int(n)` — never `.IntegerValue` (removed in 2025+) nor
+  `.Value` directly (missing in 2024).
+- Units: `ForgeTypeId` / `UnitTypeId` only; `DisplayUnitType` is gone in 2022+.
+- Version branching: `nosa_utils.revit_compat` (reads
+  `Application.VersionNumber`); do not scatter `HOST_APP.version` checks.
+
+### UI and output
+- User messages: `pyrevit.forms` (`forms.alert`, `forms.ask_for_string`, …)
+  or a `NOSAWindow`. No native `MessageBox` / `TaskDialog` in new code.
+- Reports and long results: `script.get_output()` (tables, linkified ids),
+  not chains of `print()`.
+
+### Tooling on this machine
+- No system Python on PATH. Use pyRevit's bundled CPython:
+  `"$APPDATA/pyRevit-Master/bin/cengines/CPY3123/python.exe"`.
+- Lint: `<python> tools/nosa_lint.py [paths] --fail-on critical`.
+- The PostToolUse hook (`.claude/settings.json`) and `tools/git-hooks/pre-commit`
+  both call this interpreter. Enable the git hook with
+  `git config core.hooksPath tools/git-hooks`.
+- Syntax: `<python> -m py_compile <file>`. This is the CPython 3.12 parser: it
+  ACCEPTS f-strings, annotations and walrus, which crash IronPython 2.7. Pair it
+  with the `syntax-checker` agent's grep rules for Python-3-only syntax.
+
+### Subagents (in .claude/agents/)
+
+| Agent | Tools | Role |
+|---|---|---|
+| `revit-auditor` | Read, Grep, Glob | Read-only risk audit: transactions, None params, obsolete API, collector bottlenecks, engine errors, duplicated code for `lib/` |
+| `pyrevit-optimizer` | Read, Write, Edit, Glob, Grep | Refactors to these rules; never touches `bundle.yaml` or icons |
+| `syntax-checker` | Read, Bash, Glob | Folder structure, `bundle.yaml` validity, `py_compile` + `nosa_lint` after edits |

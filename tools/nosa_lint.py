@@ -21,7 +21,7 @@ RULES = {
     'NOSA000': ('critical', 'File cannot be parsed'),
     'NOSA001': ('critical', "Module-level 'from pyrevit import DB' (multi-Revit IOError) - use 'from Autodesk.Revit import DB'"),
     'NOSA002': ('critical', 'Revit API enum accessed at import time (module or class body) - move inside a function'),
-    'NOSA003': ('high', "'nosa_utils.loader' can fail silently - use imp.load_source"),
+    'NOSA003': ('high', "'nosa_utils.loader' can fail silently - use nosa_utils.bootstrap.load_module"),
     'NOSA004': ('high', 'Dead sys.path entry (wrong number of ..) - resolves to a directory that does not exist'),
     'NOSA005': ('medium', "Transaction name does not start with 'NOSA'"),
     'NOSA006': ('medium', 'Exception silently swallowed (except: pass) - log it'),

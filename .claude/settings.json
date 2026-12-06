@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/tools/nosa_lint_hook.py\"",
+            "command": "\"$APPDATA/pyRevit-Master/bin/cengines/CPY3123/python.exe\" \"$CLAUDE_PROJECT_DIR/tools/nosa_lint_hook.py\"",
             "timeout": 30,
             "statusMessage": "Running nosa_lint..."
           }
