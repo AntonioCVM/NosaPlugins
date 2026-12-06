@@ -502,6 +502,7 @@ def build_drawings(doc, groups, re_engine, rebar_detailing, view_plan, sheet_num
     """
     from Autodesk.Revit import DB  # Lazy import
     from nosa_utils.revit_helpers import get_id_value
+    from nosa_utils import transactions as nosa_tx
     report = {'views': [], 'sheets': [], 'tags': 0, 'errors': []}
     assign_marks(doc, [h for g in groups for h in g], view_plan, report)
     member_names(doc, report)
@@ -515,15 +516,16 @@ def build_drawings(doc, groups, re_engine, rebar_detailing, view_plan, sheet_num
         batch = [g for g in groups if host_kind(g[0]) == kind]
         rebars = [r for g in batch for h in g for r in host_rebars(h)]
         if rebars:
-            t = DB.Transaction(doc, u'NOSA — Marks of the {} drawing'.format(_PLURAL.get(kind, kind)))
-            t.Start()
-            import rebar_marking
-            # SMDSC 4th ed. 4.5.1: one drawing; an update keeps the marks already drawn (T12.9, decision M1)
-            rebar_marking.renumber_drawing(doc, [r.Id for r in rebars],
-                                           keep=updater is not None and updater.mode == 'update')
-            from nosa_utils import rule_flags
-            rule_flags.stamp(rebars)                                           # T9.15: bars added by a rule
-            t.Commit()
+            with nosa_tx.guard(DB.Transaction(doc, u'NOSA — Marks of the {} drawing'.format(
+                    _PLURAL.get(kind, kind)))) as t:
+                t.Start()
+                import rebar_marking
+                # SMDSC 4th ed. 4.5.1: one drawing; an update keeps the marks already drawn (T12.9, decision M1)
+                rebar_marking.renumber_drawing(doc, [r.Id for r in rebars],
+                                               keep=updater is not None and updater.mode == 'update')
+                from nosa_utils import rule_flags
+                rule_flags.stamp(rebars)                                       # T9.15: bars added by a rule
+                t.Commit()
         group = {'pending': [], 'retag': {}, 'hosts': [], 'rebars': [], 'numbers': 0, 'letters': 0,
                  'members': len(batch)}
         numbers = updater.numbers(kind, sheet_numbers) if updater is not None else sheet_numbers
@@ -547,19 +549,19 @@ def build_drawings(doc, groups, re_engine, rebar_detailing, view_plan, sheet_num
     # ... and the bars of the other members drawn (user 2026-10-17): hidden, but for those ending in its members
     if placed:
         import rebar_presentation
-        t = DB.Transaction(doc, u'NOSA — Other members\' bars and section marks')
-        t.Start()
-        for v, sp, _s, own, hosts in placed:
-            if not v.IsValidObject:
-                continue
-            if sp.get('as_plan') or not sp.get('plan'):
-                _hide_viewers(doc, v)
-            else:
-                _hide_viewers(doc, v, keep=view_plan.member_prefix(v.Name))
-            rebar_presentation.foreign_bars(doc, v, own, hosts)
-        doc.Regenerate()
-        _keep_inside(doc, report['sheets'], view_plan)
-        t.Commit()
+        with nosa_tx.guard(DB.Transaction(doc, u'NOSA — Other members\' bars and section marks')) as t:
+            t.Start()
+            for v, sp, _s, own, hosts in placed:
+                if not v.IsValidObject:
+                    continue
+                if sp.get('as_plan') or not sp.get('plan'):
+                    _hide_viewers(doc, v)
+                else:
+                    _hide_viewers(doc, v, keep=view_plan.member_prefix(v.Name))
+                rebar_presentation.foreign_bars(doc, v, own, hosts)
+            doc.Regenerate()
+            _keep_inside(doc, report['sheets'], view_plan)
+            t.Commit()
     if schedules and report['sheets']:
         issue_schedules(doc, report)
     report['review'] = review_drawings(doc, report['sheets'], report['errors'])
@@ -677,15 +679,16 @@ def member_names(doc, report):
     renames = rebar_partitions.names_from_marks(dict((k, list(v)) for k, v in partitions.items()), marks)
     if not renames:
         return 0
-    t = DB.Transaction(doc, u'NOSA — BBS members named by their Marks')
-    t.Start()
-    for old, new in sorted(renames.items()):
-        for rebar in bars[old]:
-            p = rebar.get_Parameter(DB.BuiltInParameter.NUMBER_PARTITION_PARAM)
-            if p is not None and not p.IsReadOnly:
-                p.Set(new)
-        report['errors'].append(u'BBS member {} renamed {}, as the drawings name it.'.format(old, new))
-    t.Commit()
+    from nosa_utils import transactions as nosa_tx
+    with nosa_tx.guard(DB.Transaction(doc, u'NOSA — BBS members named by their Marks')) as t:
+        t.Start()
+        for old, new in sorted(renames.items()):
+            for rebar in bars[old]:
+                p = rebar.get_Parameter(DB.BuiltInParameter.NUMBER_PARTITION_PARAM)
+                if p is not None and not p.IsReadOnly:
+                    p.Set(new)
+            report['errors'].append(u'BBS member {} renamed {}, as the drawings name it.'.format(old, new))
+        t.Commit()
     return len(renames)
 
 
@@ -713,19 +716,22 @@ def assign_marks(doc, hosts, view_plan, report):
             and not mark_of(h)[1].IsReadOnly]
     if not bare:
         return 0
-    t = DB.Transaction(doc, u'NOSA — Marks of unmarked members')
-    t.Start()
-    for h in bare:
-        kind = host_kind(h)
-        if kind == 'foundation' and rebar_presentation._piles_under(doc, h):
-            kind = 'pile_cap'
-        taken = [mark_of(e)[0] for e in DB.FilteredElementCollector(doc).OfCategoryId(h.Category.Id)
-                 .WhereElementIsNotElementType()]
-        mark = view_plan.next_mark(view_plan.MARK_PREFIX.get(kind, u'M'), taken)
-        mark_of(h)[1].Set(mark)
-        report['errors'].append(u'{} {} had no Mark: given {} - check it against the GA drawings.'.format(
-            _TITLES.get(host_kind(h), u'Member'), get_id_value(h.Id), mark))
-    t.Commit()
+    from nosa_utils import transactions as nosa_tx
+    with nosa_tx.guard(DB.Transaction(doc, u'NOSA — Marks of unmarked members')) as t:
+        t.Start()
+        for h in bare:
+            if h.Category is None:
+                continue
+            kind = host_kind(h)
+            if kind == 'foundation' and rebar_presentation._piles_under(doc, h):
+                kind = 'pile_cap'
+            taken = [mark_of(e)[0] for e in DB.FilteredElementCollector(doc).OfCategoryId(h.Category.Id)
+                     .WhereElementIsNotElementType()]
+            mark = view_plan.next_mark(view_plan.MARK_PREFIX.get(kind, u'M'), taken)
+            mark_of(h)[1].Set(mark)
+            report['errors'].append(u'{} {} had no Mark: given {} - check it against the GA drawings.'.format(
+                _TITLES.get(host_kind(h), u'Member'), get_id_value(h.Id), mark))
+        t.Commit()
     return len(bare)
 
 
@@ -1579,12 +1585,12 @@ def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet
     options.SetClearAfterRollback(True)
     options.SetForcedModalHandling(False)
     t.SetFailureHandlingOptions(options)
-    t.Start()
-    created = []
     scales = [spec.get('scale') or view_plan.choose_scale('footing_section' if kind == 'foundation' else spec['kind'],
                                                           spec['size'][0], spec['size'][1]) for spec in specs]
     if kind == 'foundation':
         scales = [max(scales)] * len(scales)      # plan and sections at one scale (user 2026-10-12)
+    t.Start()
+    created = []
     try:
         for spec, scale in zip(specs, scales):
             spec['member'] = label

@@ -66,7 +66,7 @@ def resolve_parameter(element, param_name):
 
 
 def apply_changes(doc, elements_by_number, changes_by_number,
-                   transaction_name='Sheet Export Hub — Apply parameter edits'):
+                   transaction_name=u'NOSA — Sheet Export Hub — Apply parameter edits'):
     """
     Write pending parameter edits in a single transaction.
 

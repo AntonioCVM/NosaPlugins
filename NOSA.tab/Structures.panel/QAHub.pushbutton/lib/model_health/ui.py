@@ -55,8 +55,8 @@ class WarningRow(object):
         self.Index         = idx
         self.Severity      = d.get('severity', u'')
         self.Description   = d.get('description', u'')
-        self.ElementsStr   = u', '.join(str(x) for x in d.get('elements', [])[:5])
-        self.CountElements = len(d.get('elements', []))
+        self.ElementsStr   = d.get('elements_str') or u', '.join(d.get('element_labels', [])[:5])
+        self.CountElements = d.get('count_elements', len(d.get('element_ids', [])))
         self.Action        = d.get('action', u'')
         self.IsIgnored     = d.get('ignored', False)
         self._raw          = d
@@ -473,7 +473,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
     def WT_Run_Click(self, sender, args):
         self.SetLoading(True, u'Collecting warnings...')
         try:
-            self._wt_raw = _wt_logic.get_all_warnings(self.doc)
+            self._wt_raw = _wt_logic.classify_warnings(self.doc)['warnings']
         except Exception as e:
             self.SetLoading(False)
             forms.alert(u'Error: {}'.format(e))
@@ -510,15 +510,20 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not row or not row.Action:
             return
         try:
-            with nosa_tx.guard(DB.Transaction(self.doc, u'NOSA — Auto-fix Warning')) as t:
-                t.Start()
-                _wt_logic.auto_fix(self.doc, row._raw)
-                t.Commit()
-            self._wt_raw = _wt_logic.get_all_warnings(self.doc)
+            ok, msg = _wt_logic.auto_fix_warning(self.doc, row._raw)
+            forms.alert(msg, title=u'NOSA — Auto-fix warning', warn_icon=not ok)
+        except Exception as e:
+            forms.alert(u'Fix failed: {}'.format(e))
+            return
+        if not ok:
+            return
+        try:
+            self._wt_raw = _wt_logic.classify_warnings(self.doc)['warnings']
             self._wt_all_rows = [WarningRow(d, i + 1) for i, d in enumerate(self._wt_raw)]
             self._wt_apply_filter()
         except Exception as e:
-            forms.alert(u'Fix failed: {}'.format(e))
+            log_swallowed(_LOG, u'WT_AutoFix_Click refresh')
+            forms.alert(u'Fix applied, but the warning list could not be refreshed: {}'.format(e))
 
     def WT_Ignore_Click(self, sender, args):
         row = self.WT_GridResults.SelectedItem

@@ -558,7 +558,7 @@ class WaffleSlabBuilder:
             self.output.print_md("Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
 
             self.output.print_md("Creating waffle slab floor with voids...")
-            t1 = nosa_tx.guard(DB.Transaction(self.doc, "NOSA — Waffle main slab"))
+            t1 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Waffle main slab"))
             t1.Start()
             try:
                 self.main_slab = self.create_slab_with_recesses(
@@ -571,13 +571,16 @@ class WaffleSlabBuilder:
                     raise Exception("Failed to create waffle slab floor")
                 t1.Commit()
             except Exception as e:
-                t1.RollBack()
+                if t1.HasStarted() and not t1.HasEnded():
+                    t1.RollBack()
                 self.output.print_md("❌ **Error**: {}".format(str(e)))
                 self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
                 return False
+            finally:
+                t1.Dispose()
 
             self.output.print_md("Creating compression slab ({} mm)...".format(self.topping_thickness))
-            t2 = nosa_tx.guard(DB.Transaction(self.doc, "NOSA — Compression slab"))
+            t2 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Compression slab"))
             t2.Start()
             try:
                 self.topping_slab = self.create_topping_slab(boundary_curves, level, elev_base)
@@ -595,11 +598,14 @@ class WaffleSlabBuilder:
                             "(both created, seam may remain visible): {}".format(str(e)))
                 t2.Commit()
             except Exception as e:
-                t2.RollBack()
+                if t2.HasStarted() and not t2.HasEnded():
+                    t2.RollBack()
                 self.output.print_md("⚠ Compression slab failed (main waffle slab kept): {}".format(str(e)))
             else:
                 if not self.topping_slab:
                     self.output.print_md("⚠ Warning: Compression slab was not created")
+            finally:
+                t2.Dispose()
 
             return True
 
