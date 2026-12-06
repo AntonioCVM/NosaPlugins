@@ -18,7 +18,7 @@ if os.path.join(EXT_ROOT, 'lib') not in sys.path:
 sys.modules.pop('nosa_utils.revit_capabilities', None)
 from nosa_utils import revit_capabilities as rc
 
-if doc.PathName or not (doc.Title == u'Project1' or u'template' in doc.Title):
+if not rc.is_test_model(doc.Title, doc.PathName):
     raise RuntimeError(u'not a test model: ' + doc.Title)
 version = doc.Application.VersionNumber
 flags = rc.api_flags(DB, DBS)
@@ -130,8 +130,9 @@ def p_varying():
     view, r = _a_set_in_a_view()
     if r is None:
         raise RuntimeError(u'no rebar set')
-    r.DistributionType = DBS.DistributionType.VaryingLength
-    return u''
+    used = rc.make_varying_length(DBS, r)
+    doc.Regenerate()
+    return used
 
 
 for name, fn in ((u'presentation_select', p_select), (u'multi_rebar_annotation', p_mra), (u'fabric', p_fabric),
@@ -141,7 +142,7 @@ for name, fn in ((u'presentation_select', p_select), (u'multi_rebar_annotation',
 
 matrix = rc.merge(rc.load_matrix(OUT), version, flags, live)
 with io.open(OUT, 'w', encoding='utf-8', newline='') as f:
-    f.write(json.dumps(matrix, indent=2, ensure_ascii=False) + u'\n')
+    f.write(json.dumps(matrix, indent=2, ensure_ascii=False, sort_keys=True, separators=(",", ": ")) + u'\n')
 for name, _what, _where in rc.CAPABILITIES:
     _log.append(u'{}: api {} live {}'.format(name, flags.get(name), live.get(name)))
 RESULT = u'\n'.join(_log)

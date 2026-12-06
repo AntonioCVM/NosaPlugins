@@ -249,7 +249,7 @@ try:
                             _log.append(u'    {} -> {} {} {}'.format(h.GetHandleType(), c.GetConstraintType() if c else None,
                                                                     target, dist))
                     try:
-                        kind = u'freeform' if r.IsRebarFreeForm() else u'{}'.format(r.DistributionType)
+                        kind = u'freeform' if r.IsRebarFreeForm() else u'{}'.format(getattr(r, 'DistributionType', u'shape-driven'))
                     except Exception:
                         kind = u'?'
                     try:

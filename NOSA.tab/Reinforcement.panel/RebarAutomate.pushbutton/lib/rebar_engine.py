@@ -1257,6 +1257,12 @@ def api_capabilities():
     return _API_CAPABILITIES
 
 
+def make_varying_length(rebar):
+    """Varying lengths on a shape-driven set: Rebar.DistributionType (2024), else the accessor flag (2026)."""
+    from nosa_utils import revit_capabilities
+    return revit_capabilities.make_varying_length(DBS, rebar)
+
+
 def hook_orientation_left():
     """'Left' hook orientation: RebarHookOrientation up to Revit 2026, RebarTerminationOrientation from 2027."""
     enum = getattr(DBS, 'RebarHookOrientation', None) or DBS.RebarTerminationOrientation
@@ -2117,7 +2123,7 @@ class RebarWrapper(object):
                            transaction_name=u'NOSA — Create Varying Rebar Set', tolerance_mm=5.0,
                            end_margin_mm=0.0):
         """
-        ONE shape-driven set with DistributionType = VaryingLength for rows of bars cut by an
+        ONE shape-driven set with varying lengths (make_varying_length) for rows of bars cut by an
         inclined face (user decision 2026-10-05, Revit's own "Varying Rebar Set"): the first
         chain's shape repeated square to its plane, every end constrained to the host face that
         makes each bar meet its wanted ends (curve_chains, first to last row). None, with
@@ -2152,7 +2158,7 @@ class RebarWrapper(object):
                     # bars propagated away from the rows: the other side of the plane
                     rebar.GetShapeDrivenAccessor().SetLayoutAsFixedNumber(
                         count, length_mm / _MM_PER_FT, False, True, True)
-                rebar.DistributionType = DBS.DistributionType.VaryingLength
+                make_varying_length(rebar)
                 self.doc.Regenerate()
                 error = fit_varying_ends(self.doc, rebar, host, wanted)
                 if error > tolerance_mm:
