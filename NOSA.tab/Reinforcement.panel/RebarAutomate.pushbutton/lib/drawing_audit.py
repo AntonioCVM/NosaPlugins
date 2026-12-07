@@ -304,6 +304,11 @@ def _masks(doc, view, f):
     return out
 
 
+def _by_geometry(dim_lines):
+    """Dimension lines in a fixed order, by their segments: their keys hold ids that change on every generation."""
+    return sorted(dim_lines.items(), key=lambda kv: (tuple(round(c, 3) for p in kv[1][0] for c in p), kv[0]))
+
+
 def _spans_member(seg, member, share=0.85):
     """A line (paper mm) running across most of the member's box its way: level across its width, upright its height."""
     if member is None:
@@ -617,8 +622,9 @@ def audit_view(doc, view, sheet_number):
     lines_ = dict([(k, v) for k, v in detail.items() if k in callout] + list(leaders.items()))
     for a, b in aa.crossing_pairs(lines_, same=lambda a, b: a.split(u'-')[0] == b.split(u'-')[0]):
         issue(u'A4', a, u'line', u'crosses {}'.format(b))
+    dims_in_order = _by_geometry(dim_lines)
     for ck in callout:
-        for gk, gseg in dim_lines.items():
+        for gk, gseg in dims_in_order:
             if aa.cross(detail[ck], gseg[0]):
                 issue(u'A4', ck, u'line', u'crosses dimension {}'.format(gk))
                 break
@@ -630,14 +636,17 @@ def audit_view(doc, view, sheet_number):
         far = max(((a, b) for a in pts for b in pts), key=lambda ab: (ab[0][0] - ab[1][0]) ** 2 + (ab[0][1] - ab[1][1]) ** 2)
         whole[did] = far
     for lk, seg in leaders.items():
-        for gk, gseg in dim_lines.items():
-            if aa.cross(seg, gseg[0]):
-                if _spans_member(whole.get(gk.rsplit(u'-', 1)[0], gseg[0]), member):
-                    # an indicator line across the whole member: every calling-up out to that side crosses it
-                    issue(u'A4i', lk, u'leader', u'crosses dimension {} across the whole member'.format(gk))
-                else:
-                    issue(u'A4', lk, u'leader', u'crosses dimension {}'.format(gk))
-                break
+        crossed = [gk for gk, gseg in dims_in_order if aa.cross(seg, gseg[0])]
+        if not crossed:
+            continue
+        # an indicator line across the whole member: every calling-up out to that side crosses it (A4i); a crossing
+        # of any other dimension is the real fault, whichever dimension came first (W1 elevation flipped, 2026-12-07)
+        real = [gk for gk in crossed
+                if not _spans_member(whole.get(gk.rsplit(u'-', 1)[0], dim_lines[gk][0]), member)]
+        if real:
+            issue(u'A4', lk, u'leader', u'crosses dimension {}'.format(real[0]))
+        else:
+            issue(u'A4i', lk, u'leader', u'crosses dimension {} across the whole member'.format(crossed[0]))
     bands = []
     if member is not None:
         outer = dict((k, b) for k, b in labels.items() if label_info[k]['kind'] != u'text')
