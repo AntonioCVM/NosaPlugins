@@ -748,6 +748,8 @@ def _link_loop_edge(DB, p0_mm, p1_mm, bottom_z_ft, top_z_ft):
 
 _LEG_SAMPLE_STEP_MM = 50.0
 _SET_SPACING_SLACK_MM = 0.01
+# |edge . leg| above this: the leg was snapped to X/Y on an oblique edge (_snap_normal_to_cardinal_mm)
+_SKEW_TOLERANCE = 1e-9
 
 
 def mat_rows_mm(xmin_mm, xmax_mm, ymin_mm, ymax_mm, dia_x_mm, dia_y_mm, spacing_mm, footing_mod):
@@ -855,6 +857,13 @@ def _closure_loop_edges(topo, is_hole, loop, raw_loop):
     return edges
 
 
+def _facing(v, ref):
+    """Plan vector v as (x, y, 0.0), flipped if it points away from ref."""
+    if v[0] * ref[0] + v[1] * ref[1] < 0.0:
+        return -v[0], -v[1], 0.0
+    return v[0], v[1], 0.0
+
+
 class _ClosureEdge(object):
     """One loop edge's closure U-bar context, shared by the per-edge helpers below."""
 
@@ -867,6 +876,14 @@ class _ClosureEdge(object):
         self.outer, self.large_holes = outer, large_holes
         self.normal_vec = DB.XYZ(unit_dir[0], unit_dir[1], 0.0)
         self.leg_dir = DB.XYZ(inward_normal[0], inward_normal[1], 0.0)
+        # T11b (2026-12-07): on an oblique edge the leg snapped to X/Y is not square to the edge, so the edge
+        # direction is not the normal of the U-bar's plane and Revit returned None (68 U-bars on curved and
+        # oblique slabs). Each bar then takes the horizontal perpendicular to its leg and a closed link the one
+        # to the edge; a set keeps the edge direction, so ui.py still sends it to a varying set.
+        self.bar_normal, self.link_normal = self.normal_vec, self.leg_dir
+        if abs(unit_dir[0] * inward_normal[0] + unit_dir[1] * inward_normal[1]) > _SKEW_TOLERANCE:
+            self.bar_normal = DB.XYZ(*_facing((-inward_normal[1], inward_normal[0]), unit_dir))
+            self.link_normal = DB.XYZ(*_facing((-unit_dir[1], unit_dir[0]), inward_normal))
 
     def chain_at(self, pos):
         x_mm, y_mm = _round_mm(pos[0]), _round_mm(pos[1])
@@ -961,7 +978,7 @@ class _ClosureEdge(object):
 
     def make_set(self, dists, candidates):
         array_length_mm = abs(dists[-1] - dists[0])
-        materialized = [{'curves': self.chain_at(pos), 'normal': self.normal_vec}
+        materialized = [{'curves': self.chain_at(pos), 'normal': self.bar_normal}
                         for pos in candidates]
         return {
             'curves': materialized[0]['curves'], 'normal': self.normal_vec,
@@ -1007,7 +1024,7 @@ def _mat_row_edge_ubars(edge, mat_rows, is_x_anchor, target_sets, target_bars, d
               u'dropped: their {:.0f}mm leg would leave the material.'.format(
                   p0[0], p0[1], dropped, len(slots), nominal_leg_mm))
     if not kept:
-        target_bars.append({'curves': _link_loop_edge(edge.DB, p0, p1, bz, tz), 'normal': edge.leg_dir,
+        target_bars.append({'curves': _link_loop_edge(edge.DB, p0, p1, bz, tz), 'normal': edge.link_normal,
                             'style': 'StirrupTie', 'is_hole': is_hole})
         return
     try:
@@ -1015,7 +1032,7 @@ def _mat_row_edge_ubars(edge, mat_rows, is_x_anchor, target_sets, target_bars, d
             for run in _uniform_runs([d for d, sd in kept if sd == side]):
                 positions = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d) for d in run]
                 if len(run) == 1:
-                    target_bars.append({'curves': edge.chain_at(positions[0]), 'normal': edge.normal_vec,
+                    target_bars.append({'curves': edge.chain_at(positions[0]), 'normal': edge.bar_normal,
                                         'style': None, 'is_hole': is_hole})
                     continue
                 ubar_set = edge.make_set(run, positions)
@@ -1095,7 +1112,7 @@ def _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges):
         return
     if len(relaxed_positions) == 1:
         target_bars.append({'curves': edge.chain_at(relaxed_positions[0]),
-                             'normal': edge.normal_vec, 'style': None,
+                             'normal': edge.bar_normal, 'style': None,
                              'is_hole': is_hole})
         _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
               u'{:.0f}mm, too short for spaced U-bars (leg {:.0f}mm) '
@@ -1111,7 +1128,7 @@ def _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges):
         edge.outer, edge.large_holes)
     if centred_leg_ok:
         target_bars.append({'curves': edge.chain_at(mid_pos),
-                             'normal': edge.normal_vec, 'style': None,
+                             'normal': edge.bar_normal, 'style': None,
                              'is_hole': is_hole})
         _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
               u'{:.0f}mm, too short for spaced U-bars (leg {:.0f}mm) '
@@ -1138,7 +1155,7 @@ def _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges):
     # rectangle with `leg_dir` as normal creates fine
     # (Shape 31); with `normal_vec` it throws a real
     # NullReferenceException, not just "returned None".
-    target_bars.append({'curves': chain, 'normal': edge.leg_dir, 'style': 'StirrupTie',
+    target_bars.append({'curves': chain, 'normal': edge.link_normal, 'style': 'StirrupTie',
                          'is_hole': is_hole})
     # DIAGNOSTIC (2026-09-02) — surfaces WHY an edge fell
     # back to a single closed link instead of open,
@@ -1179,7 +1196,7 @@ def _spaced_edge_ubars(edge, usable_lo, usable_hi, target_sets, target_bars, deb
     if not leg_tips_ok:
         chain = _link_loop_edge(edge.DB, p0, p1, bz, tz)
         # Same normal fix as the "too short" branch above.
-        target_bars.append({'curves': chain, 'normal': edge.leg_dir, 'style': 'StirrupTie',
+        target_bars.append({'curves': chain, 'normal': edge.link_normal, 'style': 'StirrupTie',
                              'is_hole': is_hole})
         # Same diagnostic purpose as above — this branch
         # means the edge itself is long enough, but at least
@@ -1218,7 +1235,7 @@ def _spaced_edge_ubars(edge, usable_lo, usable_hi, target_sets, target_bars, deb
                 target_sets.append(edge.make_set(hole_dists, hole_positions))
             else:
                 target_bars.append({'curves': edge.chain_at(positions[0]),
-                                     'normal': edge.normal_vec, 'style': None,
+                                     'normal': edge.bar_normal, 'style': None,
                                      'is_hole': is_hole})
     else:
         target_sets.append(edge.make_set(dists_mm, positions))
