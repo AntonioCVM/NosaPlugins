@@ -102,9 +102,9 @@ def _perpendicular(direction):
 def _get_model_extents(doc):
     """Approximate model extents for section depth."""
     try:
+        # iterated lazily: only the first ~500 boxed elements are read, the whole model is not marshalled
         collector = DB.FilteredElementCollector(doc) \
-                      .WhereElementIsNotElementType() \
-                      .ToElements()
+                      .WhereElementIsNotElementType()
         mins, maxs = [], []
         count = 0
         for el in collector:

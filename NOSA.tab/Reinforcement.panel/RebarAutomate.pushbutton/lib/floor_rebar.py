@@ -1457,43 +1457,58 @@ def opening_corner_diagonals_mm(topo, raw_holes, outer, large_holes, cover_mm, b
     return segments, skipped
 
 
+_UNBOUNDED_FT = 1.0e6
+
+
+def _z_band_filter(DB, z_ft, pad_ft=1.0):
+    """Quick BoundingBoxIntersectsFilter for boxes reaching z_ft (+/- pad_ft), unbounded in plan."""
+    return DB.BoundingBoxIntersectsFilter(DB.Outline(
+        DB.XYZ(-_UNBOUNDED_FT, -_UNBOUNDED_FT, z_ft - pad_ft),
+        DB.XYZ(_UNBOUNDED_FT, _UNBOUNDED_FT, z_ft + pad_ft)))
+
+
 def _slab_supports_mm(doc, DB, bounds_mm, bottom_z_ft, tol_mm=50.0, widths=None):
     """
     Walls and beams under the slab along X or Y: (x positions of the supports running along Y,
     y positions of those running along X), mm, merged within 50 mm. widths: two dicts (the supports along
     Y, along X) filled with {position: support width mm}, the widest at a merged position.
     """
+    from System.Collections.Generic import List
     xmin, xmax, ymin, ymax = bounds_mm
     tol_ft = tol_mm / _MM_PER_FT
     along_y, along_x = [], []
-    for cat in (DB.BuiltInCategory.OST_Walls, DB.BuiltInCategory.OST_StructuralFraming):
-        for el in DB.FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType():
-            try:
-                box = el.get_BoundingBox(None)
-                curve = el.Location.Curve
-            except Exception:
-                continue
-            if box is None or not isinstance(curve, DB.Line):
-                continue
-            if not (box.Min.Z < bottom_z_ft - tol_ft and box.Max.Z >= bottom_z_ft - tol_ft):
-                continue
-            p0, p1 = curve.GetEndPoint(0), curve.GetEndPoint(1)
-            x0, x1 = sorted((p0.X * _MM_PER_FT, p1.X * _MM_PER_FT))
-            y0, y1 = sorted((p0.Y * _MM_PER_FT, p1.Y * _MM_PER_FT))
-            if x1 < xmin - tol_mm or x0 > xmax + tol_mm or y1 < ymin - tol_mm or y0 > ymax + tol_mm:
-                continue
-            d = curve.Direction
-            if abs(d.Y) > 0.99:
-                along_y.append((x0 + x1) / 2.0)
-                width = (box.Max.X - box.Min.X) * _MM_PER_FT
-            elif abs(d.X) > 0.99:
-                along_x.append((y0 + y1) / 2.0)
-                width = (box.Max.Y - box.Min.Y) * _MM_PER_FT
-            else:
-                continue
-            if widths is not None:
-                w, at = (widths[0], along_y[-1]) if abs(d.Y) > 0.99 else (widths[1], along_x[-1])
-                w[at] = max(w.get(at, 0.0), width)
+    # one collector for both categories, prefiltered to boxes spanning the support level (the results are sorted
+    # and merged below, so the order the elements come in does not matter)
+    cats = List[DB.BuiltInCategory]([DB.BuiltInCategory.OST_Walls, DB.BuiltInCategory.OST_StructuralFraming])
+    supports = DB.FilteredElementCollector(doc).WherePasses(DB.ElementMulticategoryFilter(cats)) \
+        .WhereElementIsNotElementType().WherePasses(_z_band_filter(DB, bottom_z_ft - tol_ft))
+    for el in supports:
+        try:
+            box = el.get_BoundingBox(None)
+            curve = el.Location.Curve
+        except Exception:
+            continue
+        if box is None or not isinstance(curve, DB.Line):
+            continue
+        if not (box.Min.Z < bottom_z_ft - tol_ft and box.Max.Z >= bottom_z_ft - tol_ft):
+            continue
+        p0, p1 = curve.GetEndPoint(0), curve.GetEndPoint(1)
+        x0, x1 = sorted((p0.X * _MM_PER_FT, p1.X * _MM_PER_FT))
+        y0, y1 = sorted((p0.Y * _MM_PER_FT, p1.Y * _MM_PER_FT))
+        if x1 < xmin - tol_mm or x0 > xmax + tol_mm or y1 < ymin - tol_mm or y0 > ymax + tol_mm:
+            continue
+        d = curve.Direction
+        if abs(d.Y) > 0.99:
+            along_y.append((x0 + x1) / 2.0)
+            width = (box.Max.X - box.Min.X) * _MM_PER_FT
+        elif abs(d.X) > 0.99:
+            along_x.append((y0 + y1) / 2.0)
+            width = (box.Max.Y - box.Min.Y) * _MM_PER_FT
+        else:
+            continue
+        if widths is not None:
+            w, at = (widths[0], along_y[-1]) if abs(d.Y) > 0.99 else (widths[1], along_x[-1])
+            w[at] = max(w.get(at, 0.0), width)
 
     def _merge(values, w):
         out = []
@@ -1522,7 +1537,8 @@ def _slab_columns_mm(doc, DB, bounds_mm, bottom_z_ft, tol_mm=50.0):
     tol_ft = tol_mm / _MM_PER_FT
     out = []
     for col in DB.FilteredElementCollector(doc).OfCategory(
-            DB.BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType():
+            DB.BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType() \
+            .WherePasses(_z_band_filter(DB, bottom_z_ft - tol_ft)):
         box = col.get_BoundingBox(None)
         if box is None or not (box.Min.Z < bottom_z_ft - tol_ft and box.Max.Z >= bottom_z_ft - tol_ft):
             continue
@@ -1920,22 +1936,26 @@ def _governing_side_cover_mm(doc, DB, engine, host, own_mm):
     except Exception:
         return own_mm
     best = own_mm
-    for name in ('OST_Walls', 'OST_StructuralFraming', 'OST_StructuralColumns'):
+    try:
+        # one collector for the three categories: the max below does not depend on the order
+        from System.Collections.Generic import List
+        cats = List[DB.BuiltInCategory]([getattr(DB.BuiltInCategory, name) for name in
+                                         ('OST_Walls', 'OST_StructuralFraming', 'OST_StructuralColumns')])
+        found = DB.FilteredElementCollector(doc).WherePasses(DB.ElementMulticategoryFilter(cats)) \
+            .WhereElementIsNotElementType().WherePasses(near)
+    except Exception:
+        return best
+    for e in found:
+        # at the slab's edge only: a wall or column inside its outline is under it, not at an edge
+        eb = e.get_BoundingBox(None)
+        if eb is None or not (eb.Min.X <= bb.Min.X + pad or eb.Max.X >= bb.Max.X - pad or
+                              eb.Min.Y <= bb.Min.Y + pad or eb.Max.Y >= bb.Max.Y - pad):
+            continue
         try:
-            found = DB.FilteredElementCollector(doc).OfCategory(getattr(DB.BuiltInCategory, name))                 .WhereElementIsNotElementType().WherePasses(near)
+            theirs = engine.get_native_cover_mm(doc, e, u'Exterior', own_mm)
         except Exception:
             continue
-        for e in found:
-            # at the slab's edge only: a wall or column inside its outline is under it, not at an edge
-            eb = e.get_BoundingBox(None)
-            if eb is None or not (eb.Min.X <= bb.Min.X + pad or eb.Max.X >= bb.Max.X - pad or
-                                  eb.Min.Y <= bb.Min.Y + pad or eb.Max.Y >= bb.Max.Y - pad):
-                continue
-            try:
-                theirs = engine.get_native_cover_mm(doc, e, u'Exterior', own_mm)
-            except Exception:
-                continue
-            best = max(best, cover_rules.governing_cover('slab', own_mm, cover_rules.kind_of(e), theirs))
+        best = max(best, cover_rules.governing_cover('slab', own_mm, cover_rules.kind_of(e), theirs))
     return best
 
 

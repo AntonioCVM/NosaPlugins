@@ -920,12 +920,13 @@ def _concrete_near(doc, members, reach_mm=None):
     near = DB.BoundingBoxIntersectsFilter(DB.Outline(
         DB.XYZ(min(b.Min.X for b in boxes) - r, min(b.Min.Y for b in boxes) - r, min(b.Min.Z for b in boxes) - r),
         DB.XYZ(max(b.Max.X for b in boxes) + r, max(b.Max.Y for b in boxes) + r, max(b.Max.Z for b in boxes) + r)))
+    from System.Collections.Generic import List
+    cats = List[DB.BuiltInCategory]([getattr(DB.BuiltInCategory, name) for name in CONCRETE_CATEGORIES])
     out = []
-    for name in CONCRETE_CATEGORIES:
-        for e in DB.FilteredElementCollector(doc).OfCategory(getattr(DB.BuiltInCategory, name)) \
-                .WhereElementIsNotElementType().WherePasses(near):
-            if get_id_value(e.Id) not in own:
-                out.append(e)
+    for e in DB.FilteredElementCollector(doc).WherePasses(DB.ElementMulticategoryFilter(cats)) \
+            .WhereElementIsNotElementType().WherePasses(near):
+        if get_id_value(e.Id) not in own:
+            out.append(e)
     return out
 
 
@@ -1383,7 +1384,7 @@ def _geometry(doc, view, hosts, kind, box, placed, scale):
     lo_x = min([box[0]] + [q[0] for q in placed])
     try:
         # only members this view draws: a coplanar face of the next span would give a dimension the view hides
-        shown = set(get_id_value(i) for i in DB.FilteredElementCollector(doc, view.Id).ToElementIds())
+        shown = _visible_ids(doc, view, list(hosts))
     except Exception:
         shown = None
     faces = [f for h in hosts if shown is None or get_id_value(h.Id) in shown for f in _face_refs(view, h)]

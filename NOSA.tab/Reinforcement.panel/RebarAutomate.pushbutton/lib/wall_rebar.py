@@ -20,6 +20,7 @@ re_engine = None
 curved_wall = None
 
 _MM_PER_FT = 304.8
+_UNBOUNDED_FT = 1.0e6
 
 
 def _ensure_engine():
@@ -203,7 +204,12 @@ def find_slab_on_wall(doc, host, axis, wall_top_z, tol_mm=50.0):
     tol = tol_mm / _MM_PER_FT
     best = None
     try:
-        for floor in DB.FilteredElementCollector(doc).OfClass(DB.Floor):
+        # quick Z-band prefilter, padded past the bbox test below; plan unbounded (other floors' solids may hit)
+        band = tol + 2.0
+        z_band = DB.BoundingBoxIntersectsFilter(DB.Outline(
+            DB.XYZ(-_UNBOUNDED_FT, -_UNBOUNDED_FT, wall_top_z - band),
+            DB.XYZ(_UNBOUNDED_FT, _UNBOUNDED_FT, wall_top_z + band)))
+        for floor in DB.FilteredElementCollector(doc).OfClass(DB.Floor).WherePasses(z_band):
             bbox = floor.get_BoundingBox(None)
             if bbox is None or abs(bbox.Min.Z - wall_top_z) > tol + 1.0:
                 continue

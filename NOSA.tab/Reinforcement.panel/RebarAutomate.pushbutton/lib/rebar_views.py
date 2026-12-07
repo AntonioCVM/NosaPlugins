@@ -611,8 +611,9 @@ def issue_schedules(doc, report):
         report['errors'].extend(made['errors'])
         report['schedule_sheets'] = made['new_sheets']
         renewed = []
+        all_sheets = list(DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet))
         for numbers, hosts, rebars, grade, typical in report.get('notes', []):
-            for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet):
+            for sheet in all_sheets:
                 if sheet.SheetNumber not in numbers:
                     continue
                 for note in DB.FilteredElementCollector(doc, sheet.Id).OfClass(DB.TextNote):
@@ -717,6 +718,7 @@ def assign_marks(doc, hosts, view_plan, report):
     if not bare:
         return 0
     from nosa_utils import transactions as nosa_tx
+    members_by_category = {}
     with nosa_tx.guard(DB.Transaction(doc, u'NOSA — Marks of unmarked members')) as t:
         t.Start()
         for h in bare:
@@ -725,8 +727,12 @@ def assign_marks(doc, hosts, view_plan, report):
             kind = host_kind(h)
             if kind == 'foundation' and rebar_presentation._piles_under(doc, h):
                 kind = 'pile_cap'
-            taken = [mark_of(e)[0] for e in DB.FilteredElementCollector(doc).OfCategoryId(h.Category.Id)
-                     .WhereElementIsNotElementType()]
+            cat_key = get_id_value(h.Category.Id)
+            if cat_key not in members_by_category:
+                members_by_category[cat_key] = list(DB.FilteredElementCollector(doc).OfCategoryId(h.Category.Id)
+                                                    .WhereElementIsNotElementType())
+            # marks read live each time, so the ones given earlier in this loop count as taken
+            taken = [mark_of(e)[0] for e in members_by_category[cat_key]]
             mark = view_plan.next_mark(view_plan.MARK_PREFIX.get(kind, u'M'), taken)
             mark_of(h)[1].Set(mark)
             report['errors'].append(u'{} {} had no Mark: given {} - check it against the GA drawings.'.format(
@@ -1008,10 +1014,10 @@ def _hide_datums(doc, view):
     from Autodesk.Revit import DB  # Lazy import
     from System.Collections.Generic import List
     ids = List[DB.ElementId]()
-    for cls in (DB.Grid, DB.Level):
-        for e in DB.FilteredElementCollector(doc).OfClass(cls):
-            if e.CanBeHidden(view):
-                ids.Add(e.Id)
+    datums = DB.LogicalOrFilter(DB.ElementClassFilter(DB.Grid), DB.ElementClassFilter(DB.Level))
+    for e in DB.FilteredElementCollector(doc).WherePasses(datums):
+        if e.CanBeHidden(view):
+            ids.Add(e.Id)
     if ids.Count:
         try:
             view.HideElements(ids)
@@ -1071,7 +1077,9 @@ def _hide_viewers(doc, view, keep=None):
     ids = List[DB.ElementId]()
     # the marks hidden in one call (building test 2026-10-25: one HideElements per mark, per view, on a 4-storey
     # frame's 246 views)
-    for e in DB.FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType():
+    viewer_cats = List[DB.BuiltInCategory]([DB.BuiltInCategory.OST_Viewers, DB.BuiltInCategory.OST_Views])
+    for e in DB.FilteredElementCollector(doc, view.Id).WherePasses(DB.ElementMulticategoryFilter(viewer_cats)) \
+            .WhereElementIsNotElementType():
         try:
             if e.Category is None or get_id_value(e.Category.Id) not in viewers or e.Id == view.Id \
                     or not e.CanBeHidden(view):
@@ -1191,15 +1199,22 @@ def _rollback_on_error():
     return transactions.FailureCollector()
 
 
-def _column_above(doc, column):
-    """True when another column stands on this one (its base within 100 mm of this top, over its plan)."""
+def _structural_columns(doc):
     from Autodesk.Revit import DB  # Lazy import
+    return list(DB.FilteredElementCollector(doc).OfCategory(DB.BuiltInCategory.OST_StructuralColumns)
+                .WhereElementIsNotElementType())
+
+
+def _column_above(doc, column, columns=None):
+    """True when another column stands on this one (its base within 100 mm of this top, over its plan)."""
     from nosa_utils.revit_helpers import get_id_value
     bb = column.get_BoundingBox(None)
     if bb is None:
         return False
     tol = 100.0 / _FT
-    for c in DB.FilteredElementCollector(doc).OfCategory(DB.BuiltInCategory.OST_StructuralColumns)             .WhereElementIsNotElementType():
+    if columns is None:
+        columns = _structural_columns(doc)
+    for c in columns:
         if get_id_value(c.Id) == get_id_value(column.Id):
             continue
         b = c.get_BoundingBox(None)
@@ -1223,7 +1238,9 @@ def _typical(doc, hosts, rebars):
         if p is not None and p.AsString():
             layers.add(p.AsString())
     piled = any(host_kind(h) == 'foundation' and rebar_presentation._piles_under(doc, h) for h in hosts)
-    flags = [u'column_top'] if any(host_kind(h) == 'column' and not _column_above(doc, h) for h in hosts) else []
+    column_hosts = [h for h in hosts if host_kind(h) == 'column']
+    columns = _structural_columns(doc) if column_hosts else None
+    flags = [u'column_top'] if any(not _column_above(doc, h, columns) for h in column_hosts) else []
     keys = typical_details.needed([host_kind(h) for h in hosts], layers, piled, flags)
     try:
         views = rc_legends.typical_views(doc, keys)

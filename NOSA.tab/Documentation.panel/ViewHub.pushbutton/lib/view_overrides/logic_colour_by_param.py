@@ -94,6 +94,7 @@ def apply_overrides(doc, view, value_map, color_assignments):
         for eid in ids:
             view.SetElementOverrides(eid, ogs_reset)
 
+    solid_fill = []     # looked up once, on first use, instead of one collector per value
     for val_str, ids in value_map.items():
         rgb = color_assignments.get(val_str)
         if rgb is None:
@@ -104,7 +105,9 @@ def apply_overrides(doc, view, value_map, color_assignments):
         try:
             ogs.SetSurfaceForegroundPatternColor(col)
             ogs.SetSurfaceForegroundPatternVisible(True)
-            pat_id = _get_solid_fill_pattern_id(doc)
+            if not solid_fill:
+                solid_fill.append(_get_solid_fill_pattern_id(doc))
+            pat_id = solid_fill[0]
             if pat_id:
                 ogs.SetSurfaceForegroundPatternId(pat_id)
         except Exception:

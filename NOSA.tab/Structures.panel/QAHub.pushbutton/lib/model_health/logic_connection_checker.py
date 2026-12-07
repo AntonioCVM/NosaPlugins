@@ -167,6 +167,14 @@ def _bic_for_cat(cat_label):
 def run_custom_rules(doc, rules):
     """Evaluate each custom rule against the model and return issue list."""
     issues = []
+    by_bic = {}
+
+    def _collect_once(b):
+        # rules only read the model, so each category is collected once per run
+        if b not in by_bic:
+            by_bic[b] = _collect(doc, b)
+        return by_bic[b]
+
     for rule in rules:
         param_name = rule.get('param', '').strip()
         op         = rule.get('condition', 'is_empty')
@@ -180,13 +188,13 @@ def run_custom_rules(doc, rules):
 
         bic = _bic_for_cat(cat_label)
         if bic:
-            all_els = _collect(doc, bic)
+            all_els = _collect_once(bic)
         else:
             all_els = []
             for b in [DB.BuiltInCategory.OST_StructuralColumns,
                       DB.BuiltInCategory.OST_StructuralFraming,
                       DB.BuiltInCategory.OST_StructuralFoundation]:
-                all_els += _collect(doc, b)
+                all_els += _collect_once(b)
 
         for el in all_els:
             try:
