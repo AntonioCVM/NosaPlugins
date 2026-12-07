@@ -112,129 +112,13 @@ class ExportManager:
                         logger.info("Export cancelled by the user")
                         return False, "Export cancelled"
                     
-                    try:
-                        element_name = element.Name if self.is_views else (element.SheetNumber if hasattr(element, 'SheetNumber') else str(element.Id))
-                        
-                        if progress_callback:
-                            title = "{} [{}]".format(element_name, element.Name) if hasattr(element, 'SheetNumber') else element_name
-                            progress_callback("\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-                            progress_callback("PROCESSING {}/{} : **{}**".format(global_idx + 1, total_elements, title))
-                    
-                        debug_print("  - Processing: **{}**".format(element_name))
-                    
-                        filename = self.naming_builder.build_filename(element, self.project_params, is_view=self.is_views)
-                        # debug_print("    - Generated Filename: `{}`".format(filename))
-                        
-                        element_success = True
-                        
-                        # Exportar PDF si está seleccionado
-                        do_pdf = self.export_formats.get('pdf', False)
-                        debug_print("    - Export PDF selected: **{}**".format(do_pdf))
-                        
-                        if do_pdf:
-                            if self.is_views:
-                                if self.export_view_pdf(element, filename):
-                                    self.results['by_format']['pdf'] += 1
-                                    self.pdf_files.append(os.path.join(self.output_folder, filename + '.pdf'))
-                                    debug_print("    - PDF Export: **SUCCESS**")
-                                else:
-                                    element_success = False
-                                    debug_print("    - PDF Export: **FAILED**")
-                            else:
-                                if self.export_sheet_pdf(element, filename):
-                                    self.results['by_format']['pdf'] += 1
-                                    self.pdf_files.append(os.path.join(self.output_folder, filename + '.pdf'))
-                                    debug_print("    - PDF Export: **SUCCESS**")
-                                else:
-                                    element_success = False
-                                    debug_print("    - PDF Export: **FAILED**")
-                        
-                        # Exportar DWG si está seleccionado
-                        do_dwg = self.export_formats.get('dwg', False)
-                        debug_print("    - Export DWG selected: **{}**".format(do_dwg))
-                        
-                        if do_dwg:
-                            if self.is_views:
-                                if self.export_view_dwg(element, filename):
-                                    self.results['by_format']['dwg'] += 1
-                                    self.dwg_files.append(os.path.join(self.output_folder, filename + '.dwg'))
-                                    debug_print("    - DWG Export: **SUCCESS**")
-                                else:
-                                    element_success = False
-                                    debug_print("    - DWG Export: **FAILED**")
-                            else:
-                                if self.export_sheet_dwg(element, filename):
-                                    self.results['by_format']['dwg'] += 1
-                                    self.dwg_files.append(os.path.join(self.output_folder, filename + '.dwg'))
-                                    debug_print("    - DWG Export: **SUCCESS**")
-                                else:
-                                    element_success = False
-                                    debug_print("    - DWG Export: **FAILED**")
-                            
-                        # Exportar DXF si está seleccionado (independiente de DWG)
-                        do_dxf = self.export_formats.get('dxf', False)
-                        debug_print("    - Export DXF selected: **{}**".format(do_dxf))
-                        if do_dxf:
-                            if self.is_views:
-                                if self.export_view_dxf(element, filename):
-                                    self.results['by_format']['dxf'] += 1
-                                else:
-                                    element_success = False
-                            else:
-                                if self.export_sheet_dxf(element, filename):
-                                    self.results['by_format']['dxf'] += 1
-                                else:
-                                    element_success = False
-                        
-                        if element_success:
-                            self.results['success'] += 1
-                        else:
-                            self.results['failed'] += 1
-                        
-                        # Permitir que la UI se actualice periódicamente (Windows Forms)
-                        # We use System.Windows.Forms.Application.DoEvents() usually
-                        try:
-                            import System.Windows.Forms
-                            System.Windows.Forms.Application.DoEvents()
-                        except Exception:  # nosa-lint: disable=NOSA006 - UI message pump during export, called per sheet; failure is harmless
-                            pass
-                        
-                        # Limpieza de memoria cada 10 elementos
-                        if (global_idx + 1) % 10 == 0:
-                            import gc
-                            gc.collect()
-                    
-                    except Exception as e:
-                        element_name = element.Name if self.is_views else (element.SheetNumber if hasattr(element, 'SheetNumber') else str(element.Id))
-                        if progress_callback:
-                            progress_callback("✗ Error in {}: {}".format(element_name, str(e)))
-                        self.results['failed'] += 1
-                        logger.error("Error exporting element {}".format(element_name), e)
-                
+                    self._export_element(element, global_idx, total_elements, progress_callback)
+
                 # Limpieza de memoria después de cada lote
                 import gc
                 gc.collect()
-            
-            # Combine PDF — one merged file covering the whole selection.
-            # Additive: runs regardless of whether individual per-sheet
-            # PDFs were also produced above, since they're independent
-            # checkboxes in the UI.
-            if self.export_formats.get('pdf_combine'):
-                if progress_callback:
-                    progress_callback("\nGenerating combined PDF ({} elements, this can take a "
-                                       "while for large selections)...".format(len(self.elements)))
-                combined_ok = self.export_combined_pdf(progress_callback)
-                if progress_callback:
-                    progress_callback("Combined PDF: {}".format("SUCCESS" if combined_ok else "FAILED"))
-                self.results['combined_pdf'] = combined_ok
-                if combined_ok and self.export_formats.get('pdf_delete_individual'):
-                    self._delete_loose(self.pdf_files, self.combined_pdf_path, 'PDF', progress_callback)
 
-            if self.export_formats.get('dwg') and self.export_formats.get('dwg_zip'):
-                zip_path = self.export_dwg_zip(progress_callback)
-                self.results['dwg_zip'] = bool(zip_path)
-                if zip_path and self.export_formats.get('dwg_delete_individual'):
-                    self._delete_loose(self.dwg_files, zip_path, 'DWG', progress_callback)
+            self._finish_combined_outputs(progress_callback)
 
             self.results['elapsed_time'] = time.time() - start_time
 
@@ -242,6 +126,151 @@ class ExportManager:
 
         except Exception as e:
             return False, "Error: {}".format(str(e))
+
+    def _export_element(self, element, global_idx, total_elements, progress_callback):
+        """Exports one element in every selected format and updates the counters."""
+        try:
+            element_name = element.Name if self.is_views else (element.SheetNumber if hasattr(element, 'SheetNumber') else str(element.Id))
+
+            if progress_callback:
+                title = "{} [{}]".format(element_name, element.Name) if hasattr(element, 'SheetNumber') else element_name
+                progress_callback("\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+                progress_callback("PROCESSING {}/{} : **{}**".format(global_idx + 1, total_elements, title))
+
+            debug_print("  - Processing: **{}**".format(element_name))
+
+            filename = self.naming_builder.build_filename(element, self.project_params, is_view=self.is_views)
+            # debug_print("    - Generated Filename: `{}`".format(filename))
+
+            element_success = True
+
+            # Exportar PDF si está seleccionado
+            if not self._export_pdf_format(element, filename):
+                element_success = False
+
+            # Exportar DWG si está seleccionado
+            if not self._export_dwg_format(element, filename):
+                element_success = False
+
+            # Exportar DXF si está seleccionado (independiente de DWG)
+            if not self._export_dxf_format(element, filename):
+                element_success = False
+
+            if element_success:
+                self.results['success'] += 1
+            else:
+                self.results['failed'] += 1
+
+            # Permitir que la UI se actualice periódicamente (Windows Forms)
+            # We use System.Windows.Forms.Application.DoEvents() usually
+            try:
+                import System.Windows.Forms
+                System.Windows.Forms.Application.DoEvents()
+            except Exception:  # nosa-lint: disable=NOSA006 - UI message pump during export, called per sheet; failure is harmless
+                pass
+
+            # Limpieza de memoria cada 10 elementos
+            if (global_idx + 1) % 10 == 0:
+                import gc
+                gc.collect()
+
+        except Exception as e:
+            element_name = element.Name if self.is_views else (element.SheetNumber if hasattr(element, 'SheetNumber') else str(element.Id))
+            if progress_callback:
+                progress_callback("✗ Error in {}: {}".format(element_name, str(e)))
+            self.results['failed'] += 1
+            logger.error("Error exporting element {}".format(element_name), e)
+
+    def _export_pdf_format(self, element, filename):
+        """Exports the element to PDF when selected; returns False only on failure."""
+        element_success = True
+        do_pdf = self.export_formats.get('pdf', False)
+        debug_print("    - Export PDF selected: **{}**".format(do_pdf))
+
+        if do_pdf:
+            if self.is_views:
+                if self.export_view_pdf(element, filename):
+                    self.results['by_format']['pdf'] += 1
+                    self.pdf_files.append(os.path.join(self.output_folder, filename + '.pdf'))
+                    debug_print("    - PDF Export: **SUCCESS**")
+                else:
+                    element_success = False
+                    debug_print("    - PDF Export: **FAILED**")
+            else:
+                if self.export_sheet_pdf(element, filename):
+                    self.results['by_format']['pdf'] += 1
+                    self.pdf_files.append(os.path.join(self.output_folder, filename + '.pdf'))
+                    debug_print("    - PDF Export: **SUCCESS**")
+                else:
+                    element_success = False
+                    debug_print("    - PDF Export: **FAILED**")
+        return element_success
+
+    def _export_dwg_format(self, element, filename):
+        """Exports the element to DWG when selected; returns False only on failure."""
+        element_success = True
+        do_dwg = self.export_formats.get('dwg', False)
+        debug_print("    - Export DWG selected: **{}**".format(do_dwg))
+
+        if do_dwg:
+            if self.is_views:
+                if self.export_view_dwg(element, filename):
+                    self.results['by_format']['dwg'] += 1
+                    self.dwg_files.append(os.path.join(self.output_folder, filename + '.dwg'))
+                    debug_print("    - DWG Export: **SUCCESS**")
+                else:
+                    element_success = False
+                    debug_print("    - DWG Export: **FAILED**")
+            else:
+                if self.export_sheet_dwg(element, filename):
+                    self.results['by_format']['dwg'] += 1
+                    self.dwg_files.append(os.path.join(self.output_folder, filename + '.dwg'))
+                    debug_print("    - DWG Export: **SUCCESS**")
+                else:
+                    element_success = False
+                    debug_print("    - DWG Export: **FAILED**")
+        return element_success
+
+    def _export_dxf_format(self, element, filename):
+        """Exports the element to DXF when selected; returns False only on failure."""
+        element_success = True
+        do_dxf = self.export_formats.get('dxf', False)
+        debug_print("    - Export DXF selected: **{}**".format(do_dxf))
+        if do_dxf:
+            if self.is_views:
+                if self.export_view_dxf(element, filename):
+                    self.results['by_format']['dxf'] += 1
+                else:
+                    element_success = False
+            else:
+                if self.export_sheet_dxf(element, filename):
+                    self.results['by_format']['dxf'] += 1
+                else:
+                    element_success = False
+        return element_success
+
+    def _finish_combined_outputs(self, progress_callback):
+        """Builds the combined PDF and the DWG zip when requested."""
+        # Combine PDF — one merged file covering the whole selection.
+        # Additive: runs regardless of whether individual per-sheet
+        # PDFs were also produced above, since they're independent
+        # checkboxes in the UI.
+        if self.export_formats.get('pdf_combine'):
+            if progress_callback:
+                progress_callback("\nGenerating combined PDF ({} elements, this can take a "
+                                   "while for large selections)...".format(len(self.elements)))
+            combined_ok = self.export_combined_pdf(progress_callback)
+            if progress_callback:
+                progress_callback("Combined PDF: {}".format("SUCCESS" if combined_ok else "FAILED"))
+            self.results['combined_pdf'] = combined_ok
+            if combined_ok and self.export_formats.get('pdf_delete_individual'):
+                self._delete_loose(self.pdf_files, self.combined_pdf_path, 'PDF', progress_callback)
+
+        if self.export_formats.get('dwg') and self.export_formats.get('dwg_zip'):
+            zip_path = self.export_dwg_zip(progress_callback)
+            self.results['dwg_zip'] = bool(zip_path)
+            if zip_path and self.export_formats.get('dwg_delete_individual'):
+                self._delete_loose(self.dwg_files, zip_path, 'DWG', progress_callback)
 
     def export_combined_pdf(self, progress_callback=None):
         """
