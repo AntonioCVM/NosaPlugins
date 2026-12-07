@@ -18,6 +18,7 @@ if _EXT_LIB not in sys.path:
 _FT = 304.8
 _LEVEL_TOL_MM = 5.0
 _TOUCH_TOL_MM = 100.0
+_PRECAST_WORDS = (u'precast', u'prefabric', u'préfabriqu', u'fertigteil')
 
 
 class Frame(object):
@@ -44,10 +45,27 @@ class Frame(object):
         return DB.XYZ(self.u.X * ds + self.v.X * dv, self.u.Y * ds + self.v.Y * dv, dz).Normalize()
 
 
+def is_precast_family_name(name):
+    """True when a (localised) stair system family name denotes a precast stair."""
+    if not name:
+        return False
+    lowered = name.lower()
+    return any(word in lowered for word in _PRECAST_WORDS)
+
+
+def is_precast(stairs):
+    """True when the stair's type belongs to a precast system family."""
+    try:
+        from nosa_utils.revit_helpers import get_element_family_name  # Lazy import (Revit API)
+        return is_precast_family_name(get_element_family_name(stairs))
+    except Exception:
+        return False
+
+
 def is_cast_in_place(stairs):
     from Autodesk.Revit.DB.Structure import RebarHostData
     try:
-        return RebarHostData.IsValidHost(stairs)
+        return RebarHostData.IsValidHost(stairs) and not is_precast(stairs)
     except Exception:
         return False
 

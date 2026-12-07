@@ -180,7 +180,7 @@ class _ReinforcementEventHandler(IExternalEventHandler):
         return sel_filter, prompt
 
     @staticmethod
-    def _pick_valid_hosts(window, uidoc, sel_filter, prompt):
+    def _pick_valid_hosts(window, uidoc, sel_filter, prompt, mode):
         """Picked elements that can host rebar; None when Execute must stop."""
         try:
             refs = uidoc.Selection.PickObjects(ObjectType.Element, sel_filter, prompt)
@@ -192,11 +192,14 @@ class _ReinforcementEventHandler(IExternalEventHandler):
         elements = [uidoc.Document.GetElement(r.ElementId) for r in refs]
         invalid = [e for e in elements if not _is_valid_rebar_host(e)]
         if invalid:
-            forms.alert(u'{} selected element(s) cannot host rebar and were skipped: {}. '
-                        u'Revit only accepts structural concrete hosts — for a floor or '
-                        u'foundation slab, tick "Structural" and give it a concrete '
-                        u'structural layer.'.format(
-                            len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)))
+            if mode == 'stairs':
+                advice = u'Revit only accepts cast-in-place concrete stairs — assembled stairs cannot host rebar.'
+            else:
+                advice = (u'Revit only accepts structural concrete hosts — for a floor or '
+                          u'foundation slab, tick "Structural" and give it a concrete '
+                          u'structural layer.')
+            forms.alert(u'{} selected element(s) cannot host rebar and were skipped: {}. '.format(
+                len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)) + advice)
             elements = [e for e in elements if e not in invalid]
         if elements and not window._ensure_shared_params():
             return None
@@ -287,6 +290,14 @@ class _ReinforcementEventHandler(IExternalEventHandler):
     @staticmethod
     def _generate_stairs(window, elements, values):
         """Stair mode: run the batch and show its result."""
+        precast = [e for e in elements if stair_host.is_precast(e)]
+        if precast:
+            elements = [e for e in elements if e not in precast]
+            forms.alert(u'{} precast stair(s) skipped: {}. Precast stairs are made off site; only '
+                        u'cast-in-place stairs are reinforced here.'.format(
+                            len(precast), u', '.join(str(get_id_value(e.Id)) for e in precast)))
+            if not elements:
+                return
         if not elements:
             forms.alert(u'No cast-in-place Stairs selected. Assembled and precast stairs '
                         u'cannot host rebar.')
@@ -369,7 +380,7 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                 return
             sel_filter, prompt = self._selection_filter_and_prompt(mode)
 
-            elements = self._pick_valid_hosts(window, uidoc, sel_filter, prompt)
+            elements = self._pick_valid_hosts(window, uidoc, sel_filter, prompt, mode)
             if elements is None:
                 return
 
