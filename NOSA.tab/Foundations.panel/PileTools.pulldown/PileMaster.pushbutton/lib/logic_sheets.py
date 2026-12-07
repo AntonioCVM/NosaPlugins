@@ -77,7 +77,6 @@ class SheetLogic:
                                  if not idef.VariesAcrossGroups:
                                      idef.SetAllowVaryBetweenGroups(self.doc, True)
                          except Exception as e:
-                             # print("Could not set vary by group for {}: {}".format(pname, e))
                              log_swallowed(_LOG, u'SheetLogic.update_visibility')
         
         updated_count = 0

@@ -15,7 +15,6 @@ import re
 from collections import defaultdict
 
 from Autodesk.Revit import DB
-from pyrevit import revit
 
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.telemetry import log_swallowed

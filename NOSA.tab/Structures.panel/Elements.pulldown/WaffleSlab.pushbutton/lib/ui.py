@@ -7,7 +7,7 @@ import System.Windows.Media as SWM
 import System.Windows.Shapes as SWS
 import System.Windows.Controls as SWC
 from System.Windows.Media import SolidColorBrush, Color
-from pyrevit import forms, revit
+from pyrevit import forms
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'waffleslab'
 

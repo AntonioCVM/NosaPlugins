@@ -6,7 +6,7 @@ import sys
 from Autodesk.Revit.UI.Selection import ObjectType
 from Autodesk.Revit.UI import IExternalEventHandler, ExternalEvent
 from Autodesk.Revit.Exceptions import OperationCanceledException
-from pyrevit import forms, revit
+from pyrevit import forms
 
 import System.Windows
 from System.Windows.Controls import Canvas as WPFCanvas

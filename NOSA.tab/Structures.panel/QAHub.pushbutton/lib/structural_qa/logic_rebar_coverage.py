@@ -33,7 +33,8 @@ def _collect(doc, bic):
 
 
 def _level_name(doc, el):
-    return level_name(doc, el, ('FAMILY_LEVEL_PARAM',), use_level_id=True, default='No Level',
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'INSTANCE_REFERENCE_LEVEL_PARAM'),
+                      use_level_id=True, default='No Level',
                       log_key=_LOG, log_where=u'_level_name')
 
 

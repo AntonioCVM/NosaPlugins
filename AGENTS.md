@@ -35,9 +35,19 @@ from Autodesk.Revit import DB
 from pyrevit import DB
 ```
 
-`forms`, `revit`, `script` still come from pyrevit — they're only used inside
-functions/methods (not at module level), so they don't trigger the init chain
-at import time when a button is clicked.
+**Where `forms`, `revit` and `script` may be imported from pyrevit:**
+- **At module level** only in a button's `script.py` and in that button's own WPF
+  modules (`lib/ui.py`, `lib/*/ui.py`, dialog modules). They load after the button
+  is clicked, when pyRevit has already imported the `pyrevit` package.
+- **Inside the function that uses them** everywhere else: `logic*.py`,
+  `lib/nosa_utils/*`, and above all the startup/event path (`startup.py`,
+  `hooks/*`, DMU modules `logic_dmu.py` / `*_dmu.py` and everything they import,
+  including lazy imports inside `IUpdater.Execute`). That code runs with no button
+  command active; a module-level pyrevit import there is what can hit the
+  `pyRevit_config.ini` lock (`IOError: [Errno 32]`) with two Revit sessions open.
+- Exception: `nosa_utils/base_window.py` imports `pyrevit.forms.WPFWindow` at
+  module level for its base class, so it must never be imported from the startup path.
+- Never leave an unused pyrevit import.
 
 ### IronPython 2.7 / CPython 3 compatibility
 

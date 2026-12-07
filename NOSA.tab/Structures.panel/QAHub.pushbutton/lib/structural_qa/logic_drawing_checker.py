@@ -7,7 +7,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.collectors import has_view_template, placed_view_ids
-from nosa_utils.revit_helpers import element_id_from_int, get_id_value
+from nosa_utils.revit_helpers import element_id_from_int, get_id_value, level_id_of
 _LOG = u'StructuralQA/drawing_checker'
 
 def _struct_cats():
@@ -57,7 +57,8 @@ def check_elements_without_level(doc):
     for el in _collect_structural_elements(doc):
         try:
             lvl_id = el.LevelId
-            if lvl_id is None or lvl_id == DB.ElementId.InvalidElementId:
+            # Beams carry their level in INSTANCE_REFERENCE_LEVEL_PARAM, not LevelId
+            if (lvl_id is None or lvl_id == DB.ElementId.InvalidElementId) and level_id_of(el) is None:
                 name = getattr(el, 'Name', None) or u'id:{}'.format(el.Id)
                 issues.append(name)
         except Exception:

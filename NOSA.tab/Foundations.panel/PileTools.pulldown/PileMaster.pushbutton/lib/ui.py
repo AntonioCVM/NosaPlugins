@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 from Autodesk.Revit import DB
-from pyrevit import forms, revit, script
+from pyrevit import forms, revit
 import sys
 import os
 import System

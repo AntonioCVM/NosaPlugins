@@ -64,7 +64,8 @@ def _stub_revit():
     db = types.ModuleType('Autodesk.Revit.DB')
     db.BuiltInParameter = types.SimpleNamespace(
         FAMILY_LEVEL_PARAM='FAMILY_LEVEL_PARAM', LEVEL_PARAM='LEVEL_PARAM',
-        SCHEDULE_LEVEL_PARAM='SCHEDULE_LEVEL_PARAM')
+        SCHEDULE_LEVEL_PARAM='SCHEDULE_LEVEL_PARAM',
+        INSTANCE_REFERENCE_LEVEL_PARAM='INSTANCE_REFERENCE_LEVEL_PARAM')
     revit = types.ModuleType('Autodesk.Revit')
     revit.DB = db
     root = types.ModuleType('Autodesk')
@@ -127,6 +128,14 @@ class LevelNameTests(unittest.TestCase):
         el = _El({'FAMILY_LEVEL_PARAM': _Param(_Id(20))}, level_id=_Id(-1))
         self.assertEqual(level_name(self.doc, el, ('FAMILY_LEVEL_PARAM',), use_level_id=True),
                          u'Level 2')
+
+    def test_falls_through_to_the_last_bip(self):
+        el = _El({'FAMILY_LEVEL_PARAM': _Param(_Id(-1)),
+                  'LEVEL_PARAM': _Param(_Id(10), has_value=False),
+                  'INSTANCE_REFERENCE_LEVEL_PARAM': _Param(_Id(20))}, level_id=_Id(-1))
+        self.assertEqual(level_name(self.doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM',
+                                                   'INSTANCE_REFERENCE_LEVEL_PARAM'),
+                                    use_level_id=True, default=u'—'), u'Level 2')
 
     def test_missing_level_id_returns_default(self):
         self.assertEqual(level_name(self.doc, _El(), use_level_id=True, default='No Level'),

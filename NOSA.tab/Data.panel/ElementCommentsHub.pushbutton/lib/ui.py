@@ -4,7 +4,7 @@ import sys
 
 import System
 from Autodesk.Revit import DB
-from pyrevit import forms, revit
+from pyrevit import forms
 from System.Collections.ObjectModel import ObservableCollection
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'elementcommentshub'

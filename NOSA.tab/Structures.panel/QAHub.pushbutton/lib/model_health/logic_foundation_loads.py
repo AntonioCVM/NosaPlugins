@@ -23,7 +23,8 @@ def _param_str(el, bip):
     return ''
 
 def _level_name(doc, el):
-    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'WALL_BASE_CONSTRAINT'),
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'WALL_BASE_CONSTRAINT',
+                                'INSTANCE_REFERENCE_LEVEL_PARAM'),
                       default='—', log_key=_LOG, log_where=u'_level_name')
 
 def _xyz_str(pt):

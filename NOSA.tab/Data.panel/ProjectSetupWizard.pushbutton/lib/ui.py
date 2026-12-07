@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import os, sys
 import System.Windows
-from pyrevit import forms, revit
+from pyrevit import forms
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'projectsetupwizard'
 

@@ -19,11 +19,11 @@ from nosa_utils import unit_conversion as _uc10
 from nosa_utils.revit_helpers import element_name
 
 from Autodesk.Revit import DB
-from pyrevit import forms
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 
 def _get_offset_ft():
+    from pyrevit import forms
     try:
         val = forms.ask_for_string(
             prompt=u'Section box offset (mm):',
@@ -68,6 +68,7 @@ def create_section_box(doc, uidoc):
     user-supplied offset, and activate that view. Ported unchanged from
     SectionBoxer.pushbutton/script.py.
     """
+    from pyrevit import forms
     sel_ids = list(uidoc.Selection.GetElementIds())
     if not sel_ids:
         forms.alert(u'Select elements first, then run Section Boxer.', title=u'Section Boxer')

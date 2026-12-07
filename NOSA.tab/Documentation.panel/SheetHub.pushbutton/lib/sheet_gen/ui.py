@@ -4,7 +4,7 @@ import System.Windows
 from System.Collections.ObjectModel import ObservableCollection
 from System.Windows.Controls import DataGridTextColumn
 from System.Windows.Data import Binding
-from pyrevit import forms, revit
+from pyrevit import forms
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'sheetgen'
 

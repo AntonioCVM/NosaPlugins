@@ -58,7 +58,8 @@ def _mark(el):
 
 
 def _level_name(el, doc):
-    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'SCHEDULE_LEVEL_PARAM'),
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'SCHEDULE_LEVEL_PARAM',
+                                'INSTANCE_REFERENCE_LEVEL_PARAM'),
                       default='', log_key=_LOG, log_where=u'_level_name')
 
 

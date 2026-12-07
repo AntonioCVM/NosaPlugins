@@ -7,9 +7,22 @@ from collections import defaultdict, OrderedDict
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.pilecap_utils import ungroup_targets as _ungroup_targets
 from nosa_utils.pilecap_utils import regroup_restore as _regroup_restore
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_swallowed, log_info
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'pilemaster'
+
+
+def _link(output, el):
+    """Clickable element id for the output window; plain id if linkify is unavailable."""
+    # Called from error handlers: an invalid/deleted element must not stop the run
+    try:
+        return output.linkify(el.Id)
+    except Exception:
+        log_swallowed(_LOG, u'_link')
+        try:
+            return u'{}'.format(get_id_value(el.Id))
+        except Exception:
+            return u'?'
 
 
 class NumberingLogic:
@@ -243,21 +256,25 @@ class NumberingLogic:
         count = 0
         piles_count = 0
         caps_count = 0
-        
+        skipped_count = 0
+        failed_count = 0
+        considered_count = 0
+        classify_failed = 0
+        pile_start = None
+        pile_end = None
+
         # Keywords for classification
         cap_keywords = ["cap", "slab", "raft", "foundation", "enc", "zapat"]
-        
+
         # 1. Flatten all elements
         all_elements = []
         for elems in grouped_elements.values():
             all_elements.extend(elems)
-        
-        output.print_md("---")
-        output.print_md("## apply_numbering - DEBUG")
-        output.print_md("- Total elements to process: **{}**".format(len(all_elements)))
-        output.print_md("- Modes: **{}**".format(modes))
-        output.print_md("- Config Map keys: **{}**".format(list(config_map.keys())))
-        
+
+        output.print_md(u'---')
+        output.print_md(u'## Pile numbering')
+        output.print_md(u'- Elements in scope: **{}**'.format(len(all_elements)))
+
         # 2. Build a cache: element -> (fam_name, is_pile, is_cap)
         element_info = {}
         for el in all_elements:
@@ -300,11 +317,12 @@ class NumberingLogic:
                 element_info[eid_val] = (fam_name, is_pile, is_cap, el)
                 
             except Exception as e:
-                output.print_md("- ERROR processing element: {}".format(e))
+                failed_count += 1
+                classify_failed += 1
+                output.print_md(u'- **ERROR** element {}: could not be classified ({})'.format(
+                    _link(output, el), e))
                 continue
-        
-        output.print_md("- Elements classified: **{}**".format(len(element_info)))
-        
+
         # 3. Group elements by (fam_name, is_pile/is_cap) for numbering
         # Piles: sequential per prefix
         # Caps: grouped by family + dimensions (simplified: same family = same number for all)
@@ -325,10 +343,8 @@ class NumberingLogic:
                 for el_id, (fam_name, is_pile, is_cap, el) in element_info.items():
                     if is_pile:
                         all_piles.append((fam_name, el))
-                
-                output.print_md("### Piles - Global Sequential Numbering:")
-                output.print_md("- Total piles to process: **{}**".format(len(all_piles)))
-                
+                considered_count += len(all_piles)
+
                 # If only_empty mode, find the highest existing number across ALL piles
                 global_counter = 1
                 if only_empty and all_piles:
@@ -344,29 +360,28 @@ class NumberingLogic:
                                     max_existing = num
                     
                     global_counter = max_existing + 1
-                    output.print_md("- Only Empty mode: Starting from **{}** (highest existing: {})".format(global_counter, max_existing))
-                
+                    output.print_md(u'- Only empty marks: pile numbering starts at **{}** '
+                                    u'(highest existing number: {})'.format(global_counter, max_existing))
+                pile_start = global_counter
+
                 # Group by family and sort each group spatially
                 piles_by_family = defaultdict(list)
                 for fam_name, el in all_piles:
                     piles_by_family[fam_name].append(el)
-                
-                for fam, els in sorted(piles_by_family.items()):
-                    output.print_md("- `{}`: {} elements".format(fam, len(els)))
-                
+
                 # Process families in sorted order, using GLOBAL counter
                 for fam_name in sorted(piles_by_family.keys()):
                     elements_list = piles_by_family[fam_name]
-                    
+
                     # Get config for this family
                     cfg = config_map.get(fam_name)
                     if cfg is None:
-                        output.print_md("  - **WARNING**: No config for family `{}`, using default P-".format(fam_name))
+                        output.print_md(u'- **WARNING**: no prefix set for pile family `{}`; '
+                                        u'using the default P-'.format(fam_name))
                         prefix, suffix = "P-", ""
                     else:
                         prefix, suffix = cfg
-                        output.print_md("  - Config for `{}`: Prefix=`{}`, Suffix=`{}`".format(fam_name, prefix, suffix))
-                    
+
                     # Sort spatially (top-left to bottom-right)
                     sorted_elems = self.sort_spatially(elements_list)
                     
@@ -377,19 +392,24 @@ class NumberingLogic:
                             if only_empty:
                                 current = p_mark.AsString()
                                 if current and current.strip():
+                                    skipped_count += 1
                                     continue  # Skip - already has value
-                            
+
                             # Create the numbering value using GLOBAL counter
                             val = "{}{:02d}{}".format(prefix, global_counter, suffix)
-                            
+
                             try:
                                 p_mark.Set(val)
                                 count += 1
                                 piles_count += 1
                                 global_counter += 1  # Increment global counter
                             except Exception as e:
-                                output.print_md("    - ERROR setting Mark: {}".format(e))
-                        
+                                failed_count += 1
+                                output.print_md(u'- **ERROR** pile {}: could not set Mark ({})'.format(
+                                    _link(output, el), e))
+                        else:
+                            skipped_count += 1
+
                         # Clear Comments for piles
                         p_comm = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
                         if p_comm and not p_comm.IsReadOnly:
@@ -398,8 +418,8 @@ class NumberingLogic:
                             except Exception:
                                 log_swallowed(_LOG, u'NumberingLogic.apply_numbering')
                 
-                output.print_md("- Final global counter: **{}**".format(global_counter))
-            
+                pile_end = global_counter
+
             # --- PROCESS PILECAPS ---
             if "Pilecap" in modes:
                 # Group caps by FamilyName
@@ -407,11 +427,8 @@ class NumberingLogic:
                 for el_id, (fam_name, is_pile, is_cap, el) in element_info.items():
                     if is_cap:
                         caps_by_family[fam_name].append(el)
-                
-                output.print_md("### Caps by Family:")
-                for fam, els in caps_by_family.items():
-                    output.print_md("- `{}`: {} elements".format(fam, len(els)))
-                
+                        considered_count += 1
+
                 # Sequential counters per PREFIX
                 cap_seq_counters = defaultdict(int)
                 
@@ -421,12 +438,12 @@ class NumberingLogic:
                     # Get config for this family
                     cfg = config_map.get(fam_name)
                     if cfg is None:
-                        output.print_md("  - **WARNING**: No config for family `{}`, using default PC-".format(fam_name))
+                        output.print_md(u'- **WARNING**: no prefix set for pilecap family `{}`; '
+                                        u'using the default PC-'.format(fam_name))
                         prefix, suffix = "PC-", ""
                     else:
                         prefix, suffix = cfg
-                        output.print_md("  - Found config for `{}`: Prefix=`{}`, Suffix=`{}`".format(fam_name, prefix, suffix))
-                    
+
                     # Sort spatially
                     sorted_elems = self.sort_spatially(elements_list)
                     
@@ -447,8 +464,9 @@ class NumberingLogic:
                                 skip_group = True
                     
                     if skip_group:
+                        skipped_count += len(sorted_elems)
                         continue
-                    
+
                     for el in sorted_elems:
                         # Set Comments for caps
                         p_comm = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
@@ -458,8 +476,12 @@ class NumberingLogic:
                                 count += 1
                                 caps_count += 1
                             except Exception as e:
-                                output.print_md("    - ERROR setting Comments: {}".format(e))
-                        
+                                failed_count += 1
+                                output.print_md(u'- **ERROR** pilecap {}: could not set Comments ({})'.format(
+                                    _link(output, el), e))
+                        else:
+                            skipped_count += 1
+
                         # Clear Mark for caps
                         p_mark = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
                         if p_mark and not p_mark.IsReadOnly:
@@ -474,7 +496,20 @@ class NumberingLogic:
             if _restore_data:
                 _regroup_restore(self.doc, _restore_data, output)
 
-        output.print_md("---")
-        output.print_md("## RESULT: {} elements numbered (Piles: {}, Caps: {})".format(count, piles_count, caps_count))
+        not_processed = max(len(all_elements) - considered_count - classify_failed, 0)
+        output.print_md(u'### Summary')
+        output.print_md(u'- Piles numbered: **{}**'.format(piles_count))
+        output.print_md(u'- Pilecaps numbered: **{}**'.format(caps_count))
+        output.print_md(u'- Skipped (already numbered or read-only): **{}**'.format(skipped_count))
+        output.print_md(u'- Failed: **{}**'.format(failed_count))
+        if not_processed:
+            output.print_md(u'- Not processed (not a pile or pilecap in the selected modes, or no type): **{}**'.format(
+                not_processed))
+        output.print_md(u'---')
+        output.print_md(u'## RESULT: {} elements numbered (Piles: {}, Caps: {})'.format(count, piles_count, caps_count))
+        log_info(_LOG, u'apply_numbering: modes={} only_empty={} in_scope={} classified={} '
+                       u'config_families={} pile_counter={}->{} ungrouped={} skipped={} failed={}'.format(
+                           modes, only_empty, len(all_elements), len(element_info), len(config_map),
+                           pile_start, pile_end, len(_restore_data or []), skipped_count, failed_count))
         return count, piles_count, caps_count
 

@@ -7,7 +7,6 @@
 # so the hub's "Halftone Selection" quick-action button can call straight
 # into it instead of running a standalone script.
 from Autodesk.Revit import DB
-from pyrevit import revit, forms
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 
@@ -17,6 +16,7 @@ def apply_halftone(doc, uidoc):
     in the active view. Prompts for Apply/Remove and (for large selections)
     a confirmation, exactly as the original HalftoneSelection script did.
     """
+    from pyrevit import revit, forms
     view = doc.ActiveView
     try:
         sel_obj = revit.get_selection()

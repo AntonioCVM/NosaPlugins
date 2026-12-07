@@ -10,7 +10,6 @@ import os, datetime
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.json_io import read_json, write_json
-from pyrevit import revit
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'IssueWorkflowHub'

@@ -22,7 +22,7 @@ import sys
 import System.Windows
 from System.Collections.ObjectModel import ObservableCollection
 
-from pyrevit import forms, revit
+from pyrevit import forms
 from Autodesk.Revit import DB
 from Autodesk.Revit.UI.Selection import ObjectType
 from Autodesk.Revit.Exceptions import OperationCanceledException

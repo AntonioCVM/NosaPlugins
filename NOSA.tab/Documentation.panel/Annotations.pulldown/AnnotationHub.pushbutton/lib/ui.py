@@ -4,7 +4,7 @@ import sys
 import System.Windows
 
 from Autodesk.Revit import DB
-from pyrevit import forms, revit
+from pyrevit import forms
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'annotationhub'
 

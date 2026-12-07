@@ -5,7 +5,6 @@ Performs one-click project configuration: worksets, project info,
 levels, title block sheets, project parameters.
 """
 from Autodesk.Revit import DB
-from pyrevit import revit
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs

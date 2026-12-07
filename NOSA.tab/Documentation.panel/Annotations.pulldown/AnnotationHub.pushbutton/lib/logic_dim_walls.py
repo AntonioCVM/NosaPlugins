@@ -1,6 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
 from Autodesk.Revit import DB
-from pyrevit import revit
 from nosa_utils.revit_helpers import element_name
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'annotationhub'

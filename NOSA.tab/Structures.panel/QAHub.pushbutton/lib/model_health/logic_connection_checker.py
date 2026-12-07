@@ -15,7 +15,8 @@ def _collect(doc, bic):
                   .WhereElementIsNotElementType().ToElements())
 
 def _level_name(doc, el):
-    return level_name(doc, el, use_level_id=True, default='—', log_key=_LOG, log_where=u'_level_name')
+    return level_name(doc, el, use_level_id=True, bips=('INSTANCE_REFERENCE_LEVEL_PARAM',),
+                      default='—', log_key=_LOG, log_where=u'_level_name')
 
 # ── Analytical model check ────────────────────────────────────────────────────
 
