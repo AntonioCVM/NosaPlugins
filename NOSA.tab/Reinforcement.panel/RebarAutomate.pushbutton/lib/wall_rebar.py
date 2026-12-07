@@ -1460,21 +1460,8 @@ def _xy_angle(center, p):
     return math.atan2(p.Y - center.Y, p.X - center.X)
 
 
-def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spacing_mm,
-                                    horiz_dia_mm, horiz_spacing_mm, both_faces=True, end_clear_mm=50.0,
-                                    include_ties=False, tie_dia_mm=None, tie_spacing_mm=400.0,
-                                    include_end_ubars=False, ubar_dia_mm=None, include_top_ubars=False,
-                                    include_starter_bars=False, starter_length_mm=None,
-                                    stock_length_mm=12000.0, lap_length_mm=None, horiz_lap_length_mm=None,
-                                    vert_is_outer=True, ubar_lap_length_mm=None, stagger_laps=False):
-    """
-    T7.9 — mesh of a circular-arc wall, same keys as build_wall_reinforcement: horizontals are arcs
-    (one Rebar Set per face, spread up the wall, laps staggered as on straight walls), verticals are
-    radial (one FreeForm Rebar per face: a Set cannot rotate), end U-bars (arc legs) and coronation
-    U-bars are FreeForm bundles.
-    """
-    engine = _ensure_engine()
-    cw = _ensure_curved()
+def _curved_wall_frame(host):
+    """(arc, centre, centre mm, start angle, sweep, sign, r_in, r_out, height ft, height mm) of an arc wall."""
     arc = get_wall_axis(host, allow_arc=True)
     c = arc.Center
     center = (c.X * _MM_PER_FT, c.Y * _MM_PER_FT)
@@ -1485,8 +1472,12 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
     r_in, r_out = r_in_ft * _MM_PER_FT, r_out_ft * _MM_PER_FT
     height_ft = _wall_height_ft(host)
     height_mm = height_ft * _MM_PER_FT
-    warnings = []
+    return arc, c, center, a_start, sweep, sign, r_in, r_out, height_ft, height_mm
 
+
+def _curved_vertical_extent(doc, engine, host, arc, c, cover_mm, vert_dia_mm, height_ft,
+                            include_starter_bars, starter_length_mm, warnings):
+    """(z0, starter_mm, vert_bottom_z, vert_top_z) of an arc wall's verticals, starters included."""
     z0 = c.Z
     bbox = host.get_BoundingBox(None)
     if bbox is not None:
@@ -1509,16 +1500,11 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
                             u'extension uses the typed length ({:.0f} mm).'.format(starter_mm))
     vert_top_z = z0 + height_ft - cover_mm / _MM_PER_FT
     vert_top_z = vert_bottom_z + whole_step_length_mm((vert_top_z - vert_bottom_z) * _MM_PER_FT) / _MM_PER_FT
-    if vert_top_z <= vert_bottom_z + 1.0 / _MM_PER_FT:
-        raise ValueError(u'Wall is too short for the given cover and bar diameter.')
+    return z0, starter_mm, vert_bottom_z, vert_top_z
 
-    if vert_is_outer:
-        vert_inset = cover_mm + vert_dia_mm / 2.0
-        horiz_inset = cover_mm + vert_dia_mm + horiz_dia_mm / 2.0
-    else:
-        horiz_inset = cover_mm + horiz_dia_mm / 2.0
-        vert_inset = cover_mm + horiz_dia_mm + vert_dia_mm / 2.0
 
+def _curved_faces_and_locations(host, both_faces, r_in, r_out, a_start, sweep):
+    """(faces, locations): mesh faces of an arc wall and their face location codes."""
     # (face, face radius, inward sign): outer-face bars sit at r_out - inset, inner-face ones at r_in + inset
     faces = [(u'outer', r_out, -1.0)]
     if both_faces:
@@ -1530,7 +1516,12 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
             [False, False], [outer_is_exterior, not outer_is_exterior])))
     except Exception:
         locations = {}
+    return faces, locations
 
+
+def _curved_mesh_positions(cw, a_start, sweep, r_out, vert_inset, vert_spacing_mm, end_clear_mm, ubar_dia_mm,
+                           vert_dia_mm, include_top_ubars, cover_mm, horiz_dia_mm, height_mm, horiz_spacing_mm):
+    """(r_v_out, vert_angles, u_dia, top_clear_mm, horiz_positions) of an arc wall's mesh."""
     # verticals on common radial lines, at the vertical spacing on the outermost layer
     r_v_out = r_out - vert_inset
     vert_angles = cw.bar_angles(a_start, sweep, r_v_out, vert_spacing_mm, end_clear_mm)
@@ -1538,14 +1529,11 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
     top_clear_mm = (cover_mm + u_dia + horiz_dia_mm / 2.0) if include_top_ubars else end_clear_mm
     horiz_positions = _evenly_spaced_mm(height_mm, horiz_spacing_mm, end_clear_mm,
                                         max(end_clear_mm, top_clear_mm))
+    return r_v_out, vert_angles, u_dia, top_clear_mm, horiz_positions
 
-    def _xyz(r_mm, angle, z_ft):
-        x, y = cw.point(center, r_mm, angle)
-        return DB.XYZ(x / _MM_PER_FT, y / _MM_PER_FT, z_ft)
 
-    def _arc(r_mm, b0, b1, z_ft):
-        return DB.Arc.Create(_xyz(r_mm, b0, z_ft), _xyz(r_mm, b1, z_ft), _xyz(r_mm, (b0 + b1) / 2.0, z_ft))
-
+def _curved_laps_and_stock(lap_length_mm, horiz_lap_length_mm, stock_length_mm, vert_dia_mm, horiz_dia_mm):
+    """(vert_lap, horiz_lap, vstock, stock) for splitting an arc wall's mesh bars, mm."""
     def _resolve_lap(raw):
         lap = raw if raw and raw > 0 else None
         if lap is not None and stock_length_mm and lap >= stock_length_mm:
@@ -1558,54 +1546,66 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
     from nosa_utils import standards
     vstock = standards.bar_stock_length_mm(vert_dia_mm, stock)     # SMDSC 4th ed. 4.2.4, per bar size
     stock = standards.bar_stock_length_mm(horiz_dia_mm, stock)
+    return vert_lap, horiz_lap, vstock, stock
 
-    vertical_sets, horizontal_sets = [], []
-    for name, r_face, inward in faces:
-        r_v = r_face + inward * vert_inset
-        lines = [DB.Line.CreateBound(_xyz(r_v, a, vert_bottom_z), _xyz(r_v, a, vert_top_z)) for a in vert_angles]
-        groups = {}
-        for i, line in enumerate(lines):
-            if line.Length * _MM_PER_FT > vstock + 1.0 and vert_lap:
-                first = stagger_first_mm(vstock, vert_lap) if (stagger_laps and i % 2) else None
-                segs = engine.split_rebar_by_stock_length(line, vstock, vert_lap, first_length_mm=first)
-                for k, seg in enumerate(segs):
-                    groups.setdefault((i % 2, k), []).append([seg.curve])
-            else:
-                groups.setdefault((0, 0), []).append([line])
-        for key in sorted(groups):
-            vertical_sets.append({'freeform_bars': groups[key], 'count': len(groups[key]),
-                                  'label': u'Wall Vertical Mesh (curved)',
-                                  'location': layer_code(locations.get(name), vert_is_outer)})
 
-        r_h = r_face + inward * horiz_inset
-        if not horiz_positions:
-            continue
-        clear_angle = end_clear_mm / r_h
-        h_a0, h_a1 = a_start + sign * clear_angle, a_start + sweep - sign * clear_angle
-        if sign * (h_a1 - h_a0) <= 0:
-            continue
-        count = len(horiz_positions)
-        spacing = ((horiz_positions[-1] - horiz_positions[0]) / float(count - 1)) if count > 1 else 0.0
-        long_bar = bool(horiz_lap) and cw.arc_length_mm(r_h, h_a0, h_a1) > stock + 1.0
-        layouts = (parity_layouts(count, spacing) if long_bar and count > 1 and stagger_laps
-                   else [(0.0, count, spacing * (count - 1))])
-        staggered = len(layouts) > 1
-        for parity, (offset_mm, n, array_mm) in enumerate(layouts):
-            z = z0 + (horiz_positions[0] + offset_mm) / _MM_PER_FT
-            first = stagger_first_mm(stock, horiz_lap) if (long_bar and parity) else None
-            pieces = (cw.split_arc(h_a0, h_a1, r_h, stock, horiz_lap, first) if long_bar
-                      else [(h_a0, h_a1)])
-            for k, (b0, b1) in enumerate(pieces):
-                horizontal_sets.append({
-                    'curves': [_arc(r_h, b0, b1, z)],
-                    'spacing_mm': (2.0 * spacing if staggered else spacing) + 0.01,
-                    'array_length_mm': array_mm,
-                    'normal': DB.XYZ.BasisZ,
-                    'count': n,
-                    'label': u'Wall Horizontal Mesh (curved, row {}, segment {})'.format(u'AB'[parity], k + 1),
-                    'location': layer_code(locations.get(name), not vert_is_outer),
-                })
+def _add_curved_vertical_sets(engine, name, r_face, inward, vert_inset, vert_angles, vert_bottom_z, vert_top_z,
+                              vstock, vert_lap, stagger_laps, locations, vert_is_outer, _xyz, vertical_sets):
+    """Append one face's radial FreeForm vertical groups, split at the stock length, to vertical_sets."""
+    r_v = r_face + inward * vert_inset
+    lines = [DB.Line.CreateBound(_xyz(r_v, a, vert_bottom_z), _xyz(r_v, a, vert_top_z)) for a in vert_angles]
+    groups = {}
+    for i, line in enumerate(lines):
+        if line.Length * _MM_PER_FT > vstock + 1.0 and vert_lap:
+            first = stagger_first_mm(vstock, vert_lap) if (stagger_laps and i % 2) else None
+            segs = engine.split_rebar_by_stock_length(line, vstock, vert_lap, first_length_mm=first)
+            for k, seg in enumerate(segs):
+                groups.setdefault((i % 2, k), []).append([seg.curve])
+        else:
+            groups.setdefault((0, 0), []).append([line])
+    for key in sorted(groups):
+        vertical_sets.append({'freeform_bars': groups[key], 'count': len(groups[key]),
+                              'label': u'Wall Vertical Mesh (curved)',
+                              'location': layer_code(locations.get(name), vert_is_outer)})
 
+
+def _add_curved_horizontal_sets(cw, name, r_face, inward, horiz_inset, horiz_positions, end_clear_mm, a_start,
+                                sweep, sign, z0, stock, horiz_lap, stagger_laps, locations, vert_is_outer, _arc,
+                                horizontal_sets):
+    """Append one face's arc horizontal Sets, split and staggered at the stock length, to horizontal_sets."""
+    r_h = r_face + inward * horiz_inset
+    if not horiz_positions:
+        return
+    clear_angle = end_clear_mm / r_h
+    h_a0, h_a1 = a_start + sign * clear_angle, a_start + sweep - sign * clear_angle
+    if sign * (h_a1 - h_a0) <= 0:
+        return
+    count = len(horiz_positions)
+    spacing = ((horiz_positions[-1] - horiz_positions[0]) / float(count - 1)) if count > 1 else 0.0
+    long_bar = bool(horiz_lap) and cw.arc_length_mm(r_h, h_a0, h_a1) > stock + 1.0
+    layouts = (parity_layouts(count, spacing) if long_bar and count > 1 and stagger_laps
+               else [(0.0, count, spacing * (count - 1))])
+    staggered = len(layouts) > 1
+    for parity, (offset_mm, n, array_mm) in enumerate(layouts):
+        z = z0 + (horiz_positions[0] + offset_mm) / _MM_PER_FT
+        first = stagger_first_mm(stock, horiz_lap) if (long_bar and parity) else None
+        pieces = (cw.split_arc(h_a0, h_a1, r_h, stock, horiz_lap, first) if long_bar
+                  else [(h_a0, h_a1)])
+        for k, (b0, b1) in enumerate(pieces):
+            horizontal_sets.append({
+                'curves': [_arc(r_h, b0, b1, z)],
+                'spacing_mm': (2.0 * spacing if staggered else spacing) + 0.01,
+                'array_length_mm': array_mm,
+                'normal': DB.XYZ.BasisZ,
+                'count': n,
+                'label': u'Wall Horizontal Mesh (curved, row {}, segment {})'.format(u'AB'[parity], k + 1),
+                'location': layer_code(locations.get(name), not vert_is_outer),
+            })
+
+
+def _curved_ties(cw, include_ties, faces, tie_dia_mm, horiz_dia_mm, r_in, r_out, a_start, sweep,
+                 tie_spacing_mm, end_clear_mm, z0, height_ft, cover_mm, _xyz, warnings):
+    """Radial through-wall ties of an arc wall (both faces only)."""
     ties = []
     if include_ties and len(faces) == 2:
         t_dia = tie_dia_mm if tie_dia_mm else horiz_dia_mm
@@ -1618,7 +1618,13 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
                              'normal': DB.XYZ(-math.sin(a), math.cos(a), 0.0), 'label': u'Wall Tie'})
     elif include_ties:
         warnings.append(u'Ties require both wall faces — skipped.')
+    return ties
 
+
+def _curved_end_ubars(cw, include_end_ubars, faces, ubar_lap_length_mm, u_dia, cover_mm, r_in, r_out,
+                      horiz_inset, a_start, sweep, sign, height_mm, end_clear_mm, top_clear_mm,
+                      horiz_positions, horiz_dia_mm, z0, _xyz, _arc, warnings):
+    """{'sets', 'bars'} of arc-leg end U-bars at both ends of an arc wall (both faces only)."""
     end_ubars = {'sets': [], 'bars': []}
     if include_end_ubars and len(faces) == 2:
         leg_mm = ubar_lap_length_mm if ubar_lap_length_mm else max(40.0 * u_dia, 300.0)
@@ -1646,7 +1652,13 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
                                      for h in u_heights)
     elif include_end_ubars:
         warnings.append(u'End U-bars require both wall faces — skipped.')
+    return end_ubars
 
+
+def _curved_top_ubars(cw, include_top_ubars, faces, r_in, r_out, vert_inset, ubar_lap_length_mm, u_dia,
+                      height_mm, height_ft, cover_mm, z0, r_v_out, a_start, sweep, sign, vert_angles,
+                      vert_dia_mm, end_clear_mm, _xyz, warnings):
+    """{'sets', 'bars'} of radial coronation U-bars over an arc wall (both faces only)."""
     top_ubars = {'sets': [], 'bars': []}
     if include_top_ubars and len(faces) == 2:
         r_to, r_ti = r_out - vert_inset, r_in + vert_inset
@@ -1669,6 +1681,74 @@ def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spaci
                 'normal': DB.XYZ(-math.sin(a), math.cos(a), 0.0), 'label': u'Wall Top U-Bar'})
     elif include_top_ubars:
         warnings.append(u'Top U-bars require both wall faces — skipped.')
+    return top_ubars
+
+
+def build_curved_wall_reinforcement(doc, host, cover_mm, vert_dia_mm, vert_spacing_mm,
+                                    horiz_dia_mm, horiz_spacing_mm, both_faces=True, end_clear_mm=50.0,
+                                    include_ties=False, tie_dia_mm=None, tie_spacing_mm=400.0,
+                                    include_end_ubars=False, ubar_dia_mm=None, include_top_ubars=False,
+                                    include_starter_bars=False, starter_length_mm=None,
+                                    stock_length_mm=12000.0, lap_length_mm=None, horiz_lap_length_mm=None,
+                                    vert_is_outer=True, ubar_lap_length_mm=None, stagger_laps=False):
+    """
+    T7.9 — mesh of a circular-arc wall, same keys as build_wall_reinforcement: horizontals are arcs
+    (one Rebar Set per face, spread up the wall, laps staggered as on straight walls), verticals are
+    radial (one FreeForm Rebar per face: a Set cannot rotate), end U-bars (arc legs) and coronation
+    U-bars are FreeForm bundles.
+    """
+    engine = _ensure_engine()
+    cw = _ensure_curved()
+    (arc, c, center, a_start, sweep, sign, r_in, r_out,
+     height_ft, height_mm) = _curved_wall_frame(host)
+    warnings = []
+
+    z0, starter_mm, vert_bottom_z, vert_top_z = _curved_vertical_extent(
+        doc, engine, host, arc, c, cover_mm, vert_dia_mm, height_ft,
+        include_starter_bars, starter_length_mm, warnings)
+    if vert_top_z <= vert_bottom_z + 1.0 / _MM_PER_FT:
+        raise ValueError(u'Wall is too short for the given cover and bar diameter.')
+
+    vert_inset, horiz_inset = _layer_insets_mm(vert_is_outer, cover_mm, vert_dia_mm, horiz_dia_mm)
+
+    faces, locations = _curved_faces_and_locations(host, both_faces, r_in, r_out, a_start, sweep)
+
+    r_v_out, vert_angles, u_dia, top_clear_mm, horiz_positions = _curved_mesh_positions(
+        cw, a_start, sweep, r_out, vert_inset, vert_spacing_mm, end_clear_mm, ubar_dia_mm,
+        vert_dia_mm, include_top_ubars, cover_mm, horiz_dia_mm, height_mm, horiz_spacing_mm)
+
+    def _xyz(r_mm, angle, z_ft):
+        x, y = cw.point(center, r_mm, angle)
+        return DB.XYZ(x / _MM_PER_FT, y / _MM_PER_FT, z_ft)
+
+    def _arc(r_mm, b0, b1, z_ft):
+        return DB.Arc.Create(_xyz(r_mm, b0, z_ft), _xyz(r_mm, b1, z_ft), _xyz(r_mm, (b0 + b1) / 2.0, z_ft))
+
+    vert_lap, horiz_lap, vstock, stock = _curved_laps_and_stock(
+        lap_length_mm, horiz_lap_length_mm, stock_length_mm, vert_dia_mm, horiz_dia_mm)
+
+    vertical_sets, horizontal_sets = [], []
+    for name, r_face, inward in faces:
+        _add_curved_vertical_sets(
+            engine, name, r_face, inward, vert_inset, vert_angles, vert_bottom_z, vert_top_z,
+            vstock, vert_lap, stagger_laps, locations, vert_is_outer, _xyz, vertical_sets)
+        _add_curved_horizontal_sets(
+            cw, name, r_face, inward, horiz_inset, horiz_positions, end_clear_mm, a_start, sweep,
+            sign, z0, stock, horiz_lap, stagger_laps, locations, vert_is_outer, _arc, horizontal_sets)
+
+    ties = _curved_ties(
+        cw, include_ties, faces, tie_dia_mm, horiz_dia_mm, r_in, r_out, a_start, sweep,
+        tie_spacing_mm, end_clear_mm, z0, height_ft, cover_mm, _xyz, warnings)
+
+    end_ubars = _curved_end_ubars(
+        cw, include_end_ubars, faces, ubar_lap_length_mm, u_dia, cover_mm, r_in, r_out,
+        horiz_inset, a_start, sweep, sign, height_mm, end_clear_mm, top_clear_mm,
+        horiz_positions, horiz_dia_mm, z0, _xyz, _arc, warnings)
+
+    top_ubars = _curved_top_ubars(
+        cw, include_top_ubars, faces, r_in, r_out, vert_inset, ubar_lap_length_mm, u_dia,
+        height_mm, height_ft, cover_mm, z0, r_v_out, a_start, sweep, sign, vert_angles,
+        vert_dia_mm, end_clear_mm, _xyz, warnings)
 
     if not vertical_sets and not horizontal_sets:
         raise ValueError(u'No wall reinforcement curves could be generated.')

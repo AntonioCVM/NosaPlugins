@@ -128,9 +128,8 @@ class WallsMixin(object):
             lines.extend(summary['errors'])
         self.TxtWallResult.Text = u'\n'.join(lines)
 
-    def _process_wall(self, host, values, wrapper, bar_types, errors, created_rebars):
-        cover_mm = re_engine.get_native_cover_mm(
-            self.doc, host, u'Exterior', self._standard_default_cover_mm(u'wall'))
+    def _review_wall_spacings(self, host, values, cover_mm, errors):
+        """Apply the SMDSC wall and water-retaining spacing reviews; return the (possibly rebound) values."""
         try:
             # T8.40, IStructE SMDSC 4th ed. 6.5: pitches within min(3t, 400), minimum steel, links over 2 %
             from nosa_utils import wall_rules
@@ -150,6 +149,10 @@ class WallsMixin(object):
                 values = dict(values, vert_spacing=vs, horiz_spacing=hs)
         except Exception:
             log_swallowed(_LOG, u'wall SMDSC review')
+        return values
+
+    def _wall_lap_lengths(self, host, values):
+        """Return the vertical and horizontal lap lengths (mm) for this wall."""
         lap_mm = None
         # staggered laps: half the bars lapped at a section (alpha6 1.4); otherwise all (1.5)
         pct_lapped = wall_rebar.STAGGERED_PCT_LAPPED if values.get('stagger_laps') else 100.0
@@ -167,7 +170,10 @@ class WallsMixin(object):
                 self._host_std(host), values['horiz_dia'], False, pct_lapped, True)
         except Exception:
             horiz_lap_mm = max(40.0 * values['horiz_dia'], 15.0 * values['horiz_dia'], 300.0)
+        return lap_mm, horiz_lap_mm
 
+    def _retaining_wall_review(self, host, values, cover_mm, errors):
+        """Return the earth-face normal and the (possibly rebound) values for a retaining wall."""
         earth_normal = None
         if values.get('retaining'):
             from nosa_utils import wall_rules
@@ -183,6 +189,10 @@ class WallsMixin(object):
                 label=u'Wall {}'.format(get_id_value(host.Id)))
             errors.extend(notes)
             values = dict(values, vert_spacing=vs, horiz_spacing=hs)
+        return earth_normal, values
+
+    def _build_wall_reinforcement(self, host, values, cover_mm, earth_normal, lap_mm, horiz_lap_mm, errors):
+        """Build the wall reinforcement layout and log its warnings; return it."""
         reinforcement = wall_rebar.build_wall_reinforcement(
             self.doc, host,
             earth_normal=earth_normal,
@@ -215,29 +225,31 @@ class WallsMixin(object):
 
         for w in reinforcement.get('warnings', []):
             errors.append(u'Wall {}: {}'.format(get_id_value(host.Id), w))
+        return reinforcement
 
-        def _create_curves(curves, bar_type, normal, label, style=None, layer=None,
-                           location=None, host_id=None):
-            if bar_type is None or not curves:
-                return
-            bar_host = host
-            if host_id is not None:
-                # MD W2 corner bars stand in the concrete of the wall met, not this one
-                from nosa_utils.revit_helpers import element_id_from_int
-                bar_host = self.doc.GetElement(element_id_from_int(host_id)) or host
-            rebar = wrapper.create_from_curves(
-                bar_host, curves, bar_type, normal=normal, style=style,
-                transaction_name=u'NOSA — Create {}'.format(label))
-            if rebar is None:
-                errors.append(u'Wall {}: {} — {}'.format(
-                    get_id_value(host.Id), label, wrapper.last_error))
-            else:
-                self._stamp_layer(rebar, layer)
-                self._stamp_location(rebar, location)
-                created_rebars.append(rebar)
+    def _create_wall_curves(self, host, wrapper, errors, created_rebars, curves, bar_type, normal, label,
+                            style=None, layer=None, location=None, host_id=None):
+        """Create one wall bar from curves, stamp it and record it (or its error)."""
+        if bar_type is None or not curves:
+            return
+        bar_host = host
+        if host_id is not None:
+            # MD W2 corner bars stand in the concrete of the wall met, not this one
+            from nosa_utils.revit_helpers import element_id_from_int
+            bar_host = self.doc.GetElement(element_id_from_int(host_id)) or host
+        rebar = wrapper.create_from_curves(
+            bar_host, curves, bar_type, normal=normal, style=style,
+            transaction_name=u'NOSA — Create {}'.format(label))
+        if rebar is None:
+            errors.append(u'Wall {}: {} — {}'.format(
+                get_id_value(host.Id), label, wrapper.last_error))
+        else:
+            self._stamp_layer(rebar, layer)
+            self._stamp_location(rebar, location)
+            created_rebars.append(rebar)
 
-        bar_type_v = bar_types.get(values['vert_dia'])
-        first_vertical = len(created_rebars)
+    def _create_wall_vertical_mesh(self, host, reinforcement, bar_type_v, wrapper, errors, created_rebars):
+        """Create the vertical mesh sets (FreeForm, Set or loose curves) of one wall."""
         if bar_type_v is not None:
             for vs in reinforcement.get('vertical_sets', []):
                 if vs.get('freeform_bars'):
@@ -265,12 +277,14 @@ class WallsMixin(object):
                         self._stamp_location(rebar, vs.get('location'))
                         created_rebars.append(rebar)
                 else:
-                    _create_curves(vs['curves'], bar_type_v, vs.get('normal'),
-                                   vs.get('label', u'Wall Vertical'), layer=u'vertical',
-                                   location=vs.get('location'), host_id=vs.get('host_id'))
+                    self._create_wall_curves(host, wrapper, errors, created_rebars,
+                                             vs['curves'], bar_type_v, vs.get('normal'),
+                                             vs.get('label', u'Wall Vertical'), layer=u'vertical',
+                                             location=vs.get('location'), host_id=vs.get('host_id'))
 
-        vertical_rebars = created_rebars[first_vertical:]
-
+    def _create_wall_horizontal_mesh(self, host, values, reinforcement, wrapper, bar_types, errors,
+                                     created_rebars):
+        """Create the horizontal mesh sets (Set or loose curves) of one wall."""
         bar_type_h = bar_types.get(values['horiz_dia'])
         if bar_type_h is not None:
             for hs in reinforcement.get('horizontal_sets', []):
@@ -287,22 +301,24 @@ class WallsMixin(object):
                         self._stamp_location(rebar, hs.get('location'))
                         created_rebars.append(rebar)
                 else:
-                    _create_curves(hs['curves'], bar_type_h, hs.get('normal'),
-                                   hs.get('label', u'Wall Horizontal'), layer=u'horizontal',
-                                   location=hs.get('location'))
+                    self._create_wall_curves(host, wrapper, errors, created_rebars,
+                                             hs['curves'], bar_type_h, hs.get('normal'),
+                                             hs.get('label', u'Wall Horizontal'), layer=u'horizontal',
+                                             location=hs.get('location'))
 
-        if reinforcement.get('coupler_joints'):
-            self._couple_wall_bars(host, vertical_rebars, created_rebars[first_vertical + len(vertical_rebars):],
-                                   reinforcement['coupler_joints'], values['_uncoupled'], errors)
-
+    def _create_wall_ties(self, host, values, reinforcement, wrapper, bar_types, errors, created_rebars):
+        """Create the through-wall ties of one wall."""
         tie_dia = values.get('tie_dia') or values['horiz_dia']
         bar_type_t = bar_types.get(tie_dia)
         if bar_type_t is not None:
             for tie in reinforcement.get('ties', []):
-                _create_curves(tie['curves'], bar_type_t, tie.get('normal'),
-                               tie.get('label', u'Wall Tie'),
-                               style=DBS.RebarStyle.StirrupTie, layer=u'tie')
+                self._create_wall_curves(host, wrapper, errors, created_rebars,
+                                         tie['curves'], bar_type_t, tie.get('normal'),
+                                         tie.get('label', u'Wall Tie'),
+                                         style=DBS.RebarStyle.StirrupTie, layer=u'tie')
 
+    def _create_wall_ubars(self, host, values, reinforcement, wrapper, bar_types, errors, created_rebars):
+        """Create the opening, trimmer, corner, end and top U-bars of one wall."""
         # BUG FIX (2026-09-01) — End/Top U-bars now come back from
         # wall_rebar.py as {'sets':[...],'bars':[...]} (grouped by end/
         # position — every height/position along one end or the wall
@@ -321,8 +337,9 @@ class WallsMixin(object):
                 wrapper, host, hole_ubars, bar_types.get(values['horiz_dia']), errors, created_rebars,
                 u'Wall Hole U-Bar', layer=u'opening_ubar')
         for bar in holes.get('trimmers', []):
-            _create_curves(bar['curves'], re_engine.get_bar_type_by_diameter(self.doc, bar['dia_mm']),
-                           bar['normal'], u'Wall Trimmer Bar', layer=u'trimmer')
+            self._create_wall_curves(host, wrapper, errors, created_rebars,
+                                     bar['curves'], re_engine.get_bar_type_by_diameter(self.doc, bar['dia_mm']),
+                                     bar['normal'], u'Wall Trimmer Bar', layer=u'trimmer')
         corner = reinforcement.get('corner_ubars') or {'sets': [], 'bars': []}
         if corner['sets'] or corner['bars']:
             # IStructE SMDSC 4th ed. MD W2: U-bars of the horizontal size and pitch round the corner
@@ -337,6 +354,9 @@ class WallsMixin(object):
                 wrapper, host, reinforcement.get('top_ubars', {'sets': [], 'bars': []}),
                 bar_type_u, errors, created_rebars, u'Wall Top U-Bar', layer=u'top_ubar')
 
+    def _create_wall_foundation_starters(self, host, values, cover_mm, bar_type_v, vertical_rebars, wrapper,
+                                         errors, created_rebars):
+        """Create the L-shaped starters into the foundation detected below one wall."""
         # PHASE F7.18 (2026-09-02, explicit request — "Starter bars con
         # forma de L en columnas y muros... unidas a la cimentación") —
         # one starter per vertical-bar position along the wall's own
@@ -359,6 +379,33 @@ class WallsMixin(object):
             self._create_foundation_starter_bars(
                 wrapper, host, starters, bar_type_v, hook_90, u'Wall',
                 errors, created_rebars)
+
+    def _process_wall(self, host, values, wrapper, bar_types, errors, created_rebars):
+        cover_mm = re_engine.get_native_cover_mm(
+            self.doc, host, u'Exterior', self._standard_default_cover_mm(u'wall'))
+        values = self._review_wall_spacings(host, values, cover_mm, errors)
+        lap_mm, horiz_lap_mm = self._wall_lap_lengths(host, values)
+
+        earth_normal, values = self._retaining_wall_review(host, values, cover_mm, errors)
+        reinforcement = self._build_wall_reinforcement(
+            host, values, cover_mm, earth_normal, lap_mm, horiz_lap_mm, errors)
+
+        bar_type_v = bar_types.get(values['vert_dia'])
+        first_vertical = len(created_rebars)
+        self._create_wall_vertical_mesh(host, reinforcement, bar_type_v, wrapper, errors, created_rebars)
+
+        vertical_rebars = created_rebars[first_vertical:]
+
+        self._create_wall_horizontal_mesh(host, values, reinforcement, wrapper, bar_types, errors, created_rebars)
+
+        if reinforcement.get('coupler_joints'):
+            self._couple_wall_bars(host, vertical_rebars, created_rebars[first_vertical + len(vertical_rebars):],
+                                   reinforcement['coupler_joints'], values['_uncoupled'], errors)
+
+        self._create_wall_ties(host, values, reinforcement, wrapper, bar_types, errors, created_rebars)
+        self._create_wall_ubars(host, values, reinforcement, wrapper, bar_types, errors, created_rebars)
+        self._create_wall_foundation_starters(host, values, cover_mm, bar_type_v, vertical_rebars, wrapper,
+                                              errors, created_rebars)
 
     def _couple_wall_bars(self, host, vertical_rebars, horizontal_rebars, joints, uncoupled, errors):
         """T8.52, SMDSC 4th ed. App. D: a coupler at each joint where the cut pieces of the mesh meet end to end."""

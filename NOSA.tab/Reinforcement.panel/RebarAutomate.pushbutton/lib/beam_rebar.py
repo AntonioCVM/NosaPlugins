@@ -1755,23 +1755,8 @@ def _end_ubar_sets(axis0, top, bottom, side_a, side_b, cover_mm, bar_dia_mm, lin
     return out
 
 
-def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, stirrup_bar_diameter_mm,
-                          support_bar_diameter_mm, n_support_bars, stock_length_mm, lap_length_mm,
-                          anchorage_mm, flexible=False, n_bottom_bars=2, top_drop_mm=0.0, couplers=False):
-    """
-    Hanger (continuous top) bars and support bars of one line of spans, plus how each span's
-    own bars must end (continuous_beam's rules — see that module).
-    couplers (T8.52, SMDSC 4th ed. App. D): the hanger runs meet end to end at the centre of each lap, in one
-    layer, for a coupler there instead of the lap.
-    flexible (IStructE SMDSC 4th ed. 4.2.3 / MD B1): span bottom bars stop 25 short of the internal supports and
-    lap with bottom splice bars across them (30 %, at least two, second layer); hanger bars stop 50
-    short of them, the support bars giving the continuity.
-    Returns {'hanger_sets': [(host, group)], 'support_sets': [(host, group)], 'splice_sets': [...],
-             'spans': {host id value: {'continuous_ends', 'internal_bottom_ext_mm'}},
-             'warnings': [...]} — group dicts as group_parallel_bar_chains_into_sets returns.
-    """
-    from nosa_utils import standards
-    stock_length_mm = standards.bar_stock_length_mm(bar_diameter_mm, stock_length_mm)   # SMDSC 4th ed. 4.2.4
+def _line_spans(hosts):
+    """Line direction and origin, each host's oriented axis, and the ordered spans and supports."""
     import continuous_beam as cb
     from nosa_utils.revit_compat import get_id_value
     direction = get_beam_axis(hosts[0]).Direction.Normalize()
@@ -1784,13 +1769,22 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
         x1 = (axis.GetEndPoint(1) - origin).DotProduct(direction) * _MM_PER_FT
         spans.append({'id': get_id_value(host.Id), 'x0': x0, 'x1': x1, 'host': host})
     ordered, supports, warnings = cb.order_spans(spans)
-    first, last = ordered[0]['host'], ordered[-1]['host']
+    return direction, origin, axes, ordered, supports, warnings
 
+
+def _line_faces(doc, ordered, direction, top_drop_mm):
+    """Cover faces of every span of the line, keyed by span id."""
     engine = _ensure_engine()
     faces = {}
     for span in ordered:
         top, bottom, side_a, side_b = _beam_faces(engine.CoverGeometryManager(doc, span['host']), direction)
         faces[span['id']] = (lowered_top(engine, top, top_drop_mm), bottom, side_a, side_b)
+    return faces
+
+
+def _line_section(faces, axes, ordered, first, direction, cover_mm, n_top_bars, bar_diameter_mm,
+                  stirrup_bar_diameter_mm):
+    """First span's faces and bar lines, checked to share one section with every other span."""
     top, bottom, side_a, side_b = faces[ordered[0]['id']]
     normal = direction.CrossProduct(top.normal.Normalize()).Normalize()
     axis0 = axes[first.Id]
@@ -1811,7 +1805,12 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
             if (off - direction.Multiply(off.DotProduct(direction))).GetLength() * _MM_PER_FT > 5.0:
                 raise ValueError(u'beams {} and {} do not share one section — reinforce them one '
                                  u'by one.'.format(ordered[0]['id'], span['id']))
+    return top, bottom, side_a, side_b, normal, axis0, top_lines, bottom_lines
 
+
+def _line_height_and_ends(doc, top, top_lines, bottom_lines, axis0, axes, first, last, ordered, cover_mm,
+                          stirrup_bar_diameter_mm):
+    """Section height direction, clear height and the support extensions and run limits at both ends."""
     height = top.normal.Normalize()
     clear_mm = abs((top_lines[0].GetEndPoint(0) - bottom_lines[0].GetEndPoint(0)).DotProduct(height)) * _MM_PER_FT
     end_inset = cover_mm + stirrup_bar_diameter_mm
@@ -1820,22 +1819,13 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
     ext0, _e = support_extensions_mm(doc, axis0, end_inset, foundations=ground, own_cover_mm=cover_mm)
     _e, ext1 = support_extensions_mm(doc, axes[last.Id], end_inset, foundations=ground, own_cover_mm=cover_mm)
     x_start, x_end = ordered[0]['x0'] - ext0, ordered[-1]['x1'] + ext1
+    return height, clear_mm, ext0, ext1, x_start, x_end
 
-    def at(line, x):
-        x_line = (line.GetEndPoint(0) - origin).DotProduct(direction) * _MM_PER_FT
-        return line.GetEndPoint(0) + direction.Multiply((x - x_line) / _MM_PER_FT)
 
-    def at_point(p, x):
-        """The point of p's bar line at line coordinate x."""
-        x_p = (p - origin).DotProduct(direction) * _MM_PER_FT
-        return p + direction.Multiply((x - x_p) / _MM_PER_FT)
-
-    def host_at(x):
-        for span in ordered:
-            if x <= span['x1'] + 1.0:
-                return span['host']
-        return last
-
+def _hanger_segments(flexible, ext0, ext1, x_start, x_end, ordered, supports, stock_length_mm, lap_length_mm,
+                     n_support_bars, couplers, warnings):
+    """Hanger runs cut to stock length (or at the supports when flexible) and any coupler joints."""
+    import continuous_beam as cb
     if flexible:
         # SMDSC 4th ed. MD B1: at an end support with a column the hangers stop 50 short of it too, the
         # end U-bars giving the continuity into the column
@@ -1859,6 +1849,12 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
         from nosa_utils import couplers as _couplers
         joint_xs = _couplers.butt_joints(segments)
         segments = _couplers.butt_cuts(segments)
+    return segments, joint_xs
+
+
+def _hanger_sets(segments, top_lines, at, host_at, height, normal, bar_diameter_mm, anchorage_mm, ext0, ext1,
+                 clear_mm, flexible):
+    """Hanger bar sets of every run, lapping runs alternating layers, with end legs into the supports."""
     down = height.Negate().Multiply(bar_diameter_mm / _MM_PER_FT)     # contact lap under the bar
     leg0 = support_leg_mm(anchorage_mm, ext0, bar_diameter_mm, clear_mm) / _MM_PER_FT if ext0 and not flexible else 0.0
     leg1 = support_leg_mm(anchorage_mm, ext1, bar_diameter_mm, clear_mm) / _MM_PER_FT if ext1 and not flexible else 0.0
@@ -1883,7 +1879,14 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
         label = u'Beam Hanger Bars' if len(segments) == 1 else u'Beam Hanger Bars ({})'.format(j + 1)
         for group in group_parallel_bar_chains_into_sets(chains, spacing, normal, label):
             hanger_sets.append((host_at((a + b) / 2.0), group))
+    return hanger_sets
 
+
+def _support_bar_sets(ordered, supports, top_lines, at_point, clear_mm, cover_mm, bar_diameter_mm,
+                      stirrup_bar_diameter_mm, support_bar_diameter_mm, n_support_bars, height, direction, normal,
+                      warnings):
+    """Support (hogging) bar sets and their spacer bars over the continuous supports, plus spans by id."""
+    import continuous_beam as cb
     support_sets, spacer_sets = [], []
     # support bars over the line's supports, SMDSC 4th ed. 6.3.2: at least 60 % to 0.25 L, none shorter than
     # max(0.15 L, 45 diameters), each side by its own span, L = clear span + d (user decision 2026-10-06)
@@ -1909,7 +1912,12 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
             support_sets.append((left['host'], group))
         for group in _spacer_groups(rows, top_lines, bar_diameter_mm, height, direction):
             spacer_sets.append((left['host'], group))
+    return support_sets, spacer_sets, by_id
 
+
+def _span_ends(ordered, supports, direction, flexible, ext0, ext1, bar_diameter_mm, warnings):
+    """How each span's own bars must end, keyed by span id, in the span's own axis direction."""
+    import continuous_beam as cb
     span_ends = {}
     for i, span in enumerate(ordered):
         cont0 = i > 0 and supports[i - 1]['continuous']
@@ -1934,23 +1942,86 @@ def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, sti
         stops = tuple(stop) if own else (stop[1], stop[0])
         span_ends[span['id']] = {'continuous_ends': ends, 'internal_bottom_ext_mm': exts,
                                  'bottom_stop_mm': stops}
+    return span_ends
+
+
+def _splice_sets(supports, by_id, axis0, bottom, side_a, side_b, cover_mm, n_bottom_bars, bar_diameter_mm,
+                 stirrup_bar_diameter_mm, height, normal, at, lap_length_mm, splice_sets):
+    """Bottom splice bar sets across the continuous supports of the flexible detailing, into splice_sets."""
+    import continuous_beam as cb
+    n_splice = cb.splice_bar_count(n_bottom_bars)
+    up = height.Multiply(bar_diameter_mm / _MM_PER_FT)          # second layer, on the span bars
+    splice_lines = compute_longitudinal_bar_lines(axis0, bottom, side_a, side_b, cover_mm, n_splice,
+                                                  bar_diameter_mm, stirrup_bar_diameter_mm,
+                                                  seed_side_normal=normal)
+    sp = (splice_lines[1].GetEndPoint(0).DistanceTo(splice_lines[0].GetEndPoint(0)) * _MM_PER_FT
+          if len(splice_lines) > 1 else 0.0)
+    for support in supports:
+        if not support['continuous']:
+            continue
+        xa = support['x0'] - cb.FLEX_BOTTOM_GAP_MM - lap_length_mm
+        xb = support['x1'] + cb.FLEX_BOTTOM_GAP_MM + lap_length_mm
+        chains = [[[DB.Line.CreateBound(at(l, xa) + up, at(l, xb) + up)]] for l in splice_lines]
+        for group in group_parallel_bar_chains_into_sets(chains, sp, normal, u'Beam Bottom Splice Bars'):
+            splice_sets.append((by_id[support['left']]['host'], group))
+
+
+def build_continuous_line(doc, hosts, cover_mm, bar_diameter_mm, n_top_bars, stirrup_bar_diameter_mm,
+                          support_bar_diameter_mm, n_support_bars, stock_length_mm, lap_length_mm,
+                          anchorage_mm, flexible=False, n_bottom_bars=2, top_drop_mm=0.0, couplers=False):
+    """
+    Hanger (continuous top) bars and support bars of one line of spans, plus how each span's
+    own bars must end (continuous_beam's rules — see that module).
+    couplers (T8.52, SMDSC 4th ed. App. D): the hanger runs meet end to end at the centre of each lap, in one
+    layer, for a coupler there instead of the lap.
+    flexible (IStructE SMDSC 4th ed. 4.2.3 / MD B1): span bottom bars stop 25 short of the internal supports and
+    lap with bottom splice bars across them (30 %, at least two, second layer); hanger bars stop 50
+    short of them, the support bars giving the continuity.
+    Returns {'hanger_sets': [(host, group)], 'support_sets': [(host, group)], 'splice_sets': [...],
+             'spans': {host id value: {'continuous_ends', 'internal_bottom_ext_mm'}},
+             'warnings': [...]} — group dicts as group_parallel_bar_chains_into_sets returns.
+    """
+    from nosa_utils import standards
+    stock_length_mm = standards.bar_stock_length_mm(bar_diameter_mm, stock_length_mm)   # SMDSC 4th ed. 4.2.4
+    direction, origin, axes, ordered, supports, warnings = _line_spans(hosts)
+    first, last = ordered[0]['host'], ordered[-1]['host']
+
+    faces = _line_faces(doc, ordered, direction, top_drop_mm)
+    top, bottom, side_a, side_b, normal, axis0, top_lines, bottom_lines = _line_section(
+        faces, axes, ordered, first, direction, cover_mm, n_top_bars, bar_diameter_mm, stirrup_bar_diameter_mm)
+
+    height, clear_mm, ext0, ext1, x_start, x_end = _line_height_and_ends(
+        doc, top, top_lines, bottom_lines, axis0, axes, first, last, ordered, cover_mm, stirrup_bar_diameter_mm)
+
+    def at(line, x):
+        x_line = (line.GetEndPoint(0) - origin).DotProduct(direction) * _MM_PER_FT
+        return line.GetEndPoint(0) + direction.Multiply((x - x_line) / _MM_PER_FT)
+
+    def at_point(p, x):
+        """The point of p's bar line at line coordinate x."""
+        x_p = (p - origin).DotProduct(direction) * _MM_PER_FT
+        return p + direction.Multiply((x - x_p) / _MM_PER_FT)
+
+    def host_at(x):
+        for span in ordered:
+            if x <= span['x1'] + 1.0:
+                return span['host']
+        return last
+
+    segments, joint_xs = _hanger_segments(flexible, ext0, ext1, x_start, x_end, ordered, supports,
+                                          stock_length_mm, lap_length_mm, n_support_bars, couplers, warnings)
+    hanger_sets = _hanger_sets(segments, top_lines, at, host_at, height, normal, bar_diameter_mm, anchorage_mm,
+                               ext0, ext1, clear_mm, flexible)
+
+    support_sets, spacer_sets, by_id = _support_bar_sets(
+        ordered, supports, top_lines, at_point, clear_mm, cover_mm, bar_diameter_mm, stirrup_bar_diameter_mm,
+        support_bar_diameter_mm, n_support_bars, height, direction, normal, warnings)
+
+    span_ends = _span_ends(ordered, supports, direction, flexible, ext0, ext1, bar_diameter_mm, warnings)
     splice_sets = []
     if flexible:
-        n_splice = cb.splice_bar_count(n_bottom_bars)
-        up = height.Multiply(bar_diameter_mm / _MM_PER_FT)          # second layer, on the span bars
-        splice_lines = compute_longitudinal_bar_lines(axis0, bottom, side_a, side_b, cover_mm, n_splice,
-                                                      bar_diameter_mm, stirrup_bar_diameter_mm,
-                                                      seed_side_normal=normal)
-        sp = (splice_lines[1].GetEndPoint(0).DistanceTo(splice_lines[0].GetEndPoint(0)) * _MM_PER_FT
-              if len(splice_lines) > 1 else 0.0)
-        for support in supports:
-            if not support['continuous']:
-                continue
-            xa = support['x0'] - cb.FLEX_BOTTOM_GAP_MM - lap_length_mm
-            xb = support['x1'] + cb.FLEX_BOTTOM_GAP_MM + lap_length_mm
-            chains = [[[DB.Line.CreateBound(at(l, xa) + up, at(l, xb) + up)]] for l in splice_lines]
-            for group in group_parallel_bar_chains_into_sets(chains, sp, normal, u'Beam Bottom Splice Bars'):
-                splice_sets.append((by_id[support['left']]['host'], group))
+        _splice_sets(supports, by_id, axis0, bottom, side_a, side_b, cover_mm, n_bottom_bars, bar_diameter_mm,
+                     stirrup_bar_diameter_mm, height, normal, at, lap_length_mm, splice_sets)
         end_u_sets = _end_ubar_sets(axis0, top, bottom, side_a, side_b, cover_mm, bar_diameter_mm,
                                     stirrup_bar_diameter_mm, normal, height, at, ordered, (ext0, ext1),
                                     n_bottom_bars, lap_length_mm, warnings)
