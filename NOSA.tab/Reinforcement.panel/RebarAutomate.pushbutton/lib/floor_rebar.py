@@ -435,6 +435,166 @@ def _finalize_bar_pieces(engine, footing_mod, line, max_stock_length_mm, lap_len
     return chains
 
 
+def _direction_axis_frame(DB, own_axis, perp_inset_mm, xmin_mm, xmax_mm, ymin_mm, ymax_mm):
+    """Row range, bar direction and propagation reference for one main-grid direction."""
+    if own_axis == 'x':
+        row_lo, row_hi = ymin_mm + perp_inset_mm, ymax_mm - perp_inset_mm
+        bar_direction = DB.XYZ(1.0, 0.0, 0.0)
+        propagation_reference = DB.XYZ(0.0, 1.0, 0.0)
+    else:
+        row_lo, row_hi = xmin_mm + perp_inset_mm, xmax_mm - perp_inset_mm
+        bar_direction = DB.XYZ(0.0, 1.0, 0.0)
+        propagation_reference = DB.XYZ(1.0, 0.0, 0.0)
+    return row_lo, row_hi, bar_direction, propagation_reference
+
+
+def _direction_lap_lengths(footing_mod, own_dia_mm, std, good_bond, stagger_laps, max_stock_length_mm):
+    """Lap length and staggered first-piece length for one main-grid direction."""
+    # PHASE F2.5 — main-mat bar lap/anchorage for stock-length splicing;
+    # std=None reproduces exactly the pre-F2.5 default multiplier.
+    # Stock-length splices are a lap, not an anchorage; every row is cut at the
+    # same section, so 100 % lapped until splices are staggered.
+    # Staggered laps (T4.8, EC2 8.7.2(3)): every other row moves its laps 1.3 l0 along, so
+    # at most half the bars are lapped at any section -> alpha6 for 50 % (1.4, not 1.5).
+    # Optional since 2026-10-05 (user decision): without staggering every lap of the mat is in
+    # one section, 100 % lapped (alpha6 = 1.5, EC2 Table 8.3).
+    lap_length_mm = footing_mod.default_lap_mm(own_dia_mm, std=std, good_bond=good_bond,
+                                               pct_lapped=STAGGERED_PCT_LAPPED if stagger_laps else 100.0)
+    stagger_first_mm = 25.0 * math.floor((max_stock_length_mm - STAGGER_FACTOR * lap_length_mm) / 25.0)
+    return lap_length_mm, stagger_first_mm
+
+
+def _direction_plane_normal(engine, bar_direction, propagation_reference):
+    """Bar plane normal that propagates a direction's Rebar Sets into the floor."""
+    # PHASE 2.6 FIX ("flying bars") — bar_direction x global-Z has a
+    # FIXED rotational handedness (see
+    # rebar_engine.compute_vertical_hook_plane_normal's own Phase 5.6
+    # note): it only agrees with ONE of the two perpendicular
+    # directions' "propagate INTO the floor" sign, sending the whole
+    # Rebar Set for the other direction backwards — entirely outside
+    # the slab, parallel to the edge it should have started from. This
+    # was fixed once already for footings (Phase 5.6) by passing
+    # propagation_reference; that fix never carried over here because
+    # this function used to build individual bars only, where the sign
+    # didn't matter — Phase 2.3 reintroduced Rebar Sets for uniform
+    # runs without restoring it.
+    normal = engine.compute_vertical_hook_plane_normal(
+        bar_direction, propagation_reference=propagation_reference)
+    return normal
+
+
+def _direction_row_intervals(topo, outer, large_holes, rows_mm, own_axis, own_inset_mm, min_bar_mm,
+                             narrow_threshold_mm):
+    """Filtered material intervals per row and the count dropped as shorter than anchorage."""
+    dropped_short = 0
+    rows_with_ivs = []
+    for row in rows_mm:
+        ivs = topo.material_intervals(outer, large_holes, row, axis=own_axis, inset_mm=own_inset_mm)
+        kept = [iv for iv in ivs if (iv[1] - iv[0]) >= min_bar_mm]
+        dropped_short += len(ivs) - len(kept)
+        ivs = kept
+        # BUG FIX — ALWAYS drop an interval Revit's own Rebar API could
+        # never build a shape from, not just when Perimeter Closure
+        # U-Bars is on (that check is a SEPARATE, usually-larger
+        # threshold for "this narrow zone gets a closed link instead of
+        # a redundant main bar" — see this function's own docstring —
+        # and was the ONLY filter applied before this fix, so with that
+        # checkbox off a genuinely tiny interval from irregular
+        # topology reached DB.Line.CreateBound/Rebar.CreateFromCurves
+        # unfiltered and aborted the whole floor. See _MIN_REBAR_
+        # SEGMENT_MM's own module-level comment.
+        ivs = [iv for iv in ivs if (iv[1] - iv[0]) >= _MIN_REBAR_SEGMENT_MM]
+        if narrow_threshold_mm is not None:
+            ivs = [iv for iv in ivs if (iv[1] - iv[0]) >= narrow_threshold_mm]
+        rows_with_ivs.append((row, ivs))
+    return rows_with_ivs, dropped_short
+
+
+def _direction_bar_line(DB, own_axis, own_z_ft, xmin_mm, xmax_mm, ymin_mm, ymax_mm, row, lo_mm, hi_mm):
+    """Trimmed, rounded main-bar line for one row interval, warning if outside the bbox."""
+    lo_mm, hi_mm = trim_to_step_mm(lo_mm, hi_mm)
+    row = _round_mm(row)
+    lo_mm = _round_mm(lo_mm)
+    hi_mm = _round_mm(hi_mm)
+    if own_axis == 'x':
+        x0_mm, y0_mm, x1_mm, y1_mm = lo_mm, row, hi_mm, row
+    else:
+        x0_mm, y0_mm, x1_mm, y1_mm = row, lo_mm, row, hi_mm
+    _warn_if_outside_bbox(x0_mm, y0_mm, xmin_mm, xmax_mm, ymin_mm, ymax_mm,
+                           'along_{} main bar'.format(own_axis))
+    _warn_if_outside_bbox(x1_mm, y1_mm, xmin_mm, xmax_mm, ymin_mm, ymax_mm,
+                           'along_{} main bar'.format(own_axis))
+    p0 = DB.XYZ(x0_mm / _MM_PER_FT, y0_mm / _MM_PER_FT, own_z_ft)
+    p1 = DB.XYZ(x1_mm / _MM_PER_FT, y1_mm / _MM_PER_FT, own_z_ft)
+    return DB.Line.CreateBound(p0, p1)
+
+
+def _direction_single_row_bars(run, make_line, first_mm, pieces, normal, bars):
+    """Individual bars for a run of one row, appended to `bars`."""
+    first_row, ivs = run[0]
+    for (lo_mm, hi_mm) in ivs:
+        line = make_line(first_row, lo_mm, hi_mm)
+        for chain in pieces(line, first_mm(first_row)):
+            bars.append({'curves': chain, 'normal': normal})
+
+
+def _direction_emit_groups(run, groups, per_row_chains, normal, sets, bars):
+    """One Rebar Set per piece slot for each row group; single-row groups become bars."""
+    for group in groups:
+        if not group:
+            continue
+        if len(group) == 1:
+            for chain in per_row_chains[group[0]]:
+                bars.append({'curves': chain, 'normal': normal})
+            continue
+        rows = [run[r][0] for r in group]
+        for k in range(len(per_row_chains[group[0]])):
+            materialized = [{'curves': per_row_chains[r][k], 'normal': normal} for r in group]
+            sets.append({'curves': per_row_chains[group[0]][k], 'normal': normal,
+                         'array_length_mm': abs(rows[-1] - rows[0]),
+                         'spacing_mm': abs(rows[1] - rows[0]) + 0.01,  # no extra bar from rounding
+                         'materialized_bars': materialized})
+
+
+def _direction_run_sets(run, row_index, make_line, first_mm, pieces, normal, sets, bars):
+    """Rebar Sets (or fallback bars) for a uniform run of two or more rows."""
+    ivs = run[0][1]
+    for (lo_mm, hi_mm) in ivs:
+        # Materialize EVERY row's own chain for this interval slot
+        # (Phase 2.5 item 2) — a Rebar Set's own
+        # SetLayoutAsMaximumSpacing propagation is not guaranteed
+        # to succeed for every shape (see rebar_engine.py's own
+        # confidence notes); ui.py's creation step needs the FULL
+        # per-row geometry on hand so a failed Set can be rebuilt
+        # via create_freeform_group instead of silently staying a
+        # single un-propagated bar ("zero loose bars", per the
+        # brief). Since every row in a uniform run shares the
+        # identical (lo_mm, hi_mm), the split-piece COUNT and lap
+        # pattern is identical too — only the row coordinate
+        # differs — so each piece slot k lines up 1:1 across rows.
+        per_row_chains = [
+            pieces(make_line(row, lo_mm, hi_mm), first_mm(row))
+            for row, _ in run
+        ]
+        if all(len(chains) == 1 for chains in per_row_chains):
+            groups = [list(range(len(run)))]
+        else:
+            # staggered rows differ from their neighbours: one Set per row parity
+            groups = [[r for r in range(len(run)) if row_index[run[r][0]] % 2 == parity]
+                      for parity in (0, 1)]
+        _direction_emit_groups(run, groups, per_row_chains, normal, sets, bars)
+
+
+def _direction_short_notes(dropped_short, own_dia_mm, own_axis, min_bar_mm):
+    """User note for bars dropped as shorter than their anchorage length."""
+    notes = []
+    if dropped_short:
+        notes.append(u'{} H{:.0f} bar(s) along {} shorter than their anchorage length ({:.0f} mm) left '
+                     u'out in an acute corner; check the corner needs no trimming bars.'.format(
+                         dropped_short, float(own_dia_mm), own_axis.upper(), float(min_bar_mm)))
+    return notes
+
+
 def _build_direction_bars(topo, footing_mod, engine, DB, outer, large_holes, own_axis,
                            own_dia_mm, perp_dia_mm, row_spacing_mm,
                            xmin_mm, xmax_mm, ymin_mm, ymax_mm, own_z_ft,
@@ -476,143 +636,40 @@ def _build_direction_bars(topo, footing_mod, engine, DB, outer, large_holes, own
     max_stock_length_mm = standards.bar_stock_length_mm(own_dia_mm, max_stock_length_mm)   # SMDSC 4th ed. 4.2.4
     own_inset_mm = own_dia_mm / 2.0
     perp_inset_mm = perp_dia_mm / 2.0
-    if own_axis == 'x':
-        row_lo, row_hi = ymin_mm + perp_inset_mm, ymax_mm - perp_inset_mm
-        bar_direction = DB.XYZ(1.0, 0.0, 0.0)
-        propagation_reference = DB.XYZ(0.0, 1.0, 0.0)
-    else:
-        row_lo, row_hi = xmin_mm + perp_inset_mm, xmax_mm - perp_inset_mm
-        bar_direction = DB.XYZ(0.0, 1.0, 0.0)
-        propagation_reference = DB.XYZ(1.0, 0.0, 0.0)
+    row_lo, row_hi, bar_direction, propagation_reference = _direction_axis_frame(
+        DB, own_axis, perp_inset_mm, xmin_mm, xmax_mm, ymin_mm, ymax_mm)
     rows_mm = exact_spaced_mm(row_lo, row_hi, row_spacing_mm)
-    # PHASE F2.5 — main-mat bar lap/anchorage for stock-length splicing;
-    # std=None reproduces exactly the pre-F2.5 default multiplier.
-    # Stock-length splices are a lap, not an anchorage; every row is cut at the
-    # same section, so 100 % lapped until splices are staggered.
-    # Staggered laps (T4.8, EC2 8.7.2(3)): every other row moves its laps 1.3 l0 along, so
-    # at most half the bars are lapped at any section -> alpha6 for 50 % (1.4, not 1.5).
-    # Optional since 2026-10-05 (user decision): without staggering every lap of the mat is in
-    # one section, 100 % lapped (alpha6 = 1.5, EC2 Table 8.3).
-    lap_length_mm = footing_mod.default_lap_mm(own_dia_mm, std=std, good_bond=good_bond,
-                                               pct_lapped=STAGGERED_PCT_LAPPED if stagger_laps else 100.0)
-    stagger_first_mm = 25.0 * math.floor((max_stock_length_mm - STAGGER_FACTOR * lap_length_mm) / 25.0)
-    # PHASE 2.6 FIX ("flying bars") — bar_direction x global-Z has a
-    # FIXED rotational handedness (see
-    # rebar_engine.compute_vertical_hook_plane_normal's own Phase 5.6
-    # note): it only agrees with ONE of the two perpendicular
-    # directions' "propagate INTO the floor" sign, sending the whole
-    # Rebar Set for the other direction backwards — entirely outside
-    # the slab, parallel to the edge it should have started from. This
-    # was fixed once already for footings (Phase 5.6) by passing
-    # propagation_reference; that fix never carried over here because
-    # this function used to build individual bars only, where the sign
-    # didn't matter — Phase 2.3 reintroduced Rebar Sets for uniform
-    # runs without restoring it.
-    normal = engine.compute_vertical_hook_plane_normal(
-        bar_direction, propagation_reference=propagation_reference)
+    lap_length_mm, stagger_first_mm = _direction_lap_lengths(
+        footing_mod, own_dia_mm, std, good_bond, stagger_laps, max_stock_length_mm)
+    normal = _direction_plane_normal(engine, bar_direction, propagation_reference)
 
     # A bar shorter than its anchorage length cannot develop its stress: in the acute corner of a
     # skewed edge it is left out and reported (user decision 2026-10-07).
     min_bar_mm = footing_mod.default_anchorage_length_mm(own_dia_mm, std=std, good_bond=good_bond)
-    dropped_short = 0
-    rows_with_ivs = []
-    for row in rows_mm:
-        ivs = topo.material_intervals(outer, large_holes, row, axis=own_axis, inset_mm=own_inset_mm)
-        kept = [iv for iv in ivs if (iv[1] - iv[0]) >= min_bar_mm]
-        dropped_short += len(ivs) - len(kept)
-        ivs = kept
-        # BUG FIX — ALWAYS drop an interval Revit's own Rebar API could
-        # never build a shape from, not just when Perimeter Closure
-        # U-Bars is on (that check is a SEPARATE, usually-larger
-        # threshold for "this narrow zone gets a closed link instead of
-        # a redundant main bar" — see this function's own docstring —
-        # and was the ONLY filter applied before this fix, so with that
-        # checkbox off a genuinely tiny interval from irregular
-        # topology reached DB.Line.CreateBound/Rebar.CreateFromCurves
-        # unfiltered and aborted the whole floor. See _MIN_REBAR_
-        # SEGMENT_MM's own module-level comment.
-        ivs = [iv for iv in ivs if (iv[1] - iv[0]) >= _MIN_REBAR_SEGMENT_MM]
-        if narrow_threshold_mm is not None:
-            ivs = [iv for iv in ivs if (iv[1] - iv[0]) >= narrow_threshold_mm]
-        rows_with_ivs.append((row, ivs))
+    rows_with_ivs, dropped_short = _direction_row_intervals(
+        topo, outer, large_holes, rows_mm, own_axis, own_inset_mm, min_bar_mm, narrow_threshold_mm)
 
     def _make_line(row, lo_mm, hi_mm):
-        lo_mm, hi_mm = trim_to_step_mm(lo_mm, hi_mm)
-        row = _round_mm(row)
-        lo_mm = _round_mm(lo_mm)
-        hi_mm = _round_mm(hi_mm)
-        if own_axis == 'x':
-            x0_mm, y0_mm, x1_mm, y1_mm = lo_mm, row, hi_mm, row
-        else:
-            x0_mm, y0_mm, x1_mm, y1_mm = row, lo_mm, row, hi_mm
-        _warn_if_outside_bbox(x0_mm, y0_mm, xmin_mm, xmax_mm, ymin_mm, ymax_mm,
-                               'along_{} main bar'.format(own_axis))
-        _warn_if_outside_bbox(x1_mm, y1_mm, xmin_mm, xmax_mm, ymin_mm, ymax_mm,
-                               'along_{} main bar'.format(own_axis))
-        p0 = DB.XYZ(x0_mm / _MM_PER_FT, y0_mm / _MM_PER_FT, own_z_ft)
-        p1 = DB.XYZ(x1_mm / _MM_PER_FT, y1_mm / _MM_PER_FT, own_z_ft)
-        return DB.Line.CreateBound(p0, p1)
+        return _direction_bar_line(DB, own_axis, own_z_ft, xmin_mm, xmax_mm, ymin_mm, ymax_mm,
+                                   row, lo_mm, hi_mm)
 
     row_index = dict((row, k) for k, (row, _) in enumerate(rows_with_ivs))
 
     def _first_mm(row):
         return stagger_first_mm if (stagger_laps and row_index[row] % 2) else None
 
+    def _pieces(line, first_length_mm):
+        return _finalize_bar_pieces(engine, footing_mod, line, max_stock_length_mm,
+                                    lap_length_mm, use_legs, leg_length_mm, leg_direction,
+                                    first_length_mm)
+
     sets, bars = [], []
     for run in _group_uniform_runs(rows_with_ivs, _intervals_equal):
-        first_row, ivs = run[0]
         if len(run) < 2:
-            for (lo_mm, hi_mm) in ivs:
-                line = _make_line(first_row, lo_mm, hi_mm)
-                for chain in _finalize_bar_pieces(engine, footing_mod, line, max_stock_length_mm,
-                                                   lap_length_mm, use_legs, leg_length_mm, leg_direction,
-                                                   _first_mm(first_row)):
-                    bars.append({'curves': chain, 'normal': normal})
+            _direction_single_row_bars(run, _make_line, _first_mm, _pieces, normal, bars)
             continue
-        for (lo_mm, hi_mm) in ivs:
-            # Materialize EVERY row's own chain for this interval slot
-            # (Phase 2.5 item 2) — a Rebar Set's own
-            # SetLayoutAsMaximumSpacing propagation is not guaranteed
-            # to succeed for every shape (see rebar_engine.py's own
-            # confidence notes); ui.py's creation step needs the FULL
-            # per-row geometry on hand so a failed Set can be rebuilt
-            # via create_freeform_group instead of silently staying a
-            # single un-propagated bar ("zero loose bars", per the
-            # brief). Since every row in a uniform run shares the
-            # identical (lo_mm, hi_mm), the split-piece COUNT and lap
-            # pattern is identical too — only the row coordinate
-            # differs — so each piece slot k lines up 1:1 across rows.
-            per_row_chains = [
-                _finalize_bar_pieces(engine, footing_mod, _make_line(row, lo_mm, hi_mm),
-                                     max_stock_length_mm, lap_length_mm,
-                                     use_legs, leg_length_mm, leg_direction, _first_mm(row))
-                for row, _ in run
-            ]
-            if all(len(chains) == 1 for chains in per_row_chains):
-                groups = [list(range(len(run)))]
-            else:
-                # staggered rows differ from their neighbours: one Set per row parity
-                groups = [[r for r in range(len(run)) if row_index[run[r][0]] % 2 == parity]
-                          for parity in (0, 1)]
-            for group in groups:
-                if not group:
-                    continue
-                if len(group) == 1:
-                    for chain in per_row_chains[group[0]]:
-                        bars.append({'curves': chain, 'normal': normal})
-                    continue
-                rows = [run[r][0] for r in group]
-                for k in range(len(per_row_chains[group[0]])):
-                    materialized = [{'curves': per_row_chains[r][k], 'normal': normal} for r in group]
-                    sets.append({'curves': per_row_chains[group[0]][k], 'normal': normal,
-                                 'array_length_mm': abs(rows[-1] - rows[0]),
-                                 'spacing_mm': abs(rows[1] - rows[0]) + 0.01,  # no extra bar from rounding
-                                 'materialized_bars': materialized})
-    notes = []
-    if dropped_short:
-        notes.append(u'{} H{:.0f} bar(s) along {} shorter than their anchorage length ({:.0f} mm) left '
-                     u'out in an acute corner; check the corner needs no trimming bars.'.format(
-                         dropped_short, float(own_dia_mm), own_axis.upper(), float(min_bar_mm)))
+        _direction_run_sets(run, row_index, _make_line, _first_mm, _pieces, normal, sets, bars)
+    notes = _direction_short_notes(dropped_short, own_dia_mm, own_axis, min_bar_mm)
     return {'sets': sets, 'bars': bars, 'notes': notes}
 
 
