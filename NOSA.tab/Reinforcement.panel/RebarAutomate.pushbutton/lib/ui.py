@@ -157,6 +157,203 @@ class _ReinforcementEventHandler(IExternalEventHandler):
         self.window = window
         self.pending = None
 
+    @staticmethod
+    def _selection_filter_and_prompt(mode):
+        """Selection filter and status-bar prompt for the tab's generation mode."""
+        if mode == 'columns':
+            sel_filter = _CategorySelectionFilter([_cat_id('OST_StructuralColumns')])
+            prompt = u'Select Structural Columns to reinforce, then click Finish.'
+        elif mode == 'beams':
+            sel_filter = _CategorySelectionFilter([_cat_id('OST_StructuralFraming'),
+                                                   _cat_id('OST_StructuralFoundation')])
+            prompt = u'Select Structural Framing (beams) or ground beams to reinforce, then click Finish.'
+        elif mode == 'walls':
+            sel_filter = _CategorySelectionFilter([_cat_id('OST_Walls')])
+            prompt = u'Select Walls to reinforce, then click Finish.'
+        elif mode == 'stairs':
+            sel_filter = _CategorySelectionFilter([_cat_id('OST_Stairs')])
+            prompt = u'Select cast-in-place Stairs to reinforce, then click Finish.'
+        else:
+            sel_filter = _CategorySelectionFilter([_cat_id('OST_StructuralFoundation'), _cat_id('OST_Floors')])
+            prompt = (u'Select Structural Foundations and/or Floors to reinforce, '
+                      u'then click Finish.')
+        return sel_filter, prompt
+
+    @staticmethod
+    def _pick_valid_hosts(window, uidoc, sel_filter, prompt):
+        """Picked elements that can host rebar; None when Execute must stop."""
+        try:
+            refs = uidoc.Selection.PickObjects(ObjectType.Element, sel_filter, prompt)
+        except OperationCanceledException:
+            # Silent cancel — user backed out of selection. Focus
+            # returns to the window via the outer finally below.
+            return None
+
+        elements = [uidoc.Document.GetElement(r.ElementId) for r in refs]
+        invalid = [e for e in elements if not _is_valid_rebar_host(e)]
+        if invalid:
+            forms.alert(u'{} selected element(s) cannot host rebar and were skipped: {}. '
+                        u'Revit only accepts structural concrete hosts — for a floor or '
+                        u'foundation slab, tick "Structural" and give it a concrete '
+                        u'structural layer.'.format(
+                            len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)))
+            elements = [e for e in elements if e not in invalid]
+        if elements and not window._ensure_shared_params():
+            return None
+        return elements
+
+    @staticmethod
+    def _generate_columns(window, elements, values):
+        """Column mode: run the batch and show its result."""
+        if not elements:
+            forms.alert(u'No Structural Columns selected.')
+            return
+        window.SetLoading(True, u'Generating column reinforcement…')
+        try:
+            batch = rebar_batch.RebarBatch(
+                window.doc, standard=window.ra_standard,
+                generator_version=window.ra_generator_version,
+                standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
+                layers=window._pending_layers, locations=window._pending_locations,
+                mark_prefix=window._partition())
+            batch_result = batch.run(
+                lambda: window._run_column_reinforcement(elements, values))
+            summary = dict(batch_result.summary)
+            summary['errors'] = batch_result.errors
+        except Exception as e:
+            forms.alert(u'Column reinforcement generation failed:\n{}'.format(e))
+            return
+        finally:
+            window.SetLoading(False)
+        window._show_column_result(elements, summary)
+        window._refresh_batch_list()
+
+    @staticmethod
+    def _generate_beams(window, elements, values):
+        """Beam mode: keep framing and ground beams, run the batch and show its result."""
+        elements = [e for e in elements if get_id_value(e.Category.Id) ==
+                    _cat_id('OST_StructuralFraming') or is_ground_beam(e)]
+        if not elements:
+            forms.alert(u'No Structural Framing (beams) selected.')
+            return
+        window.SetLoading(True, u'Generating beam reinforcement…')
+        try:
+            batch = rebar_batch.RebarBatch(
+                window.doc, standard=window.ra_standard,
+                generator_version=window.ra_generator_version,
+                standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
+                layers=window._pending_layers, locations=window._pending_locations,
+                mark_prefix=window._partition())
+            batch_result = batch.run(
+                lambda: window._run_beam_reinforcement(elements, values))
+            summary = dict(batch_result.summary)
+            summary['errors'] = list(batch_result.errors)
+            summary['joints'] = window._resolve_joints(elements, summary['errors'])
+        except Exception as e:
+            forms.alert(u'Beam reinforcement generation failed:\n{}'.format(e))
+            return
+        finally:
+            window.SetLoading(False)
+        window._show_beam_result(elements, summary)
+        window._refresh_batch_list()
+
+    @staticmethod
+    def _generate_walls(window, elements, values):
+        """Wall mode: run the batch and show its result with the mesh notes."""
+        if not elements:
+            forms.alert(u'No Walls selected.')
+            return
+        window.SetLoading(True, u'Generating wall reinforcement…')
+        try:
+            batch = rebar_batch.RebarBatch(
+                window.doc, standard=window.ra_standard,
+                generator_version=window.ra_generator_version,
+                standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
+                layers=window._pending_layers, locations=window._pending_locations,
+                mark_prefix=window._partition())
+            batch_result = batch.run(
+                lambda: window._run_wall_reinforcement(elements, values))
+            summary = dict(batch_result.summary)
+            import fit_checks   # T8.47, SMDSC 4th ed. 5.2: clear gaps and pitch of the meshes
+            summary['errors'] = list(batch_result.errors) + fit_checks.mesh_notes('walls', values)
+        except Exception as e:
+            forms.alert(u'Wall reinforcement generation failed:\n{}'.format(e))
+            return
+        finally:
+            window.SetLoading(False)
+        window._show_wall_result(elements, summary)
+        window._refresh_batch_list()
+
+    @staticmethod
+    def _generate_stairs(window, elements, values):
+        """Stair mode: run the batch and show its result."""
+        if not elements:
+            forms.alert(u'No cast-in-place Stairs selected. Assembled and precast stairs '
+                        u'cannot host rebar.')
+            return
+        window.SetLoading(True, u'Generating stair reinforcement…')
+        try:
+            batch = rebar_batch.RebarBatch(
+                window.doc, standard=window.ra_standard,
+                generator_version=window.ra_generator_version,
+                standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
+                layers=window._pending_layers, locations=window._pending_locations,
+                mark_prefix=window._partition())
+            batch_result = batch.run(
+                lambda: window._run_stair_reinforcement(elements, values))
+            summary = dict(batch_result.summary)
+            summary['errors'] = batch_result.errors
+        except Exception as e:
+            forms.alert(u'Stair reinforcement generation failed:\n{}'.format(e))
+            return
+        finally:
+            window.SetLoading(False)
+        window._show_stair_result(elements, summary)
+        window._refresh_batch_list()
+
+    @staticmethod
+    def _generate_footings_floors(window, elements, values):
+        """Footing/floor mode: split the hosts per tab, run the batch and show its result."""
+        footings = [e for e in elements if e.Category is not None and
+                    get_id_value(e.Category.Id) == _cat_id('OST_StructuralFoundation')]
+        floors = [e for e in elements if e.Category is not None and
+                  get_id_value(e.Category.Id) == _cat_id('OST_Floors')]
+        # Phase 10: the Slabs tab acts on floors and foundation slabs, Bases & pile caps on the rest
+        footings, floors = window._slab_tab_hosts(footings, floors)
+        if not footings and not floors:
+            forms.alert(u'Nothing this tab reinforces is selected: floors and foundation slabs on Slabs, '
+                        u'pad and strip footings and pile caps on Bases & pile caps.')
+            return
+
+        footings_only_extras = (values['include_side_rebar'] or values['include_dowels']
+                                or values['generate_sections'])
+        if footings_only_extras and floors and not footings:
+            forms.alert(u'Side Rebar, Dowels and Detail Sections are footing-only '
+                        u'features. Only Floors are selected, so they will be '
+                        u'skipped for this run.')
+
+        window.SetLoading(True, u'Generating reinforcement…')
+        try:
+            batch = rebar_batch.RebarBatch(
+                window.doc, standard=window.ra_standard,
+                generator_version=window.ra_generator_version,
+                standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
+                layers=window._pending_layers, locations=window._pending_locations,
+                mark_prefix=window._partition())
+            batch_result = batch.run(
+                lambda: window._run_reinforcement(footings, floors, values))
+            summary = dict(batch_result.summary)
+            import fit_checks   # T8.47, SMDSC 4th ed. 5.2: clear gaps and pitch of the meshes
+            summary['errors'] = (list(batch_result.errors)
+                                 + fit_checks.mesh_notes('footings_floors', values))
+        except Exception as e:
+            forms.alert(u'Reinforcement generation failed:\n{}'.format(e))
+            return
+        finally:
+            window.SetLoading(False)
+        window._show_reinforcement_result(footings, floors, summary)
+        window._refresh_batch_list()
+
     def Execute(self, uiapp):
         window = self.window
         ctx = self.pending
@@ -170,180 +367,22 @@ class _ReinforcementEventHandler(IExternalEventHandler):
         try:
             if not window._same_document(uiapp):
                 return
-            if mode == 'columns':
-                sel_filter = _CategorySelectionFilter([_cat_id('OST_StructuralColumns')])
-                prompt = u'Select Structural Columns to reinforce, then click Finish.'
-            elif mode == 'beams':
-                sel_filter = _CategorySelectionFilter([_cat_id('OST_StructuralFraming'),
-                                                       _cat_id('OST_StructuralFoundation')])
-                prompt = u'Select Structural Framing (beams) or ground beams to reinforce, then click Finish.'
-            elif mode == 'walls':
-                sel_filter = _CategorySelectionFilter([_cat_id('OST_Walls')])
-                prompt = u'Select Walls to reinforce, then click Finish.'
-            elif mode == 'stairs':
-                sel_filter = _CategorySelectionFilter([_cat_id('OST_Stairs')])
-                prompt = u'Select cast-in-place Stairs to reinforce, then click Finish.'
-            else:
-                sel_filter = _CategorySelectionFilter([_cat_id('OST_StructuralFoundation'), _cat_id('OST_Floors')])
-                prompt = (u'Select Structural Foundations and/or Floors to reinforce, '
-                          u'then click Finish.')
+            sel_filter, prompt = self._selection_filter_and_prompt(mode)
 
-            try:
-                refs = uidoc.Selection.PickObjects(ObjectType.Element, sel_filter, prompt)
-            except OperationCanceledException:
-                # Silent cancel — user backed out of selection. Focus
-                # returns to the window via the outer finally below.
-                return
-
-            elements = [uidoc.Document.GetElement(r.ElementId) for r in refs]
-            invalid = [e for e in elements if not _is_valid_rebar_host(e)]
-            if invalid:
-                forms.alert(u'{} selected element(s) cannot host rebar and were skipped: {}. '
-                            u'Revit only accepts structural concrete hosts — for a floor or '
-                            u'foundation slab, tick "Structural" and give it a concrete '
-                            u'structural layer.'.format(
-                                len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)))
-                elements = [e for e in elements if e not in invalid]
-            if elements and not window._ensure_shared_params():
+            elements = self._pick_valid_hosts(window, uidoc, sel_filter, prompt)
+            if elements is None:
                 return
 
             if mode == 'columns':
-                if not elements:
-                    forms.alert(u'No Structural Columns selected.')
-                    return
-                window.SetLoading(True, u'Generating column reinforcement…')
-                try:
-                    batch = rebar_batch.RebarBatch(
-                        window.doc, standard=window.ra_standard,
-                        generator_version=window.ra_generator_version,
-                        standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
-                        layers=window._pending_layers, locations=window._pending_locations,
-                        mark_prefix=window._partition())
-                    batch_result = batch.run(
-                        lambda: window._run_column_reinforcement(elements, values))
-                    summary = dict(batch_result.summary)
-                    summary['errors'] = batch_result.errors
-                except Exception as e:
-                    forms.alert(u'Column reinforcement generation failed:\n{}'.format(e))
-                    return
-                finally:
-                    window.SetLoading(False)
-                window._show_column_result(elements, summary)
-                window._refresh_batch_list()
+                self._generate_columns(window, elements, values)
             elif mode == 'beams':
-                elements = [e for e in elements if get_id_value(e.Category.Id) ==
-                            _cat_id('OST_StructuralFraming') or is_ground_beam(e)]
-                if not elements:
-                    forms.alert(u'No Structural Framing (beams) selected.')
-                    return
-                window.SetLoading(True, u'Generating beam reinforcement…')
-                try:
-                    batch = rebar_batch.RebarBatch(
-                        window.doc, standard=window.ra_standard,
-                        generator_version=window.ra_generator_version,
-                        standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
-                        layers=window._pending_layers, locations=window._pending_locations,
-                        mark_prefix=window._partition())
-                    batch_result = batch.run(
-                        lambda: window._run_beam_reinforcement(elements, values))
-                    summary = dict(batch_result.summary)
-                    summary['errors'] = list(batch_result.errors)
-                    summary['joints'] = window._resolve_joints(elements, summary['errors'])
-                except Exception as e:
-                    forms.alert(u'Beam reinforcement generation failed:\n{}'.format(e))
-                    return
-                finally:
-                    window.SetLoading(False)
-                window._show_beam_result(elements, summary)
-                window._refresh_batch_list()
+                self._generate_beams(window, elements, values)
             elif mode == 'walls':
-                if not elements:
-                    forms.alert(u'No Walls selected.')
-                    return
-                window.SetLoading(True, u'Generating wall reinforcement…')
-                try:
-                    batch = rebar_batch.RebarBatch(
-                        window.doc, standard=window.ra_standard,
-                        generator_version=window.ra_generator_version,
-                        standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
-                        layers=window._pending_layers, locations=window._pending_locations,
-                        mark_prefix=window._partition())
-                    batch_result = batch.run(
-                        lambda: window._run_wall_reinforcement(elements, values))
-                    summary = dict(batch_result.summary)
-                    import fit_checks   # T8.47, SMDSC 4th ed. 5.2: clear gaps and pitch of the meshes
-                    summary['errors'] = list(batch_result.errors) + fit_checks.mesh_notes('walls', values)
-                except Exception as e:
-                    forms.alert(u'Wall reinforcement generation failed:\n{}'.format(e))
-                    return
-                finally:
-                    window.SetLoading(False)
-                window._show_wall_result(elements, summary)
-                window._refresh_batch_list()
+                self._generate_walls(window, elements, values)
             elif mode == 'stairs':
-                if not elements:
-                    forms.alert(u'No cast-in-place Stairs selected. Assembled and precast stairs '
-                                u'cannot host rebar.')
-                    return
-                window.SetLoading(True, u'Generating stair reinforcement…')
-                try:
-                    batch = rebar_batch.RebarBatch(
-                        window.doc, standard=window.ra_standard,
-                        generator_version=window.ra_generator_version,
-                        standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
-                        layers=window._pending_layers, locations=window._pending_locations,
-                        mark_prefix=window._partition())
-                    batch_result = batch.run(
-                        lambda: window._run_stair_reinforcement(elements, values))
-                    summary = dict(batch_result.summary)
-                    summary['errors'] = batch_result.errors
-                except Exception as e:
-                    forms.alert(u'Stair reinforcement generation failed:\n{}'.format(e))
-                    return
-                finally:
-                    window.SetLoading(False)
-                window._show_stair_result(elements, summary)
-                window._refresh_batch_list()
+                self._generate_stairs(window, elements, values)
             else:
-                footings = [e for e in elements if e.Category is not None and
-                            get_id_value(e.Category.Id) == _cat_id('OST_StructuralFoundation')]
-                floors = [e for e in elements if e.Category is not None and
-                          get_id_value(e.Category.Id) == _cat_id('OST_Floors')]
-                # Phase 10: the Slabs tab acts on floors and foundation slabs, Bases & pile caps on the rest
-                footings, floors = window._slab_tab_hosts(footings, floors)
-                if not footings and not floors:
-                    forms.alert(u'Nothing this tab reinforces is selected: floors and foundation slabs on Slabs, '
-                                u'pad and strip footings and pile caps on Bases & pile caps.')
-                    return
-
-                footings_only_extras = (values['include_side_rebar'] or values['include_dowels']
-                                        or values['generate_sections'])
-                if footings_only_extras and floors and not footings:
-                    forms.alert(u'Side Rebar, Dowels and Detail Sections are footing-only '
-                                u'features. Only Floors are selected, so they will be '
-                                u'skipped for this run.')
-
-                window.SetLoading(True, u'Generating reinforcement…')
-                try:
-                    batch = rebar_batch.RebarBatch(
-                        window.doc, standard=window.ra_standard,
-                        generator_version=window.ra_generator_version,
-                        standard_code=window.ra_project.get('standard_code', rebar_project.DEFAULT_STANDARD_CODE),
-                        layers=window._pending_layers, locations=window._pending_locations,
-                        mark_prefix=window._partition())
-                    batch_result = batch.run(
-                        lambda: window._run_reinforcement(footings, floors, values))
-                    summary = dict(batch_result.summary)
-                    import fit_checks   # T8.47, SMDSC 4th ed. 5.2: clear gaps and pitch of the meshes
-                    summary['errors'] = (list(batch_result.errors)
-                                         + fit_checks.mesh_notes('footings_floors', values))
-                except Exception as e:
-                    forms.alert(u'Reinforcement generation failed:\n{}'.format(e))
-                    return
-                finally:
-                    window.SetLoading(False)
-                window._show_reinforcement_result(footings, floors, summary)
-                window._refresh_batch_list()
+                self._generate_footings_floors(window, elements, values)
         finally:
             window.Show()
 
@@ -1974,150 +2013,109 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             created_rebars.append(rebar)
         return left
 
-    def _create_grouped_bars(self, wrapper, host, grouped, bar_type, errors, created_rebars, label,
-                              layer=None):
-        """
-        Phase 2.3 — floors' main-grid bars and perimeter closure U-bars
-        come back from floor_rebar.py as {'sets': [...], 'bars': [...]}:
-        a `set` entry is a maximal run of rows sharing an identical
-        clipped shape, created as ONE Rebar Set via create_rebar_set
-        (MRA/schedule-friendly, the same mechanism footings already
-        use); a `bar` entry is a genuinely one-off segment (an
-        irregular transition row near a chamfer/hole edge). Either
-        entry may carry an optional 'style' of 'StirrupTie' (a closed
-        link replacing two colliding perimeter U-bars in a narrow zone
-        — see floor_rebar.py's Phase 2.3 item 4) instead of the default
-        open (Standard) shape.
+    def _try_grouped_rebar_set(self, wrapper, host, s, bar_type, style, created_rebars, label, layer):
+        """Try one set entry as a Rebar Set; True when it propagated and was kept."""
+        if self._set_runs_along_its_plane(s):
+            # rows stepping along an inclined edge: no Rebar Set can hold them (Revit throws
+            # "An internal error has occurred"), straight to the varying set below
+            rebar = None
+            wrapper.last_error = u'rows step along an inclined edge'
+        else:
+            # a closed link is bent with its hooks (shape 52, decision 4 of 2026-10-24) wherever it is made:
+            # starter links round a column's cage were still shape 51 (2026-10-25, Revit 2024/2025 F10-06)
+            rebar = wrapper.create_rebar_set(
+                host, s['curves'], bar_type, s['spacing_mm'], s['array_length_mm'],
+                normal=s['normal'], style=style,
+                transaction_name=u'NOSA — Create {}'.format(label),
+                link_hook=re_engine.get_link_hook_type(self.doc) if s.get('style') == 'StirrupTie' else None)
+        propagated = rebar is not None and not (
+            wrapper.last_error and u'propagation failed' in wrapper.last_error)
+        if propagated:
+            self._stamp_layer(rebar, layer)
+            created_rebars.append(rebar)
+            return True
 
-        PHASE 3.5 REVERSAL — MRA/Rebar Sets are NON-NEGOTIABLE. The
-        previous turn's "fix" (routing everything through
-        create_from_curves for correct Shape 21/01 naming) is REVERTED:
-        it silently traded away Multi-Rebar Annotation and schedule
-        grouping — genuinely load-bearing for production drawings — to
-        chase a shape name in the model tree that has no drawing-side
-        consequence. The correct priority order, restated: a `set`
-        entry ALWAYS tries create_rebar_set first
-        (SetLayoutAsMaximumSpacing — MRA-friendly, one element for a
-        whole uniform run); if that Set's own propagation fails, OR for
-        a standalone irregular `bars` entry (a chamfer/hole transition
-        row a Set cannot represent), the fallback is
-        create_freeform_group — bundling the whole remainder into ONE
-        MRA-taggable Rebar element — NOT a loop of individual
-        create_from_curves bars. If Revit reports that bundled element
-        as generic "Shape 00", THAT IS ACCEPTED: one boundable,
-        schedulable Shape-00 Set beats a thousand named-but-ungroupable
-        loose bars that sink the model. Only if create_freeform_group
-        ITSELF fails does this fall back further to individual
-        create_from_curves bars, per row — the true last resort, not
-        the default path for irregular geometry.
+        if rebar is not None:
+            # A single, un-propagated bar was created under the Set
+            # attempt — remove it before rebuilding the run via
+            # FreeForm, so the two paths never both leave geometry
+            # behind for the same run.
+            try:
+                with nosa_tx.revit_transaction(u'NOSA — Remove Unpropagated Bar'):
+                    self.doc.Delete(rebar.Id)
+            except Exception:
+                log_swallowed(_LOG, u'RebarAutomateWindow._create_grouped_bars')
+        return False
 
-        2026-10-05 (user decision): before FreeForm, rows cut by an
-        inclined face become Revit varying rebar sets (one element per
-        run, MRA-taggable, real shape code, every bar its own length as a
-        sub-mark in the BBS); FreeForm is left for what no varying set
-        can follow.
-        """
-        errors.extend(grouped.get('notes') or [])
-        if bar_type is None:
-            return
-        style_map = {'StirrupTie': DBS.RebarStyle.StirrupTie}
-        for s in grouped.get('sets', []):
-            style = style_map.get(s.get('style'))
-            if self._set_runs_along_its_plane(s):
-                # rows stepping along an inclined edge: no Rebar Set can hold them (Revit throws
-                # "An internal error has occurred"), straight to the varying set below
-                rebar = None
-                wrapper.last_error = u'rows step along an inclined edge'
-            else:
-                # a closed link is bent with its hooks (shape 52, decision 4 of 2026-10-24) wherever it is made:
-                # starter links round a column's cage were still shape 51 (2026-10-25, Revit 2024/2025 F10-06)
-                rebar = wrapper.create_rebar_set(
-                    host, s['curves'], bar_type, s['spacing_mm'], s['array_length_mm'],
-                    normal=s['normal'], style=style,
-                    transaction_name=u'NOSA — Create {}'.format(label),
-                    link_hook=re_engine.get_link_hook_type(self.doc) if s.get('style') == 'StirrupTie' else None)
-            propagated = rebar is not None and not (
-                wrapper.last_error and u'propagation failed' in wrapper.last_error)
-            if propagated:
-                self._stamp_layer(rebar, layer)
-                created_rebars.append(rebar)
-                continue
+    def _create_unpropagated_set(self, wrapper, host, s, bar_type, style, errors, created_rebars, label, layer):
+        """Rebuild one set entry that did not propagate: varying sets, FreeForm, then single bars."""
+        materialized = s.get('materialized_bars', [])
+        if len(materialized) >= 2:
+            # 2026-10-05: rows Revit cannot propagate (bars along an inclined edge) become
+            # varying sets whose ends follow the faces; FreeForm only for what is left
+            materialized = self._create_varying_runs(
+                wrapper, host, materialized, bar_type, style, label, layer, created_rebars)
+            if not materialized:
+                return
+        # PHASE 3.5.8 (2026-09-02, explicit user request) — hole-closure
+        # U-bars must report their real Shape (e.g. 21), never generic
+        # "Shape 00": for a `set` FLAGGED is_hole, skip the FreeForm
+        # fallback entirely and go straight to individual
+        # create_from_curves bars if the Set itself didn't propagate —
+        # losing MRA/schedule grouping for just this hole's run, in
+        # exchange for a correctly-named shape, per explicit user
+        # choice over the codebase's general "grouping > shape name"
+        # default (still used everywhere else — outer perimeter sets
+        # included).
+        if len(materialized) >= 2 and not s.get('is_hole'):
+            curve_groups = [b['curves'] for b in materialized]
+            ff_rebar = wrapper.create_freeform_group(
+                host, curve_groups, bar_type,
+                transaction_name=u'NOSA — Create {} (FreeForm fallback)'.format(label))
+            if ff_rebar is not None:
+                self._stamp_layer(ff_rebar, layer)
+                created_rebars.append(ff_rebar)
+                return
+            errors.append(u'Host {}: {} (set) — Set propagation failed and the '
+                          u'FreeForm fallback also failed ({}); created as '
+                          u'individual bars (not MRA-groupable).'.format(
+                              get_id_value(host.Id), label, wrapper.last_error))
+            for b in materialized:
+                rb = wrapper.create_from_curves(
+                    host, b['curves'], bar_type, normal=b['normal'], style=style,
+                    transaction_name=u'NOSA — Create {}'.format(label))
+                if rb is None:
+                    errors.append(u'Host {}: {} — {}'.format(
+                        get_id_value(host.Id), label, wrapper.last_error))
+                else:
+                    self._stamp_layer(rb, layer)
+                    created_rebars.append(rb)
+        elif materialized:
+            # is_hole Set whose propagation failed — per explicit user
+            # choice above, go straight to individual create_from_curves
+            # (real Shape code, e.g. 21) instead of FreeForm (Shape 00).
+            errors.append(u'Host {}: {} (set, hole closure) — Set '
+                          u'propagation failed ({}); creating individual '
+                          u'bars to keep the real Shape code (not '
+                          u'MRA-groupable).'.format(
+                              get_id_value(host.Id), label, wrapper.last_error))
+            for b in materialized:
+                rb = wrapper.create_from_curves(
+                    host, b['curves'], bar_type, normal=b['normal'], style=style,
+                    transaction_name=u'NOSA — Create {}'.format(label))
+                if rb is None:
+                    errors.append(u'Host {}: {} — {}'.format(
+                        get_id_value(host.Id), label, wrapper.last_error))
+                else:
+                    self._stamp_layer(rb, layer)
+                    created_rebars.append(rb)
+        else:
+            errors.append(u'Host {}: {} (set) — {}'.format(
+                get_id_value(host.Id), label, wrapper.last_error))
 
-            if rebar is not None:
-                # A single, un-propagated bar was created under the Set
-                # attempt — remove it before rebuilding the run via
-                # FreeForm, so the two paths never both leave geometry
-                # behind for the same run.
-                try:
-                    with nosa_tx.revit_transaction(u'NOSA — Remove Unpropagated Bar'):
-                        self.doc.Delete(rebar.Id)
-                except Exception:
-                    log_swallowed(_LOG, u'RebarAutomateWindow._create_grouped_bars')
-
-            materialized = s.get('materialized_bars', [])
-            if len(materialized) >= 2:
-                # 2026-10-05: rows Revit cannot propagate (bars along an inclined edge) become
-                # varying sets whose ends follow the faces; FreeForm only for what is left
-                materialized = self._create_varying_runs(
-                    wrapper, host, materialized, bar_type, style, label, layer, created_rebars)
-                if not materialized:
-                    continue
-            # PHASE 3.5.8 (2026-09-02, explicit user request) — hole-closure
-            # U-bars must report their real Shape (e.g. 21), never generic
-            # "Shape 00": for a `set` FLAGGED is_hole, skip the FreeForm
-            # fallback entirely and go straight to individual
-            # create_from_curves bars if the Set itself didn't propagate —
-            # losing MRA/schedule grouping for just this hole's run, in
-            # exchange for a correctly-named shape, per explicit user
-            # choice over the codebase's general "grouping > shape name"
-            # default (still used everywhere else — outer perimeter sets
-            # included).
-            if len(materialized) >= 2 and not s.get('is_hole'):
-                curve_groups = [b['curves'] for b in materialized]
-                ff_rebar = wrapper.create_freeform_group(
-                    host, curve_groups, bar_type,
-                    transaction_name=u'NOSA — Create {} (FreeForm fallback)'.format(label))
-                if ff_rebar is not None:
-                    self._stamp_layer(ff_rebar, layer)
-                    created_rebars.append(ff_rebar)
-                    continue
-                errors.append(u'Host {}: {} (set) — Set propagation failed and the '
-                              u'FreeForm fallback also failed ({}); created as '
-                              u'individual bars (not MRA-groupable).'.format(
-                                  get_id_value(host.Id), label, wrapper.last_error))
-                for b in materialized:
-                    rb = wrapper.create_from_curves(
-                        host, b['curves'], bar_type, normal=b['normal'], style=style,
-                        transaction_name=u'NOSA — Create {}'.format(label))
-                    if rb is None:
-                        errors.append(u'Host {}: {} — {}'.format(
-                            get_id_value(host.Id), label, wrapper.last_error))
-                    else:
-                        self._stamp_layer(rb, layer)
-                        created_rebars.append(rb)
-            elif materialized:
-                # is_hole Set whose propagation failed — per explicit user
-                # choice above, go straight to individual create_from_curves
-                # (real Shape code, e.g. 21) instead of FreeForm (Shape 00).
-                errors.append(u'Host {}: {} (set, hole closure) — Set '
-                              u'propagation failed ({}); creating individual '
-                              u'bars to keep the real Shape code (not '
-                              u'MRA-groupable).'.format(
-                                  get_id_value(host.Id), label, wrapper.last_error))
-                for b in materialized:
-                    rb = wrapper.create_from_curves(
-                        host, b['curves'], bar_type, normal=b['normal'], style=style,
-                        transaction_name=u'NOSA — Create {}'.format(label))
-                    if rb is None:
-                        errors.append(u'Host {}: {} — {}'.format(
-                            get_id_value(host.Id), label, wrapper.last_error))
-                    else:
-                        self._stamp_layer(rb, layer)
-                        created_rebars.append(rb)
-            else:
-                errors.append(u'Host {}: {} (set) — {}'.format(
-                    get_id_value(host.Id), label, wrapper.last_error))
-
+    def _create_loose_grouped_bars(self, wrapper, host, grouped, bar_type, errors, created_rebars, label,
+                                   layer, style_map):
+        """Loose `bars` entries: varying sets, straight runs, FreeForm, then single bars."""
         loose_bars = grouped.get('bars', [])
         # PHASE 3.5.8 (2026-09-02) — hole-closure U-bars (is_hole=True)
         # never enter the FreeForm bundle, even when there are 2+ of them:
@@ -2181,6 +2179,63 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             else:
                 self._stamp_layer(rebar, layer)
                 created_rebars.append(rebar)
+
+    def _create_grouped_bars(self, wrapper, host, grouped, bar_type, errors, created_rebars, label,
+                              layer=None):
+        """
+        Phase 2.3 — floors' main-grid bars and perimeter closure U-bars
+        come back from floor_rebar.py as {'sets': [...], 'bars': [...]}:
+        a `set` entry is a maximal run of rows sharing an identical
+        clipped shape, created as ONE Rebar Set via create_rebar_set
+        (MRA/schedule-friendly, the same mechanism footings already
+        use); a `bar` entry is a genuinely one-off segment (an
+        irregular transition row near a chamfer/hole edge). Either
+        entry may carry an optional 'style' of 'StirrupTie' (a closed
+        link replacing two colliding perimeter U-bars in a narrow zone
+        — see floor_rebar.py's Phase 2.3 item 4) instead of the default
+        open (Standard) shape.
+
+        PHASE 3.5 REVERSAL — MRA/Rebar Sets are NON-NEGOTIABLE. The
+        previous turn's "fix" (routing everything through
+        create_from_curves for correct Shape 21/01 naming) is REVERTED:
+        it silently traded away Multi-Rebar Annotation and schedule
+        grouping — genuinely load-bearing for production drawings — to
+        chase a shape name in the model tree that has no drawing-side
+        consequence. The correct priority order, restated: a `set`
+        entry ALWAYS tries create_rebar_set first
+        (SetLayoutAsMaximumSpacing — MRA-friendly, one element for a
+        whole uniform run); if that Set's own propagation fails, OR for
+        a standalone irregular `bars` entry (a chamfer/hole transition
+        row a Set cannot represent), the fallback is
+        create_freeform_group — bundling the whole remainder into ONE
+        MRA-taggable Rebar element — NOT a loop of individual
+        create_from_curves bars. If Revit reports that bundled element
+        as generic "Shape 00", THAT IS ACCEPTED: one boundable,
+        schedulable Shape-00 Set beats a thousand named-but-ungroupable
+        loose bars that sink the model. Only if create_freeform_group
+        ITSELF fails does this fall back further to individual
+        create_from_curves bars, per row — the true last resort, not
+        the default path for irregular geometry.
+
+        2026-10-05 (user decision): before FreeForm, rows cut by an
+        inclined face become Revit varying rebar sets (one element per
+        run, MRA-taggable, real shape code, every bar its own length as a
+        sub-mark in the BBS); FreeForm is left for what no varying set
+        can follow.
+        """
+        errors.extend(grouped.get('notes') or [])
+        if bar_type is None:
+            return
+        style_map = {'StirrupTie': DBS.RebarStyle.StirrupTie}
+        for s in grouped.get('sets', []):
+            style = style_map.get(s.get('style'))
+            if self._try_grouped_rebar_set(wrapper, host, s, bar_type, style, created_rebars, label, layer):
+                continue
+            self._create_unpropagated_set(wrapper, host, s, bar_type, style, errors, created_rebars,
+                                          label, layer)
+
+        self._create_loose_grouped_bars(wrapper, host, grouped, bar_type, errors, created_rebars,
+                                        label, layer, style_map)
 
     # ── detail sections ───────────────────────────────────────────────────
 

@@ -439,27 +439,9 @@ def _strangers(doc, view):
     return [(_id(e.Id), what) for e, b, what in seen if not any(view_plan.boxes_touch(b, o) for o in own)]
 
 
-def audit_view(doc, view, sheet_number):
-    """Inventory and incidents of one view. Returns {'rows': [...], 'issues': [...], 'metrics': {...}}."""
+def _collect_labels(doc, view, f, sheet_number, vname, group, rows, issue):
+    """Label boxes, label info and leader segments of a view's tags and text notes; appends their rows."""
     from nosa_utils import annotation_audit as aa
-    from Autodesk.Revit.DB.Structure import Rebar
-    f = _Frame(view)
-    vname = _name(view)
-    rows, issues = [], []
-
-    def issue(cat, element, family, problem):
-        issues.append({'sheet': sheet_number, 'view': vname, 'category': cat, 'element': element,
-                       'family': family, 'problem': problem})
-
-    if _kind(view) == u'elevation':
-        for eid, what in _strangers(doc, view):
-            issue(u'A10', eid, what, u'concrete of another member drawn, touching none of the view\'s own')
-
-    # MRAs: their tag and indicator line belong together
-    group = {}
-    for m in _elements(doc, view, DB.MultiReferenceAnnotation):
-        group[_id(m.TagId)] = _id(m.Id)
-        group[_id(m.DimensionId)] = _id(m.Id)
     labels, label_info = {}, {}
     leaders = {}
     for tag in _elements(doc, view, DB.IndependentTag):
@@ -494,6 +476,11 @@ def audit_view(doc, view, sheet_number):
                            'tagged': [], 'group': None, 'word': note.Text.strip()}
         rows.append({'sheet': sheet_number, 'view': vname, 'kind': u'text', 'family': label_info[key]['family'],
                      'element': note.Text.strip()[:40], 'id': _id(note.Id)})
+    return labels, label_info, leaders
+
+
+def _collect_lines(doc, view, f, group):
+    """Dimension lines and texts, detail line segments and grid lines of a view, paper mm."""
     dim_lines, dim_texts = {}, {}
     for d in _elements(doc, view, DB.Dimension):
         if isinstance(d, DB.SpotDimension):
@@ -526,6 +513,12 @@ def audit_view(doc, view, sheet_number):
                 grids[u'G{}-{}'.format(_name(g), i)] = (f.xy(c.GetEndPoint(0)), f.xy(c.GetEndPoint(1)))
         except Exception:
             continue
+    return dim_lines, dim_texts, detail, grids
+
+
+def _visible_bars(doc, view, f):
+    """The view's bar segments and cut-bar dots, without those masked or outside the model crop."""
+    from nosa_utils import annotation_audit as aa
     bar_segs, bar_dots = _bars(doc, view, f)
     # only what the view draws: a bar under a masking region is hidden by it (a column cut to a stub under a beam
     # elevation, 2026-10-24 B3-B4)
@@ -541,6 +534,11 @@ def audit_view(doc, view, sheet_number):
         bar_segs = [(r, seg) for r, seg in bar_segs if aa.segment_hits_box(seg, seen_box)
                     or all(seen_box[0] <= q[0] <= seen_box[2] and seen_box[1] <= q[1] <= seen_box[3] for q in seg)]
         bar_dots = [d for d in bar_dots if aa.area_overlap(d, seen_box)]
+    return bar_segs, bar_dots
+
+
+def _check_indicators_along_bars(dim_lines, bar_segs, issue):
+    """A9: indicator lines printed along a bar."""
     from nosa_utils import presentation
     for dk, (seg, owner) in dim_lines.items():
         # A9 (2026-10-24, user: 4502 S1): an indicator line printed along a bar - parallel, nearer than 1 mm on paper
@@ -555,18 +553,23 @@ def audit_view(doc, view, sheet_number):
             if presentation.runs_along((ax, ay), u, (0.0, length), bseg, 1.0):
                 issue(u'A9', dk, u'indicator line', u'runs along bar {}'.format(_id(r.Id) if hasattr(r, 'Id') else r))
                 break
-    viewers = _viewer_heads(doc, view, f)
-    members = _members(doc, view, f)
-    member = _union(members)
-    crop = _crop(view, f)
 
-    if _kind(view) == u'plan':
-        others = _others_drawn(doc, view, f)
-        for key, box in labels.items():
-            for eid, what, ob in others:
-                if aa.area_overlap(box, ob):
-                    issue(u'A11', key, label_info[key]['family'], u'label over {} {}'.format(what.lower(), eid))
-                    break
+
+def _check_other_members(doc, view, f, labels, label_info, issue):
+    """A11: labels over the concrete of other members a plan draws."""
+    from nosa_utils import annotation_audit as aa
+    others = _others_drawn(doc, view, f)
+    for key, box in labels.items():
+        for eid, what, ob in others:
+            if aa.area_overlap(box, ob):
+                issue(u'A11', key, label_info[key]['family'], u'label over {} {}'.format(what.lower(), eid))
+                break
+
+
+def _check_label_overlaps(labels, label_info, dim_lines, dim_texts, grids, bar_segs, bar_dots, detail, leaders,
+                          viewers, crop, issue):
+    """A3 and A7: labels over other labels, lines, bars, section marks, or outside the crop."""
+    from nosa_utils import annotation_audit as aa
     same = lambda a, b: (label_info[a]['group'] is not None and label_info[a]['group'] == label_info[b]['group'])
     for a, b in aa.overlapping_pairs(labels, same=same):
         if aa.stacked_lines(labels[a], labels[b], label_info[a].get('word'), label_info[b].get('word')):
@@ -618,6 +621,11 @@ def audit_view(doc, view, sheet_number):
                 break
         if crop is not None and aa.outside(box, crop, tol=0.1):
             issue(u'A7', key, label_info[key]['family'], u'label outside the view\'s crop')
+
+
+def _check_crossings(detail, labels, leaders, dim_lines, member, issue):
+    """A4 and A4i: calling-up lines and leaders crossing one another or a dimension."""
+    from nosa_utils import annotation_audit as aa
     callout = aa.callout_lines(detail, list(labels.values()))
     lines_ = dict([(k, v) for k, v in detail.items() if k in callout] + list(leaders.items()))
     for a, b in aa.crossing_pairs(lines_, same=lambda a, b: a.split(u'-')[0] == b.split(u'-')[0]):
@@ -647,6 +655,11 @@ def audit_view(doc, view, sheet_number):
             issue(u'A4', lk, u'leader', u'crosses dimension {}'.format(real[0]))
         else:
             issue(u'A4i', lk, u'leader', u'crosses dimension {} across the whole member'.format(crossed[0]))
+
+
+def _check_bands(labels, label_info, member, issue):
+    """A1: label bands out of line around the member; returns the bands."""
+    from nosa_utils import annotation_audit as aa
     bands = []
     if member is not None:
         outer = dict((k, b) for k, b in labels.items() if label_info[k]['kind'] != u'text')
@@ -655,6 +668,44 @@ def audit_view(doc, view, sheet_number):
             if len(band['keys']) > 1 and band['spread'] > SPREAD_TOL_MM:
                 issue(u'A1', u', '.join(band['keys']), u'band',
                       u'{} band out of line by {:.1f} mm'.format(band['side'], band['spread']))
+    return bands
+
+
+def audit_view(doc, view, sheet_number):
+    """Inventory and incidents of one view. Returns {'rows': [...], 'issues': [...], 'metrics': {...}}."""
+    from Autodesk.Revit.DB.Structure import Rebar
+    f = _Frame(view)
+    vname = _name(view)
+    rows, issues = [], []
+
+    def issue(cat, element, family, problem):
+        issues.append({'sheet': sheet_number, 'view': vname, 'category': cat, 'element': element,
+                       'family': family, 'problem': problem})
+
+    if _kind(view) == u'elevation':
+        for eid, what in _strangers(doc, view):
+            issue(u'A10', eid, what, u'concrete of another member drawn, touching none of the view\'s own')
+
+    # MRAs: their tag and indicator line belong together
+    group = {}
+    for m in _elements(doc, view, DB.MultiReferenceAnnotation):
+        group[_id(m.TagId)] = _id(m.Id)
+        group[_id(m.DimensionId)] = _id(m.Id)
+    labels, label_info, leaders = _collect_labels(doc, view, f, sheet_number, vname, group, rows, issue)
+    dim_lines, dim_texts, detail, grids = _collect_lines(doc, view, f, group)
+    bar_segs, bar_dots = _visible_bars(doc, view, f)
+    _check_indicators_along_bars(dim_lines, bar_segs, issue)
+    viewers = _viewer_heads(doc, view, f)
+    members = _members(doc, view, f)
+    member = _union(members)
+    crop = _crop(view, f)
+
+    if _kind(view) == u'plan':
+        _check_other_members(doc, view, f, labels, label_info, issue)
+    _check_label_overlaps(labels, label_info, dim_lines, dim_texts, grids, bar_segs, bar_dots, detail, leaders,
+                          viewers, crop, issue)
+    _check_crossings(detail, labels, leaders, dim_lines, member, issue)
+    bands = _check_bands(labels, label_info, member, issue)
     metrics = {'sheet': sheet_number, 'view': vname, 'kind': _kind(view), 'scale': view.Scale,
                'labels': len(labels), 'bands': [{'side': b['side'], 'n': len(b['keys']), 'off': round(b['off'], 1),
                                                  'spread': round(b['spread'], 2)} for b in bands]}
