@@ -1892,6 +1892,16 @@ def compute_vertical_hook_plane_normal(bar_direction, propagation_reference=None
     return normal
 
 
+_ENDS_NOT_INSET_LOGGED = []
+
+
+def _note_ends_not_inset():
+    """Once per session, like the log_swallowed it replaces (that one, outside an except, logged a stale error)."""
+    if not _ENDS_NOT_INSET_LOGGED:
+        _ENDS_NOT_INSET_LOGGED.append(True)
+        _log_info(_LOG, u'create_varying_set: bar ends of a varying set could not be inset')
+
+
 class RebarWrapper(object):
     """
     Thin, defensive wrapper around Rebar.CreateFromCurves and
@@ -2324,8 +2334,7 @@ class RebarWrapper(object):
                                        u'{:.0f} mm off)'.format(error))
                     return None
                 if end_margin_mm > 0.0 and not inset_bar_ends(self.doc, rebar, end_margin_mm):
-                    # not inside an except: log_swallowed would record an unrelated, older exception
-                    _log_info(_LOG, u'create_varying_set: bar ends of a varying set could not be inset')
+                    _note_ends_not_inset()
                 chain = list(curve_chains[0])
                 if len(chain) == 1 and isinstance(chain[0], DB.Line):
                     round_straight_like_total(rebar)
