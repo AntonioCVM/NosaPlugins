@@ -462,7 +462,7 @@ def _collect_labels(doc, view, f, sheet_number, vname, group, rows, issue):
                 issue(u'A5', _id(tag.Id), fam, u'label turned ({})'.format(tag.TagOrientation))
         except Exception:
             from nosa_utils.telemetry import log_swallowed
-            log_swallowed(u'rebarautomate.drawing_audit', u'audit_view: tag orientation')
+            log_swallowed(u'rebarautomate.drawing_audit', u'_collect_labels: tag orientation')
         for i, s in enumerate(_leader(tag, f)):
             leaders[u'{}-L{}'.format(key, i)] = s
     for note in _elements(doc, view, DB.TextNote):
@@ -499,7 +499,7 @@ def _collect_lines(doc, view, f, group):
                 continue                 # the plugin's own section marks: their number stands at the arrow
         except Exception:
             from nosa_utils.telemetry import log_swallowed
-            log_swallowed(u'rebarautomate.drawing_audit', u'audit_view: detail line style')
+            log_swallowed(u'rebarautomate.drawing_audit', u'_collect_lines: detail line style')
         try:
             pts = [f.xy(p) for p in c.GeometryCurve.Tessellate()]
         except Exception:
@@ -673,7 +673,6 @@ def _check_bands(labels, label_info, member, issue):
 
 def audit_view(doc, view, sheet_number):
     """Inventory and incidents of one view. Returns {'rows': [...], 'issues': [...], 'metrics': {...}}."""
-    from Autodesk.Revit.DB.Structure import Rebar
     f = _Frame(view)
     vname = _name(view)
     rows, issues = [], []

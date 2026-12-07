@@ -178,7 +178,7 @@ def test_closed_links_are_hooked_wherever_made():
     import re
     lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib')
     src = io.open(os.path.join(lib, 'ui.py'), encoding='utf-8').read()
-    body = src[src.index('def _create_grouped_bars'):]
+    body = src[src.index('def _try_grouped_rebar_set'):]
     body = body[:body.index('\n    def ', 10)]
     call = body[body.index('wrapper.create_rebar_set('):]
     call = call[:call.index(')\n')]

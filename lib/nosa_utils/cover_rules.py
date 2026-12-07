@@ -29,7 +29,7 @@ def governing_cover(own_kind, own_cover_mm, other_kind, other_cover_mm):
 def kind_of(element):
     """'column', 'beam', ... of a Revit element by its category; None for another."""
     from Autodesk.Revit import DB  # Lazy import
-    from nosa_utils.revit_compat import get_id_value
+    from nosa_utils.revit_helpers import get_id_value
     cat = getattr(element, 'Category', None)
     if cat is None:
         return None

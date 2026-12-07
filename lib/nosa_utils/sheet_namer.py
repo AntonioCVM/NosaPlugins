@@ -817,12 +817,6 @@ def read_current_for_sheet(doc, sheet_dict, config):
 
 def _suggest_f1(doc, sheet, parsed, params, row_params, config, sources):
     """Pick F1 (project number) and record its source."""
-    raw_f1 = _first_nonempty(
-        (parsed or {}).get(u'f1'),
-        params.get(u'f1'),
-        row_params.get(u'Project Number'),
-        _sp.read_project_number(doc, sheet) if sheet else u'',
-        config.get(u'f1', u''))
     f1, sources[u'f1'] = _pick_with_source([
         (u'Existing NOSA number', _normalise_f1((parsed or {}).get(u'f1', u''))),
         (u'Sheet / title block parameter', _normalise_f1(params.get(u'f1', u''))),

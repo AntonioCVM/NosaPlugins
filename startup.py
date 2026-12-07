@@ -23,6 +23,15 @@ _ELC_LIB = os.path.join(
 if _EXT_LIB not in sys.path:
     sys.path.insert(0, _EXT_LIB)
 
+_LOG = u'startup'
+
+try:
+    from nosa_utils.telemetry import log_swallowed
+except Exception:
+    def log_swallowed(script_name, where=u''):
+        """Fallback when telemetry cannot load: startup must never crash."""
+        return None
+
 
 def _load_fresh(module_name, path):
     """Fresh load on every startup — avoids stale IronPython types after reload."""
@@ -30,7 +39,7 @@ def _load_fresh(module_name, path):
         try:
             del sys.modules[module_name]
         except Exception:
-            pass
+            log_swallowed(_LOG, u'startup._load_fresh')
     from nosa_utils.bootstrap import load_module
     return load_module(module_name, path)
 
@@ -45,13 +54,13 @@ def _register(module_name, path, app, dmu_unregister, label):
                 from pyrevit import script
                 script.get_logger().warning('NOSA startup: %s register — %s', label, _err)
             except Exception:
-                pass
+                log_swallowed(_LOG, u'startup._register: warning')
     except Exception as _e:
         try:
             from pyrevit import script
             script.get_logger().warning('NOSA startup: %s failed — %s', label, _e)
         except Exception:
-            pass
+            log_swallowed(_LOG, u'startup._register: failure')
 
 
 def _run():
@@ -89,4 +98,4 @@ except Exception as _startup_err:
         from pyrevit import script
         script.get_logger().error('NOSA startup failed: %s', _startup_err)
     except Exception:
-        pass
+        log_swallowed(_LOG, u'startup.run')

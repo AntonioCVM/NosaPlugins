@@ -43,7 +43,7 @@ if _LIB not in sys.path:
 
 from nosa_utils import shared_params  # noqa: E402
 from nosa_utils import standards  # noqa: E402
-from nosa_utils.revit_compat import get_id_value  # noqa: E402 -- lazy-safe, not revit_helpers
+from nosa_utils.revit_helpers import get_id_value  # noqa: E402 -- imports Revit lazily, safe outside Revit
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 from nosa_utils.telemetry import log_info as _log_info
 

@@ -1758,7 +1758,7 @@ def _end_ubar_sets(axis0, top, bottom, side_a, side_b, cover_mm, bar_dia_mm, lin
 def _line_spans(hosts):
     """Line direction and origin, each host's oriented axis, and the ordered spans and supports."""
     import continuous_beam as cb
-    from nosa_utils.revit_compat import get_id_value
+    from nosa_utils.revit_helpers import get_id_value
     direction = get_beam_axis(hosts[0]).Direction.Normalize()
     origin = get_beam_axis(hosts[0]).GetEndPoint(0)
     axes, spans = {}, []

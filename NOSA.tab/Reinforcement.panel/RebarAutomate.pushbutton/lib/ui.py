@@ -186,7 +186,7 @@ class _ReinforcementEventHandler(IExternalEventHandler):
             refs = uidoc.Selection.PickObjects(ObjectType.Element, sel_filter, prompt)
         except OperationCanceledException:
             # Silent cancel — user backed out of selection. Focus
-            # returns to the window via the outer finally below.
+            # returns to the window via Execute()'s outer finally.
             return None
 
         elements = [uidoc.Document.GetElement(r.ElementId) for r in refs]
@@ -1953,7 +1953,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         back to "uncategorized" in `rebar_marking.assign_layers_and_
         lengths` regardless of what it actually was (vertical mesh,
         stirrup, top mat, closure U-bar, ...). Called right after each
-        creation call across every typology below, with a short code
+        creation call across every typology (here and in the tab_* mixins), with a short code
         identifying what that specific bar/Set is — never raises (same
         "fail warning, not exploding" contract as shared_params.write
         itself).
@@ -2028,7 +2028,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         """Try one set entry as a Rebar Set; True when it propagated and was kept."""
         if self._set_runs_along_its_plane(s):
             # rows stepping along an inclined edge: no Rebar Set can hold them (Revit throws
-            # "An internal error has occurred"), straight to the varying set below
+            # "An internal error has occurred"), straight to the varying sets in _create_unpropagated_set
             rebar = None
             wrapper.last_error = u'rows step along an inclined edge'
         else:
@@ -2055,7 +2055,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
                 with nosa_tx.revit_transaction(u'NOSA — Remove Unpropagated Bar'):
                     self.doc.Delete(rebar.Id)
             except Exception:
-                log_swallowed(_LOG, u'RebarAutomateWindow._create_grouped_bars')
+                log_swallowed(_LOG, u'RebarAutomateWindow._try_grouped_rebar_set')
         return False
 
     def _create_unpropagated_set(self, wrapper, host, s, bar_type, style, errors, created_rebars, label, layer):
@@ -2715,7 +2715,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         """
         PHASE F1 — the outer TransactionGroup this docstring used to
         describe is now owned by rebar_batch.RebarBatch.run (its own
-        caller — see the Execute() handler), not this method: Revit
+        caller — see _ReinforcementEventHandler._generate_footings_floors), not this method: Revit
         does not support a nested/concurrent TransactionGroup on the
         same document, and RebarBatch's own group now also needs to
         cover the provenance-stamping pass that runs AFTER this method

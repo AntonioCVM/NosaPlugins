@@ -40,49 +40,9 @@ Usage
     c = revit_compat.api(year=2025)        # explicit year, e.g. in a test
     dia_mm = c.from_internal(c.bar_diameter(bar_type))
 """
-from nosa_utils.telemetry import log_swallowed
-_LOG = u'nosa_utils.revit_compat'
+from nosa_utils.revit_helpers import get_id_value, element_id_from_int  # noqa: F401 (re-exported)
 
 _MM_PER_FT = 304.8
-
-
-# PHASE F0 — get_id_value/element_id_from_int are DUPLICATED here
-# rather than imported from nosa_utils.revit_helpers, because
-# revit_helpers.py itself does `from Autodesk.Revit.DB import (...)`
-# at MODULE SCOPE — importing it (even just for these two functions)
-# would make THIS module fail to import outside a live Revit session
-# too, exactly the F0 rule (c) this module exists to satisfy. Logic is
-# identical to revit_helpers.py's own copy (same 2024->2025 ElementId
-# cut: .Value on 2025+, .IntegerValue on 2024). Flagged as a follow-up:
-# revit_helpers.py could make its own top-level Revit import lazy to
-# fix this at the source, but that file is shared across every NOSA
-# plugin — out of scope for RebarAutomate's own F0 branch.
-
-def get_id_value(element_id):
-    """Return the integer value of an ElementId (2024-2027 safe)."""
-    if element_id is None:
-        return 0
-    try:
-        if hasattr(element_id, 'Value'):
-            return int(element_id.Value)
-    except Exception:
-        log_swallowed(_LOG, u'get_id_value')
-    try:
-        if hasattr(element_id, 'IntegerValue'):
-            return int(element_id.IntegerValue)
-    except Exception:
-        log_swallowed(_LOG, u'get_id_value')
-    return int(str(element_id))
-
-
-def element_id_from_int(val):
-    """Construct an ElementId from an int -- uses Int64 on Revit 2024+."""
-    from Autodesk.Revit.DB import ElementId
-    try:
-        from System import Int64
-        return ElementId(Int64(int(val)))
-    except Exception:
-        return ElementId(int(val))  # nosa-lint: disable=NOSA010 (pre-2024 fallback)
 
 
 def revit_year(app=None):
