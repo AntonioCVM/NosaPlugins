@@ -806,6 +806,424 @@ def _uniform_runs(dists, tol_mm=0.5):
     return runs
 
 
+def _closure_loop_edges(topo, is_hole, loop, raw_loop):
+    """A loop's edges, falling back to a self-intersected hole's own raw boundary."""
+    edges = topo.polygon_edges_mm(loop)
+    # PHASE 3.5.6 item 3 — offset_polygon_mm's own disclosed
+    # limitation (slab_topology.py module docstring): a narrow
+    # re-entrant notch offset outward by more than ~2x the cover
+    # (always the case for a hole, which is grown OUTWARD, away
+    # from material) can self-intersect into a bow-tied polygon
+    # that isn't detected or repaired. That failure mode doesn't
+    # raise an exception — it just quietly produces very few (or
+    # zero) valid edges once _MIN_EDGE_LENGTH_MM filters them, so
+    # a real "large" opening (by area) can end up with NO
+    # perimeter closure U-bars at all with no error anywhere.
+    # Flagged here as the earliest point this is detectable.
+    #
+    # BUG FIX (2026-09-01) — reported live as "en los huecos de los
+    # forjados no coloca Ubars como debería": rather than leaving
+    # this hole with whatever handful of degenerate edges survived
+    # (often zero), retry with the hole's OWN raw, un-offset
+    # boundary — real Revit tessellation, so it cannot self-
+    # intersect the way an outward-grown offset can. The closure
+    # bar's back then sits exactly on the hole's true edge for this
+    # one opening (no cover margin from THIS bar to the void) —
+    # disclosed via the warning below — instead of getting no
+    # closure U-bars at all.
+    if is_hole and len(edges) < 3:
+        cx = sum(p[0] for p in loop) / len(loop)
+        cy = sum(p[1] for p in loop) / len(loop)
+        offset_edge_count = len(edges)
+        retried = False
+        if raw_loop is not None:
+            raw_edges = topo.polygon_edges_mm(raw_loop)
+            if len(raw_edges) >= 3:
+                edges = raw_edges
+                retried = True
+        _log_info(u'rebarautomate', u'WARNING [floor_rebar]: a large interior opening near '
+              u'({:.0f}, {:.0f}) mm produced only {} valid edge(s) after the '
+              u'cover offset — it likely self-intersected (a narrow notch '
+              u'offset outward by more than ~2x the cover). {}'.format(
+                  cx, cy, offset_edge_count,
+                  u'Falling back to this opening\'s own raw (un-offset) '
+                  u'boundary for its closure U-bars — no cover margin on '
+                  u'this one edge run, verify manually.' if retried else
+                  u'No raw fallback boundary was available either — this '
+                  u'opening will get FEW OR NO perimeter closure U-bars. '
+                  u'Verify this opening manually, or widen the narrow notch.'))
+    return edges
+
+
+class _ClosureEdge(object):
+    """One loop edge's closure U-bar context, shared by the per-edge helpers below."""
+
+    def __init__(self, p0, p1, unit_dir, length_mm, inward_normal, is_hole,
+                 nominal_leg_mm, spacing_mm, bz, tz, topo, footing_mod, DB, outer, large_holes):
+        self.p0, self.p1, self.unit_dir, self.length_mm = p0, p1, unit_dir, length_mm
+        self.inward_normal, self.is_hole = inward_normal, is_hole
+        self.nominal_leg_mm, self.spacing_mm, self.bz, self.tz = nominal_leg_mm, spacing_mm, bz, tz
+        self.topo, self.footing_mod, self.DB = topo, footing_mod, DB
+        self.outer, self.large_holes = outer, large_holes
+        self.normal_vec = DB.XYZ(unit_dir[0], unit_dir[1], 0.0)
+        self.leg_dir = DB.XYZ(inward_normal[0], inward_normal[1], 0.0)
+
+    def chain_at(self, pos):
+        x_mm, y_mm = _round_mm(pos[0]), _round_mm(pos[1])
+        p_bottom = self.DB.XYZ(x_mm / _MM_PER_FT, y_mm / _MM_PER_FT, self.bz)
+        p_top = self.DB.XYZ(x_mm / _MM_PER_FT, y_mm / _MM_PER_FT, self.tz)
+        back = self.DB.Line.CreateBound(p_bottom, p_top)
+        return self.footing_mod.add_end_hooks(back, self.nominal_leg_mm, self.leg_dir,
+                                              at_start=True, at_end=True)
+
+    # BUG FIX (2026-09-02, round 3) — reported live: even after the
+    # round-2 fix, a hole edge that DOES clear the standard
+    # corner-inset span (usable_hi > usable_lo, so it never enters
+    # the "too short" branch below at all) can still end up with
+    # only ONE U-bar, because `footing_mod._evenly_spaced` itself
+    # returns a single midpoint whenever the *usable* span between
+    # the two full-corner-inset margins is <= spacing_mm — round 2
+    # only retried the relaxed margin inside the "too short"
+    # branch, never for this case. Factored out as one helper so
+    # BOTH call sites (the "too short" branch below, and the
+    # normal branch's own single-position case further down) can
+    # retry the SAME relaxed margin (nominal_leg_mm / 2, still
+    # clear of the shared corner) at the SAME spacing_mm the main
+    # perimeter runs at, per explicit user request ("igual que la
+    # distancia entre barras... del contorno del forjado").
+    def relaxed_spaced_positions(self, margin_mm):
+        """Returns (dists_mm, positions) — both [] if the margin
+        doesn't leave a usable span, or if any resulting leg tip
+        would land outside real material."""
+        p0, unit_dir, inward_normal = self.p0, self.unit_dir, self.inward_normal
+        nominal_leg_mm, topo = self.nominal_leg_mm, self.topo
+        lo, hi = margin_mm, self.length_mm - margin_mm
+        if hi <= lo:
+            return [], []
+        dists = self.footing_mod._evenly_spaced(lo, hi, self.spacing_mm)
+        candidates = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d)
+                      for d in dists]
+        if all(topo.point_in_material_mm(
+                pos[0] + inward_normal[0] * nominal_leg_mm,
+                pos[1] + inward_normal[1] * nominal_leg_mm,
+                self.outer, self.large_holes) for pos in candidates):
+            return dists, candidates
+        return [], []
+
+    # BUG FIX (2026-09-02, round 5) — explicit user request: for a
+    # small hole (500x500mm, 580mm edges after cover growth, 400mm
+    # anchorage leg), the relaxed margin above (leg/2 = 200mm)
+    # only leaves 180mm of usable span — never enough for a
+    # second bar at the main perimeter's own spacing_mm, so every
+    # such edge kept getting exactly 1 bar. The user's own
+    # structural judgement: this specific hole should get AT
+    # LEAST _HOLE_MIN_BARS U-bars per edge — worth a genuinely
+    # TIGHTER corner margin than the perimeter's own convention,
+    # for hole edges only. Only used for is_hole edges, and only
+    # once the SAME-spacing relaxed attempt above has already
+    # failed to produce _HOLE_MIN_BARS bars — every leg tip is
+    # still individually checked against real material via
+    # point_in_material_mm, so this never places a bar that
+    # would poke through a rib or the outer boundary.
+    def hole_min_bar_positions(self, min_bars, margin_mm):
+        """Returns (dists_mm, positions) evenly distributing
+        exactly `min_bars` positions between margin_mm and
+        length_mm - margin_mm — [] if that margin leaves no
+        usable span, or if any leg tip would land outside real
+        material."""
+        p0, unit_dir, inward_normal = self.p0, self.unit_dir, self.inward_normal
+        nominal_leg_mm, topo = self.nominal_leg_mm, self.topo
+        lo, hi = margin_mm, self.length_mm - margin_mm
+        if hi <= lo:
+            return [], []
+        if min_bars <= 1:
+            dists = [(lo + hi) / 2.0]
+        else:
+            step = (hi - lo) / float(min_bars - 1)
+            dists = [lo + i * step for i in range(min_bars)]
+        candidates = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d)
+                      for d in dists]
+        if all(topo.point_in_material_mm(
+                pos[0] + inward_normal[0] * nominal_leg_mm,
+                pos[1] + inward_normal[1] * nominal_leg_mm,
+                self.outer, self.large_holes) for pos in candidates):
+            return dists, candidates
+        return [], []
+
+    def try_hole_min_bars(self):
+        """Only for is_hole edges: a tighter corner margin
+        (nominal_leg_mm / 4) aimed at fitting _HOLE_MIN_BARS
+        evenly-spaced bars. Returns (dists_mm, positions), both
+        [] if not applicable/not achievable."""
+        if not self.is_hole:
+            return [], []
+        return self.hole_min_bar_positions(_HOLE_MIN_BARS, self.nominal_leg_mm / 4.0)
+
+    def make_set(self, dists, candidates):
+        array_length_mm = abs(dists[-1] - dists[0])
+        materialized = [{'curves': self.chain_at(pos), 'normal': self.normal_vec}
+                        for pos in candidates]
+        return {
+            'curves': materialized[0]['curves'], 'normal': self.normal_vec,
+            'array_length_mm': array_length_mm, 'spacing_mm': self.spacing_mm,
+            'materialized_bars': materialized, 'style': None,
+            'is_hole': self.is_hole,
+        }
+
+
+def _use_mat_rows(edge, mat_rows, is_x_anchor):
+    """True if this edge's U-bars follow the mat rows (T2.17) rather than the spaced cascade."""
+    use_mat_rows = mat_rows is not None
+    if use_mat_rows and edge.is_hole:
+        # A hole edge keeps the user's minimum of _HOLE_MIN_BARS U-bars
+        # (2026-09-02): if too few mat bars end on it, the hole cascade
+        # below places them instead.
+        axis_key = 'x' if is_x_anchor else 'y'
+        hole_slots = _edge_positions_at_mat_rows(
+            edge.p0, edge.unit_dir, edge.length_mm, mat_rows[axis_key], 1 if is_x_anchor else 0,
+            (mat_rows[axis_key + '_dia_mm'] + mat_rows[axis_key + '_ubar_dia_mm']) / 2.0)
+        use_mat_rows = len(hole_slots) >= _HOLE_MIN_BARS
+    return use_mat_rows
+
+
+def _mat_row_edge_ubars(edge, mat_rows, is_x_anchor, target_sets, target_bars, debug_failed_edges):
+    """One U-bar beside each mat bar ending on this edge, grouped into uniform Rebar Sets."""
+    p0, p1, unit_dir, length_mm = edge.p0, edge.p1, edge.unit_dir, edge.length_mm
+    inward_normal, nominal_leg_mm, is_hole = edge.inward_normal, edge.nominal_leg_mm, edge.is_hole
+    bz, tz = edge.bz, edge.tz
+    axis_key = 'x' if is_x_anchor else 'y'
+    contact_mm = (mat_rows[axis_key + '_dia_mm'] + mat_rows[axis_key + '_ubar_dia_mm']) / 2.0
+    # along_x rows are Y values (coord 1); along_y rows are X values (coord 0)
+    slots = _edge_positions_at_mat_rows(
+        p0, unit_dir, length_mm, mat_rows[axis_key], 1 if is_x_anchor else 0, contact_mm)
+    if not slots:
+        return
+    kept = [(d, side) for d, side in slots
+            if _leg_in_material(edge.topo, (p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d),
+                                inward_normal, nominal_leg_mm, edge.outer, edge.large_holes)]
+    dropped = len(slots) - len(kept)
+    if dropped:
+        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm — {} of {} closure U-bar(s) '
+              u'dropped: their {:.0f}mm leg would leave the material.'.format(
+                  p0[0], p0[1], dropped, len(slots), nominal_leg_mm))
+    if not kept:
+        target_bars.append({'curves': _link_loop_edge(edge.DB, p0, p1, bz, tz), 'normal': edge.leg_dir,
+                            'style': 'StirrupTie', 'is_hole': is_hole})
+        return
+    try:
+        for side in (1.0, -1.0):
+            for run in _uniform_runs([d for d, sd in kept if sd == side]):
+                positions = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d) for d in run]
+                if len(run) == 1:
+                    target_bars.append({'curves': edge.chain_at(positions[0]), 'normal': edge.normal_vec,
+                                        'style': None, 'is_hole': is_hole})
+                    continue
+                ubar_set = edge.make_set(run, positions)
+                # a hair over the true step, so Revit's maximum-spacing
+                # layout never rounds up to one bar too many
+                ubar_set['spacing_mm'] = (run[1] - run[0]) + _SET_SPACING_SLACK_MM
+                target_sets.append(ubar_set)
+    except _EDGE_EXCEPTION_TYPES as e:
+        _log_info(u'rebarautomate', u'WARNING [floor_rebar]: closure U-bars on edge at ({:.0f},{:.0f})mm FAILED '
+              u'({}) — skipping this edge only.'.format(p0[0], p0[1], e))
+        debug_failed_edges.append({'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
+                                   'inward_normal': inward_normal, 'error': str(e)})
+
+
+def _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges):
+    """An edge too short for corner-inset spacing: relaxed, hole-minimum, centred, else a closed link."""
+    p0, p1, unit_dir, length_mm = edge.p0, edge.p1, edge.unit_dir, edge.length_mm
+    inward_normal, nominal_leg_mm, is_hole = edge.inward_normal, edge.nominal_leg_mm, edge.is_hole
+    bz, tz, spacing_mm = edge.bz, edge.tz, edge.spacing_mm
+    # BUG FIX (2026-09-02) — reported live against a real
+    # small floor opening (580mm edges): this branch used
+    # to go STRAIGHT to a closed link (a rectangle running
+    # ALONG the edge, in the SAME vertical plane as the
+    # opening's own face) whenever the edge was too short
+    # to fit evenly-SPACED U-bars with corner insets —
+    # even though the edge is often still long enough for
+    # exactly ONE open U-bar centred on it, whose legs run
+    # PERPENDICULAR into the surrounding material (the
+    # anchorage a closure U-bar exists for in the first
+    # place — "deberían ser Ubars en perpendicular a esa
+    # cara, no links en paralelo"). Now tries a single
+    # centred U-bar first, using the SAME material check
+    # (leg_tips_ok, below) at just that one position —
+    # only falling back to the closed link if even a
+    # CENTRED leg would land outside real material (a
+    # genuinely narrow rib, e.g. between two openings,
+    # where no perpendicular leg fits at all).
+    # BUG FIX (2026-09-02, round 2) — reported live: hole
+    # edges long enough for more than one U-bar were still
+    # only getting ONE, centred, because this whole branch
+    # only fires when the edge is too short for the main
+    # perimeter's own CORNER-INSET spacing (margin =
+    # nominal_leg_mm at each end). Per explicit user
+    # request ("igual que la distancia entre Ubars del
+    # contorno del forjado"), try a RELAXED margin
+    # (nominal_leg_mm / 2 — still clear of the shared
+    # corner, just not the full corner-inset the main
+    # perimeter uses) and the SAME spacing_mm the main
+    # perimeter runs at; if that fits >= 1 position with
+    # every leg tip landing in real material, use it
+    # (multiple bars become a Set, same as the main
+    # perimeter's own multi-position path) — only falling
+    # back to the single full-corner-inset centred bar (and
+    # ultimately the closed link) if even the relaxed
+    # margin doesn't fit.
+    relaxed_dists, relaxed_positions = edge.relaxed_spaced_positions(
+        nominal_leg_mm / 2.0)
+
+    if len(relaxed_positions) >= 2:
+        target_sets.append(edge.make_set(relaxed_dists, relaxed_positions))
+        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
+              u'{:.0f}mm, too short for the main perimeter\'s own '
+              u'corner-inset spacing but fit {} open U-bars at the '
+              u'same {:.0f}mm spacing, relaxed corner margin.'.format(
+                  p0[0], p0[1], length_mm, len(relaxed_positions), spacing_mm))
+        return
+
+    hole_dists, hole_positions = edge.try_hole_min_bars()
+    if len(hole_positions) >= 2:
+        target_sets.append(edge.make_set(hole_dists, hole_positions))
+        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
+              u'{:.0f}mm, too short for {} open U-bars even at a '
+              u'relaxed margin — fit {} at a TIGHTER hole-only '
+              u'corner margin instead (leg {:.0f}mm).'.format(
+                  p0[0], p0[1], length_mm, _HOLE_MIN_BARS,
+                  len(hole_positions), nominal_leg_mm))
+        return
+    if len(relaxed_positions) == 1:
+        target_bars.append({'curves': edge.chain_at(relaxed_positions[0]),
+                             'normal': edge.normal_vec, 'style': None,
+                             'is_hole': is_hole})
+        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
+              u'{:.0f}mm, too short for spaced U-bars (leg {:.0f}mm) '
+              u'— placed ONE open U-bar centred on the edge '
+              u'instead.'.format(p0[0], p0[1], length_mm, nominal_leg_mm))
+        return
+
+    mid_pos = (p0[0] + unit_dir[0] * (length_mm / 2.0),
+               p0[1] + unit_dir[1] * (length_mm / 2.0))
+    centred_leg_ok = edge.topo.point_in_material_mm(
+        mid_pos[0] + inward_normal[0] * nominal_leg_mm,
+        mid_pos[1] + inward_normal[1] * nominal_leg_mm,
+        edge.outer, edge.large_holes)
+    if centred_leg_ok:
+        target_bars.append({'curves': edge.chain_at(mid_pos),
+                             'normal': edge.normal_vec, 'style': None,
+                             'is_hole': is_hole})
+        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
+              u'{:.0f}mm, too short for spaced U-bars (leg {:.0f}mm) '
+              u'— placed ONE open U-bar centred on the edge '
+              u'instead.'.format(p0[0], p0[1], length_mm, nominal_leg_mm))
+        return
+
+    chain = _link_loop_edge(edge.DB, p0, p1, bz, tz)
+    # BUG FIX (2026-09-02) — reported live as "Rebar.
+    # CreateFromCurves returned None" for every outer
+    # edge, footing AND floor alike; confirmed with a
+    # live NullReferenceException against a real
+    # footing (id 1317591) using the exact geometry
+    # this branch builds. _link_loop_edge's own closed
+    # rectangle lies in the plane spanned by the EDGE
+    # direction (unit_dir) and Z — the open U-bar
+    # shape's `normal_vec` (= unit_dir) was being reused
+    # here unchanged, but THIS shape's own plane normal
+    # must be perpendicular to unit_dir instead, i.e.
+    # the inward/leg direction — the exact same class
+    # of "curves' own plane vs a normal that's actually
+    # IN that plane" bug already fixed once this session
+    # for the wall Top U-bar. Confirmed live: the same
+    # rectangle with `leg_dir` as normal creates fine
+    # (Shape 31); with `normal_vec` it throws a real
+    # NullReferenceException, not just "returned None".
+    target_bars.append({'curves': chain, 'normal': edge.leg_dir, 'style': 'StirrupTie',
+                         'is_hole': is_hole})
+    # DIAGNOSTIC (2026-09-02) — surfaces WHY an edge fell
+    # back to a single closed link instead of open,
+    # evenly-spaced U-bars, so a next run can tell
+    # "genuinely short edge" apart from "nominal_leg_mm
+    # computed too large" without guessing. Printed
+    # AND recorded — debug_failed_edges is already
+    # returned to the caller and its count surfaced in
+    # ui.py's error list.
+    _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
+          u'{:.0f}mm, fell back to ONE closed link — even a CENTRED '
+          u'leg ({:.0f}mm) would land outside material (genuinely '
+          u'narrow rib).'.format(
+              p0[0], p0[1], length_mm, nominal_leg_mm))
+    debug_failed_edges.append({
+        'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
+        'inward_normal': inward_normal,
+        'error': u'even a centred leg ({:.0f}mm, {:.0f}mm edge) would '
+                 u'land outside material — closed link used instead of '
+                 u'open U-bars'.format(nominal_leg_mm, length_mm),
+    })
+
+
+def _spaced_edge_ubars(edge, usable_lo, usable_hi, target_sets, target_bars, debug_failed_edges):
+    """Corner-inset, evenly spaced U-bars along an edge, else a closed link if a leg leaves the material."""
+    p0, p1, unit_dir, length_mm = edge.p0, edge.p1, edge.unit_dir, edge.length_mm
+    inward_normal, nominal_leg_mm, is_hole = edge.inward_normal, edge.nominal_leg_mm, edge.is_hole
+    bz, tz = edge.bz, edge.tz
+    dists_mm = edge.footing_mod._evenly_spaced(usable_lo, usable_hi, edge.spacing_mm)
+    positions = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d) for d in dists_mm]
+
+    leg_tips_ok = all(
+        edge.topo.point_in_material_mm(
+            pos[0] + inward_normal[0] * nominal_leg_mm,
+            pos[1] + inward_normal[1] * nominal_leg_mm,
+            edge.outer, edge.large_holes)
+        for pos in positions)
+    if not leg_tips_ok:
+        chain = _link_loop_edge(edge.DB, p0, p1, bz, tz)
+        # Same normal fix as the "too short" branch above.
+        target_bars.append({'curves': chain, 'normal': edge.leg_dir, 'style': 'StirrupTie',
+                             'is_hole': is_hole})
+        # Same diagnostic purpose as above — this branch
+        # means the edge itself is long enough, but at least
+        # one U-bar leg tip would land outside real material.
+        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
+              u'{:.0f}mm, fell back to ONE closed link — at least one '
+              u'U-bar leg tip ({:.0f}mm) would land outside material.'.format(
+                  p0[0], p0[1], length_mm, nominal_leg_mm))
+        debug_failed_edges.append({
+            'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
+            'inward_normal': inward_normal,
+            'error': u'U-bar leg tip ({:.0f}mm) would land outside material '
+                     u'— closed link used instead of open U-bars'.format(
+                         nominal_leg_mm),
+        })
+        return
+
+    if len(positions) == 1:
+        # BUG FIX (2026-09-02, round 3) — see
+        # _relaxed_spaced_positions's own comment above: this
+        # edge clears the standard corner-inset span but
+        # `_evenly_spaced` still only fit ONE position within
+        # it (usable span <= spacing_mm) — retry with the
+        # relaxed margin before settling for a single bar, so
+        # a hole edge long enough for 2+ U-bars at the main
+        # perimeter's own spacing actually gets them.
+        relaxed_dists, relaxed_positions = edge.relaxed_spaced_positions(
+            nominal_leg_mm / 2.0)
+        if len(relaxed_positions) >= 2:
+            target_sets.append(edge.make_set(relaxed_dists, relaxed_positions))
+        else:
+            # Same hole-only, tighter-margin, minimum-bar-count
+            # fallback as the "too short" branch above.
+            hole_dists, hole_positions = edge.try_hole_min_bars()
+            if len(hole_positions) >= 2:
+                target_sets.append(edge.make_set(hole_dists, hole_positions))
+            else:
+                target_bars.append({'curves': edge.chain_at(positions[0]),
+                                     'normal': edge.normal_vec, 'style': None,
+                                     'is_hole': is_hole})
+    else:
+        target_sets.append(edge.make_set(dists_mm, positions))
+
+
 def _build_edge_ubars(topo, footing_mod, DB, outer, large_holes,
                        x_leg_mm, x_spacing_mm, b1_z_ft, t1_z_ft,
                        y_leg_mm, y_spacing_mm, b2_z_ft, t2_z_ft,
@@ -943,50 +1361,7 @@ def _build_edge_ubars(topo, footing_mod, DB, outer, large_holes,
         (True, h, raw_holes_list[i] if i < len(raw_holes_list) else None)
         for i, h in enumerate(large_holes)]
     for is_hole, loop, raw_loop in loops:
-        edges = topo.polygon_edges_mm(loop)
-        # PHASE 3.5.6 item 3 — offset_polygon_mm's own disclosed
-        # limitation (slab_topology.py module docstring): a narrow
-        # re-entrant notch offset outward by more than ~2x the cover
-        # (always the case for a hole, which is grown OUTWARD, away
-        # from material) can self-intersect into a bow-tied polygon
-        # that isn't detected or repaired. That failure mode doesn't
-        # raise an exception — it just quietly produces very few (or
-        # zero) valid edges once _MIN_EDGE_LENGTH_MM filters them, so
-        # a real "large" opening (by area) can end up with NO
-        # perimeter closure U-bars at all with no error anywhere.
-        # Flagged here as the earliest point this is detectable.
-        #
-        # BUG FIX (2026-09-01) — reported live as "en los huecos de los
-        # forjados no coloca Ubars como debería": rather than leaving
-        # this hole with whatever handful of degenerate edges survived
-        # (often zero), retry with the hole's OWN raw, un-offset
-        # boundary — real Revit tessellation, so it cannot self-
-        # intersect the way an outward-grown offset can. The closure
-        # bar's back then sits exactly on the hole's true edge for this
-        # one opening (no cover margin from THIS bar to the void) —
-        # disclosed via the warning below — instead of getting no
-        # closure U-bars at all.
-        if is_hole and len(edges) < 3:
-            cx = sum(p[0] for p in loop) / len(loop)
-            cy = sum(p[1] for p in loop) / len(loop)
-            offset_edge_count = len(edges)
-            retried = False
-            if raw_loop is not None:
-                raw_edges = topo.polygon_edges_mm(raw_loop)
-                if len(raw_edges) >= 3:
-                    edges = raw_edges
-                    retried = True
-            _log_info(u'rebarautomate', u'WARNING [floor_rebar]: a large interior opening near '
-                  u'({:.0f}, {:.0f}) mm produced only {} valid edge(s) after the '
-                  u'cover offset — it likely self-intersected (a narrow notch '
-                  u'offset outward by more than ~2x the cover). {}'.format(
-                      cx, cy, offset_edge_count,
-                      u'Falling back to this opening\'s own raw (un-offset) '
-                      u'boundary for its closure U-bars — no cover margin on '
-                      u'this one edge run, verify manually.' if retried else
-                      u'No raw fallback boundary was available either — this '
-                      u'opening will get FEW OR NO perimeter closure U-bars. '
-                      u'Verify this opening manually, or widen the narrow notch.'))
+        edges = _closure_loop_edges(topo, is_hole, loop, raw_loop)
         for (p0, p1, unit_dir, raw_inward_normal, length_mm) in edges:
             # PHASE 3.5.3 FIX — no longer derived from winding/CW-CCW
             # convention at all (see _resolve_inward_normal_mm's own
@@ -1009,15 +1384,13 @@ def _build_edge_ubars(topo, footing_mod, DB, outer, large_holes,
                 nominal_leg_mm, spacing_mm, bz, tz = y_leg_mm, y_spacing_mm, b2_z_ft, t2_z_ft
                 target_sets, target_bars = y_sets, y_bars_out
 
-            normal_vec = DB.XYZ(unit_dir[0], unit_dir[1], 0.0)
-            leg_dir = DB.XYZ(inward_normal[0], inward_normal[1], 0.0)
-
-            def _chain_at(pos, _bz=bz, _tz=tz, _leg=nominal_leg_mm, _dir=leg_dir):
-                x_mm, y_mm = _round_mm(pos[0]), _round_mm(pos[1])
-                p_bottom = DB.XYZ(x_mm / _MM_PER_FT, y_mm / _MM_PER_FT, _bz)
-                p_top = DB.XYZ(x_mm / _MM_PER_FT, y_mm / _MM_PER_FT, _tz)
-                back = DB.Line.CreateBound(p_bottom, p_top)
-                return footing_mod.add_end_hooks(back, _leg, _dir, at_start=True, at_end=True)
+            edge = _ClosureEdge(p0, p1, unit_dir, length_mm, inward_normal, is_hole,
+                                nominal_leg_mm, spacing_mm, bz, tz,
+                                topo, footing_mod, DB, outer, large_holes)
+            if _use_mat_rows(edge, mat_rows, is_x_anchor):
+                _mat_row_edge_ubars(edge, mat_rows, is_x_anchor, target_sets, target_bars,
+                                    debug_failed_edges)
+                continue
 
             # PHASE 3.5.2 item 1 — this edge's own curve construction
             # (and the material-containment check just before it) is
@@ -1032,331 +1405,13 @@ def _build_edge_ubars(topo, footing_mod, DB, outer, large_holes,
             # pop-up — a single stray micro-edge must not interrupt the
             # user) and move on to the next edge, keeping every other
             # edge's reinforcement intact.
-            # BUG FIX (2026-09-02, round 3) — reported live: even after the
-            # round-2 fix, a hole edge that DOES clear the standard
-            # corner-inset span (usable_hi > usable_lo, so it never enters
-            # the "too short" branch below at all) can still end up with
-            # only ONE U-bar, because `footing_mod._evenly_spaced` itself
-            # returns a single midpoint whenever the *usable* span between
-            # the two full-corner-inset margins is <= spacing_mm — round 2
-            # only retried the relaxed margin inside the "too short"
-            # branch, never for this case. Factored out as one helper so
-            # BOTH call sites (the "too short" branch below, and the
-            # normal branch's own single-position case further down) can
-            # retry the SAME relaxed margin (nominal_leg_mm / 2, still
-            # clear of the shared corner) at the SAME spacing_mm the main
-            # perimeter runs at, per explicit user request ("igual que la
-            # distancia entre barras... del contorno del forjado").
-            def _relaxed_spaced_positions(margin_mm):
-                """Returns (dists_mm, positions) — both [] if the margin
-                doesn't leave a usable span, or if any resulting leg tip
-                would land outside real material."""
-                lo, hi = margin_mm, length_mm - margin_mm
-                if hi <= lo:
-                    return [], []
-                dists = footing_mod._evenly_spaced(lo, hi, spacing_mm)
-                candidates = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d)
-                              for d in dists]
-                if all(topo.point_in_material_mm(
-                        pos[0] + inward_normal[0] * nominal_leg_mm,
-                        pos[1] + inward_normal[1] * nominal_leg_mm,
-                        outer, large_holes) for pos in candidates):
-                    return dists, candidates
-                return [], []
-
-            # BUG FIX (2026-09-02, round 5) — explicit user request: for a
-            # small hole (500x500mm, 580mm edges after cover growth, 400mm
-            # anchorage leg), the relaxed margin above (leg/2 = 200mm)
-            # only leaves 180mm of usable span — never enough for a
-            # second bar at the main perimeter's own spacing_mm, so every
-            # such edge kept getting exactly 1 bar. The user's own
-            # structural judgement: this specific hole should get AT
-            # LEAST _HOLE_MIN_BARS U-bars per edge — worth a genuinely
-            # TIGHTER corner margin than the perimeter's own convention,
-            # for hole edges only. Only used for is_hole edges, and only
-            # once the SAME-spacing relaxed attempt above has already
-            # failed to produce _HOLE_MIN_BARS bars — every leg tip is
-            # still individually checked against real material via
-            # point_in_material_mm, so this never places a bar that
-            # would poke through a rib or the outer boundary.
-            def _hole_min_bar_positions(min_bars, margin_mm):
-                """Returns (dists_mm, positions) evenly distributing
-                exactly `min_bars` positions between margin_mm and
-                length_mm - margin_mm — [] if that margin leaves no
-                usable span, or if any leg tip would land outside real
-                material."""
-                lo, hi = margin_mm, length_mm - margin_mm
-                if hi <= lo:
-                    return [], []
-                if min_bars <= 1:
-                    dists = [(lo + hi) / 2.0]
-                else:
-                    step = (hi - lo) / float(min_bars - 1)
-                    dists = [lo + i * step for i in range(min_bars)]
-                candidates = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d)
-                              for d in dists]
-                if all(topo.point_in_material_mm(
-                        pos[0] + inward_normal[0] * nominal_leg_mm,
-                        pos[1] + inward_normal[1] * nominal_leg_mm,
-                        outer, large_holes) for pos in candidates):
-                    return dists, candidates
-                return [], []
-
-            def _try_hole_min_bars():
-                """Only for is_hole edges: a tighter corner margin
-                (nominal_leg_mm / 4) aimed at fitting _HOLE_MIN_BARS
-                evenly-spaced bars. Returns (dists_mm, positions), both
-                [] if not applicable/not achievable."""
-                if not is_hole:
-                    return [], []
-                return _hole_min_bar_positions(_HOLE_MIN_BARS, nominal_leg_mm / 4.0)
-
-            def _make_set(dists, candidates):
-                array_length_mm = abs(dists[-1] - dists[0])
-                materialized = [{'curves': _chain_at(pos), 'normal': normal_vec}
-                                for pos in candidates]
-                return {
-                    'curves': materialized[0]['curves'], 'normal': normal_vec,
-                    'array_length_mm': array_length_mm, 'spacing_mm': spacing_mm,
-                    'materialized_bars': materialized, 'style': None,
-                    'is_hole': is_hole,
-                }
-
-            use_mat_rows = mat_rows is not None
-            if use_mat_rows and is_hole:
-                # A hole edge keeps the user's minimum of _HOLE_MIN_BARS U-bars
-                # (2026-09-02): if too few mat bars end on it, the hole cascade
-                # below places them instead.
-                axis_key = 'x' if is_x_anchor else 'y'
-                hole_slots = _edge_positions_at_mat_rows(
-                    p0, unit_dir, length_mm, mat_rows[axis_key], 1 if is_x_anchor else 0,
-                    (mat_rows[axis_key + '_dia_mm'] + mat_rows[axis_key + '_ubar_dia_mm']) / 2.0)
-                use_mat_rows = len(hole_slots) >= _HOLE_MIN_BARS
-            if use_mat_rows:
-                axis_key = 'x' if is_x_anchor else 'y'
-                contact_mm = (mat_rows[axis_key + '_dia_mm'] + mat_rows[axis_key + '_ubar_dia_mm']) / 2.0
-                # along_x rows are Y values (coord 1); along_y rows are X values (coord 0)
-                slots = _edge_positions_at_mat_rows(
-                    p0, unit_dir, length_mm, mat_rows[axis_key], 1 if is_x_anchor else 0, contact_mm)
-                if not slots:
-                    continue
-                kept = [(d, side) for d, side in slots
-                        if _leg_in_material(topo, (p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d),
-                                            inward_normal, nominal_leg_mm, outer, large_holes)]
-                dropped = len(slots) - len(kept)
-                if dropped:
-                    _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm — {} of {} closure U-bar(s) '
-                          u'dropped: their {:.0f}mm leg would leave the material.'.format(
-                              p0[0], p0[1], dropped, len(slots), nominal_leg_mm))
-                if not kept:
-                    target_bars.append({'curves': _link_loop_edge(DB, p0, p1, bz, tz), 'normal': leg_dir,
-                                        'style': 'StirrupTie', 'is_hole': is_hole})
-                    continue
-                try:
-                    for side in (1.0, -1.0):
-                        for run in _uniform_runs([d for d, sd in kept if sd == side]):
-                            positions = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d) for d in run]
-                            if len(run) == 1:
-                                target_bars.append({'curves': _chain_at(positions[0]), 'normal': normal_vec,
-                                                    'style': None, 'is_hole': is_hole})
-                                continue
-                            ubar_set = _make_set(run, positions)
-                            # a hair over the true step, so Revit's maximum-spacing
-                            # layout never rounds up to one bar too many
-                            ubar_set['spacing_mm'] = (run[1] - run[0]) + _SET_SPACING_SLACK_MM
-                            target_sets.append(ubar_set)
-                except _EDGE_EXCEPTION_TYPES as e:
-                    _log_info(u'rebarautomate', u'WARNING [floor_rebar]: closure U-bars on edge at ({:.0f},{:.0f})mm FAILED '
-                          u'({}) — skipping this edge only.'.format(p0[0], p0[1], e))
-                    debug_failed_edges.append({'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
-                                               'inward_normal': inward_normal, 'error': str(e)})
-                continue
-
             try:
                 usable_lo, usable_hi = nominal_leg_mm, length_mm - nominal_leg_mm
                 if usable_hi <= usable_lo:
-                    # BUG FIX (2026-09-02) — reported live against a real
-                    # small floor opening (580mm edges): this branch used
-                    # to go STRAIGHT to a closed link (a rectangle running
-                    # ALONG the edge, in the SAME vertical plane as the
-                    # opening's own face) whenever the edge was too short
-                    # to fit evenly-SPACED U-bars with corner insets —
-                    # even though the edge is often still long enough for
-                    # exactly ONE open U-bar centred on it, whose legs run
-                    # PERPENDICULAR into the surrounding material (the
-                    # anchorage a closure U-bar exists for in the first
-                    # place — "deberían ser Ubars en perpendicular a esa
-                    # cara, no links en paralelo"). Now tries a single
-                    # centred U-bar first, using the SAME material check
-                    # (leg_tips_ok, below) at just that one position —
-                    # only falling back to the closed link if even a
-                    # CENTRED leg would land outside real material (a
-                    # genuinely narrow rib, e.g. between two openings,
-                    # where no perpendicular leg fits at all).
-                    # BUG FIX (2026-09-02, round 2) — reported live: hole
-                    # edges long enough for more than one U-bar were still
-                    # only getting ONE, centred, because this whole branch
-                    # only fires when the edge is too short for the main
-                    # perimeter's own CORNER-INSET spacing (margin =
-                    # nominal_leg_mm at each end). Per explicit user
-                    # request ("igual que la distancia entre Ubars del
-                    # contorno del forjado"), try a RELAXED margin
-                    # (nominal_leg_mm / 2 — still clear of the shared
-                    # corner, just not the full corner-inset the main
-                    # perimeter uses) and the SAME spacing_mm the main
-                    # perimeter runs at; if that fits >= 1 position with
-                    # every leg tip landing in real material, use it
-                    # (multiple bars become a Set, same as the main
-                    # perimeter's own multi-position path) — only falling
-                    # back to the single full-corner-inset centred bar (and
-                    # ultimately the closed link) if even the relaxed
-                    # margin doesn't fit.
-                    relaxed_dists, relaxed_positions = _relaxed_spaced_positions(
-                        nominal_leg_mm / 2.0)
-
-                    if len(relaxed_positions) >= 2:
-                        target_sets.append(_make_set(relaxed_dists, relaxed_positions))
-                        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
-                              u'{:.0f}mm, too short for the main perimeter\'s own '
-                              u'corner-inset spacing but fit {} open U-bars at the '
-                              u'same {:.0f}mm spacing, relaxed corner margin.'.format(
-                                  p0[0], p0[1], length_mm, len(relaxed_positions), spacing_mm))
-                        continue
-
-                    hole_dists, hole_positions = _try_hole_min_bars()
-                    if len(hole_positions) >= 2:
-                        target_sets.append(_make_set(hole_dists, hole_positions))
-                        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
-                              u'{:.0f}mm, too short for {} open U-bars even at a '
-                              u'relaxed margin — fit {} at a TIGHTER hole-only '
-                              u'corner margin instead (leg {:.0f}mm).'.format(
-                                  p0[0], p0[1], length_mm, _HOLE_MIN_BARS,
-                                  len(hole_positions), nominal_leg_mm))
-                        continue
-                    if len(relaxed_positions) == 1:
-                        target_bars.append({'curves': _chain_at(relaxed_positions[0]),
-                                             'normal': normal_vec, 'style': None,
-                                             'is_hole': is_hole})
-                        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
-                              u'{:.0f}mm, too short for spaced U-bars (leg {:.0f}mm) '
-                              u'— placed ONE open U-bar centred on the edge '
-                              u'instead.'.format(p0[0], p0[1], length_mm, nominal_leg_mm))
-                        continue
-
-                    mid_pos = (p0[0] + unit_dir[0] * (length_mm / 2.0),
-                               p0[1] + unit_dir[1] * (length_mm / 2.0))
-                    centred_leg_ok = topo.point_in_material_mm(
-                        mid_pos[0] + inward_normal[0] * nominal_leg_mm,
-                        mid_pos[1] + inward_normal[1] * nominal_leg_mm,
-                        outer, large_holes)
-                    if centred_leg_ok:
-                        target_bars.append({'curves': _chain_at(mid_pos),
-                                             'normal': normal_vec, 'style': None,
-                                             'is_hole': is_hole})
-                        _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
-                              u'{:.0f}mm, too short for spaced U-bars (leg {:.0f}mm) '
-                              u'— placed ONE open U-bar centred on the edge '
-                              u'instead.'.format(p0[0], p0[1], length_mm, nominal_leg_mm))
-                        continue
-
-                    chain = _link_loop_edge(DB, p0, p1, bz, tz)
-                    # BUG FIX (2026-09-02) — reported live as "Rebar.
-                    # CreateFromCurves returned None" for every outer
-                    # edge, footing AND floor alike; confirmed with a
-                    # live NullReferenceException against a real
-                    # footing (id 1317591) using the exact geometry
-                    # this branch builds. _link_loop_edge's own closed
-                    # rectangle lies in the plane spanned by the EDGE
-                    # direction (unit_dir) and Z — the open U-bar
-                    # shape's `normal_vec` (= unit_dir) was being reused
-                    # here unchanged, but THIS shape's own plane normal
-                    # must be perpendicular to unit_dir instead, i.e.
-                    # the inward/leg direction — the exact same class
-                    # of "curves' own plane vs a normal that's actually
-                    # IN that plane" bug already fixed once this session
-                    # for the wall Top U-bar. Confirmed live: the same
-                    # rectangle with `leg_dir` as normal creates fine
-                    # (Shape 31); with `normal_vec` it throws a real
-                    # NullReferenceException, not just "returned None".
-                    target_bars.append({'curves': chain, 'normal': leg_dir, 'style': 'StirrupTie',
-                                         'is_hole': is_hole})
-                    # DIAGNOSTIC (2026-09-02) — surfaces WHY an edge fell
-                    # back to a single closed link instead of open,
-                    # evenly-spaced U-bars, so a next run can tell
-                    # "genuinely short edge" apart from "nominal_leg_mm
-                    # computed too large" without guessing. Printed
-                    # AND recorded — debug_failed_edges is already
-                    # returned to the caller and its count surfaced in
-                    # ui.py's error list.
-                    _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
-                          u'{:.0f}mm, fell back to ONE closed link — even a CENTRED '
-                          u'leg ({:.0f}mm) would land outside material (genuinely '
-                          u'narrow rib).'.format(
-                              p0[0], p0[1], length_mm, nominal_leg_mm))
-                    debug_failed_edges.append({
-                        'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
-                        'inward_normal': inward_normal,
-                        'error': u'even a centred leg ({:.0f}mm, {:.0f}mm edge) would '
-                                 u'land outside material — closed link used instead of '
-                                 u'open U-bars'.format(nominal_leg_mm, length_mm),
-                    })
-                    continue
-
-                dists_mm = footing_mod._evenly_spaced(usable_lo, usable_hi, spacing_mm)
-                positions = [(p0[0] + unit_dir[0] * d, p0[1] + unit_dir[1] * d) for d in dists_mm]
-
-                leg_tips_ok = all(
-                    topo.point_in_material_mm(
-                        pos[0] + inward_normal[0] * nominal_leg_mm,
-                        pos[1] + inward_normal[1] * nominal_leg_mm,
-                        outer, large_holes)
-                    for pos in positions)
-                if not leg_tips_ok:
-                    chain = _link_loop_edge(DB, p0, p1, bz, tz)
-                    # Same normal fix as the "too short" branch above.
-                    target_bars.append({'curves': chain, 'normal': leg_dir, 'style': 'StirrupTie',
-                                         'is_hole': is_hole})
-                    # Same diagnostic purpose as above — this branch
-                    # means the edge itself is long enough, but at least
-                    # one U-bar leg tip would land outside real material.
-                    _log_info(u'rebarautomate', u'INFO [floor_rebar]: edge at ({:.0f},{:.0f})mm, length '
-                          u'{:.0f}mm, fell back to ONE closed link — at least one '
-                          u'U-bar leg tip ({:.0f}mm) would land outside material.'.format(
-                              p0[0], p0[1], length_mm, nominal_leg_mm))
-                    debug_failed_edges.append({
-                        'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
-                        'inward_normal': inward_normal,
-                        'error': u'U-bar leg tip ({:.0f}mm) would land outside material '
-                                 u'— closed link used instead of open U-bars'.format(
-                                     nominal_leg_mm),
-                    })
-                    continue
-
-                if len(positions) == 1:
-                    # BUG FIX (2026-09-02, round 3) — see
-                    # _relaxed_spaced_positions's own comment above: this
-                    # edge clears the standard corner-inset span but
-                    # `_evenly_spaced` still only fit ONE position within
-                    # it (usable span <= spacing_mm) — retry with the
-                    # relaxed margin before settling for a single bar, so
-                    # a hole edge long enough for 2+ U-bars at the main
-                    # perimeter's own spacing actually gets them.
-                    relaxed_dists, relaxed_positions = _relaxed_spaced_positions(
-                        nominal_leg_mm / 2.0)
-                    if len(relaxed_positions) >= 2:
-                        target_sets.append(_make_set(relaxed_dists, relaxed_positions))
-                    else:
-                        # Same hole-only, tighter-margin, minimum-bar-count
-                        # fallback as the "too short" branch above.
-                        hole_dists, hole_positions = _try_hole_min_bars()
-                        if len(hole_positions) >= 2:
-                            target_sets.append(_make_set(hole_dists, hole_positions))
-                        else:
-                            target_bars.append({'curves': _chain_at(positions[0]),
-                                                 'normal': normal_vec, 'style': None,
-                                                 'is_hole': is_hole})
+                    _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges)
                 else:
-                    target_sets.append(_make_set(dists_mm, positions))
+                    _spaced_edge_ubars(edge, usable_lo, usable_hi, target_sets, target_bars,
+                                       debug_failed_edges)
             except _EDGE_EXCEPTION_TYPES as e:
                 # PHASE 3.5.4/3.5.5 item 2 — `except Exception` alone
                 # already catches .NET exceptions too (IronPython
@@ -1959,6 +2014,298 @@ def _governing_side_cover_mm(doc, DB, engine, host, own_mm):
     return best
 
 
+def _floor_outline(topo, footing_mod, cover_mgr):
+    """Bottom face, raw outer loop, kept holes and the count of ignored small holes."""
+    bottom_face = footing_mod.get_footing_bottom_face(cover_mgr)
+    if bottom_face is None:
+        raise ValueError(u'Could not find a clearly downward-facing bottom face on this floor.')
+
+    raw_loops = topo.extract_loops_mm(bottom_face.face)
+    raw_outer, raw_holes, n_small_holes = topo.classify_loops(raw_loops)
+    # IStructE SMDSC 4th ed. 6.2: holes with sides of 150 mm or less are ignored, the bars run through
+    from nosa_utils import mesh_rules
+    kept_holes = []
+    for hole in raw_holes:
+        hx0, hx1, hy0, hy1 = topo.polygon_bbox_mm(hole)
+        if mesh_rules.slab_hole_class(hx1 - hx0, hy1 - hy0) == u'ignore':
+            n_small_holes += 1
+        else:
+            kept_holes.append(hole)
+    raw_holes = kept_holes
+    return bottom_face, raw_outer, raw_holes, n_small_holes
+
+
+def _closure_leg_lengths(footing_mod, include_top_mat, top_z_ft, bottom_z_ft,
+                         x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
+                         y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm, std):
+    """Edge U-bar leg lengths (x, y), after checking the closure U-bar arguments."""
+    if not include_top_mat:
+        raise ValueError(u'Perimeter Closure U-Bars require Include Top '
+                          u'Reinforcement Mat to also be checked — the closure '
+                          u'bars anchor between the bottom and top mats.')
+    if None in (x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
+                y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm):
+        raise ValueError(u'include_perimeter_closure_ubars requires '
+                          u'x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm, '
+                          u'y_anchor_ubar_dia_mm and y_anchor_ubar_spacing_mm '
+                          u'to all be given.')
+    # Edge U-bar legs lap with the mat bars (every bar at one section).
+    good = footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT)
+    x_leg_mm = footing_mod.default_lap_mm(x_anchor_ubar_dia_mm, std=std, good_bond=good)
+    y_leg_mm = footing_mod.default_lap_mm(y_anchor_ubar_dia_mm, std=std, good_bond=good)
+    # Slab edge U-bars: legs of at least twice the slab depth (EC2 9.3.1.4,
+    # IStructE SMDSC 4th ed. Fig. 6.8) — user decision 2026-09-30.
+    two_h_mm = 2.0 * (top_z_ft - bottom_z_ft) * _MM_PER_FT
+    x_leg_mm = max(x_leg_mm, two_h_mm)
+    y_leg_mm = max(y_leg_mm, two_h_mm)
+    return x_leg_mm, y_leg_mm
+
+
+def _floor_side_cover_mm(doc, DB, engine, host, bottom_cover_mm):
+    """The slab's lateral (plan) cover: its own Exterior cover, raised to the governing neighbour's."""
+    # PHASE 3.5.8 item 1 FIX — the PLAN (X/Y) boundary offset is a
+    # LATERAL cover, not the bottom/top mat's own Z-direction FACE
+    # cover. Reusing bottom_cover_mm/top_cover_mm here (as before) drags
+    # in whatever the user typed for the mat's vertical face cover,
+    # which is a different, independent value from the slab's real side
+    # cover — the reported "excessive gap" on perimeter closure U-bars.
+    # Resolved instead from this floor's own native "Exterior" cover
+    # (CLEAR_COVER_OTHER — same lookup already used for columns/
+    # footings), falling back to bottom_cover_mm only if that native
+    # parameter isn't set on this element. This affects BOTH the main
+    # mat's own plan clipping AND the perimeter closure U-bars (they
+    # already shared bottom_outer/bottom_holes) — a disclosed side
+    # effect, and the correct one: the main bars should not run past the
+    # slab's real side cover either.
+    side_cover_mm = engine.get_native_cover_mm(doc, host, u'Exterior', default_mm=bottom_cover_mm)
+    # where the slab meets walls, beams or columns their cover governs (T12.5, user 2026-10-18: foundation > wall
+    # > column > beam > slab); one side cover serves the whole slab, so the larger, never less than its own
+    side_cover_mm = _governing_side_cover_mm(doc, DB, engine, host, side_cover_mm)
+    return side_cover_mm
+
+
+def _bottom_mat_bars(topo, footing_mod, engine, DB, bottom_outer, bottom_holes, bounds_mm,
+                     b1_z_ft, b2_z_ft, top_z_ft, bottom_cover_mm, top_cover_mm, include_top_mat,
+                     bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, bottom_hooks,
+                     x_leg_mm, y_leg_mm, include_perimeter_closure_ubars,
+                     max_stock_length_mm, std, stagger_laps):
+    """Bottom mat bars (along X, along Y), checking room for full-depth legs when hooked."""
+    xmin_mm, xmax_mm, ymin_mm, ymax_mm = bounds_mm
+    bottom_target_z_ft = None
+    if bottom_hooks:
+        effective_top_cover_mm = top_cover_mm if include_top_mat else bottom_cover_mm
+        bottom_target_z_ft = top_z_ft - effective_top_cover_mm / _MM_PER_FT
+        if bottom_target_z_ft <= b1_z_ft:
+            raise ValueError(u'No usable internal height for the bottom mat\'s '
+                              u'full-depth U-bar legs — covers exceed this '
+                              u'floor\'s thickness.')
+
+    along_x_bottom = _build_direction_bars(
+        topo, footing_mod, engine, DB, bottom_outer, bottom_holes, 'x',
+        bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
+        xmin_mm, xmax_mm, ymin_mm, ymax_mm, b1_z_ft, max_stock_length_mm,
+        use_legs=bottom_hooks,
+        leg_length_mm=(abs(bottom_target_z_ft - b1_z_ft) * _MM_PER_FT) if bottom_hooks else 0.0,
+        leg_direction=DB.XYZ.BasisZ if bottom_hooks else None,
+        narrow_threshold_mm=(2.0 * x_leg_mm) if include_perimeter_closure_ubars else None,
+        std=std, stagger_laps=stagger_laps)
+    along_y_bottom = _build_direction_bars(
+        topo, footing_mod, engine, DB, bottom_outer, bottom_holes, 'y',
+        bottom_dia_y_mm, bottom_dia_x_mm, bottom_spacing_mm,
+        xmin_mm, xmax_mm, ymin_mm, ymax_mm, b2_z_ft, max_stock_length_mm,
+        use_legs=bottom_hooks,
+        leg_length_mm=(abs(bottom_target_z_ft - b2_z_ft) * _MM_PER_FT) if bottom_hooks else 0.0,
+        leg_direction=DB.XYZ.BasisZ if bottom_hooks else None,
+        narrow_threshold_mm=(2.0 * y_leg_mm) if include_perimeter_closure_ubars else None,
+        std=std, stagger_laps=stagger_laps)
+    return along_x_bottom, along_y_bottom
+
+
+def _top_mat_bars(doc, topo, footing_mod, engine, DB, result, raw_outer, raw_holes, side_cover_mm,
+                  z_extent_ft, top_z_ft, bottom_z_ft, bottom_cover_mm, top_cover_mm,
+                  top_dia_x_mm, top_dia_y_mm, top_spacing_mm, top_hooks,
+                  x_leg_mm, y_leg_mm, include_perimeter_closure_ubars,
+                  max_stock_length_mm, std, stagger_laps, top_over_supports):
+    """Top mat (and top-over-supports notes) into result; returns (t1_z_ft, t2_z_ft)."""
+    top_outer = topo.offset_polygon_mm(raw_outer, side_cover_mm)
+    top_holes = [topo.offset_polygon_mm(h, -side_cover_mm) for h in raw_holes]
+    t1_z_ft = _clamp_z_to_solid_ft(
+        top_z_ft - (top_cover_mm + top_dia_x_mm / 2.0) / _MM_PER_FT, z_extent_ft)
+    t2_z_ft = _clamp_z_to_solid_ft(
+        top_z_ft - (top_cover_mm + top_dia_x_mm + top_dia_y_mm / 2.0) / _MM_PER_FT, z_extent_ft)
+
+    top_target_z_ft = None
+    if top_hooks:
+        top_target_z_ft = bottom_z_ft + bottom_cover_mm / _MM_PER_FT
+        if top_target_z_ft >= t1_z_ft:
+            raise ValueError(u'No usable internal height for the top mat\'s '
+                              u'full-depth U-bar legs — covers exceed this '
+                              u'floor\'s thickness.')
+
+    # PHASE 2.6 FIX — row-scan bounds must come from THIS mat's own
+    # offset polygon, not the bottom mat's: if top_cover_mm !=
+    # bottom_cover_mm, bottom_outer's bbox is a different (wrong)
+    # extent for the top mat's own material, which is exactly the
+    # "scanning against the wrong polygon's Min/Max" failure mode
+    # flagged live.
+    top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm = topo.polygon_bbox_mm(top_outer)
+    along_x_top = _build_direction_bars(
+        topo, footing_mod, engine, DB, top_outer, top_holes, 'x',
+        top_dia_x_mm, top_dia_y_mm, top_spacing_mm,
+        top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm, t1_z_ft, max_stock_length_mm,
+        use_legs=top_hooks,
+        leg_length_mm=(abs(top_target_z_ft - t1_z_ft) * _MM_PER_FT) if top_hooks else 0.0,
+        leg_direction=DB.XYZ.BasisZ.Multiply(-1.0) if top_hooks else None,
+        narrow_threshold_mm=(2.0 * x_leg_mm) if include_perimeter_closure_ubars else None,
+        std=std, stagger_laps=stagger_laps,
+        good_bond=footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT))
+    along_y_top = _build_direction_bars(
+        topo, footing_mod, engine, DB, top_outer, top_holes, 'y',
+        top_dia_y_mm, top_dia_x_mm, top_spacing_mm,
+        top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm, t2_z_ft, max_stock_length_mm,
+        use_legs=top_hooks,
+        leg_length_mm=(abs(top_target_z_ft - t2_z_ft) * _MM_PER_FT) if top_hooks else 0.0,
+        leg_direction=DB.XYZ.BasisZ.Multiply(-1.0) if top_hooks else None,
+        narrow_threshold_mm=(2.0 * y_leg_mm) if include_perimeter_closure_ubars else None,
+        std=std, stagger_laps=stagger_laps,
+        good_bond=footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT))
+    result['top_mat'] = {'along_x': along_x_top, 'along_y': along_y_top}
+    if top_over_supports:
+        result['top_notes'] = _top_over_supports(
+            doc, DB, result['top_mat'], (top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm),
+            bottom_z_ft, tuple(footing_mod.default_anchorage_length_mm(
+                d, std=std, good_bond=footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT))
+                for d in (top_dia_x_mm, top_dia_y_mm)))
+    return t1_z_ft, t2_z_ft
+
+
+def _flat_slab_and_alternate(doc, DB, footing_mod, cover_mgr, result, bounds_mm, bottom_z_ft,
+                             flat_slab, alternate_bottom, bottom_spacing_mm, top_spacing_mm,
+                             bottom_dia_x_mm, bottom_dia_y_mm, std):
+    """Flat-slab strips, then alternate bottom bars, their notes appended to result['top_notes']."""
+    from nosa_utils import mesh_rules
+    xmin_mm, xmax_mm, ymin_mm, ymax_mm = bounds_mm
+    column_lines = ((), ())
+    if flat_slab:
+        notes, xs, ys = _flat_slab(
+            doc, DB, [(result['bottom_mat'], False, bottom_spacing_mm),
+                      (result['top_mat'], True, top_spacing_mm)],
+            (xmin_mm, xmax_mm, ymin_mm, ymax_mm), bottom_z_ft,
+            mesh_rules.slab_max_pitch_mm(_mm_depth(footing_mod, cover_mgr, bottom_z_ft)))
+        column_lines = (xs, ys)
+        result['top_notes'] = (result.get('top_notes') or []) + notes
+    if alternate_bottom:
+        laps = tuple(footing_mod.default_lap_mm(d, std=std, good_bond=True)
+                     for d in (bottom_dia_x_mm, bottom_dia_y_mm))
+        result['top_notes'] = (result.get('top_notes') or []) + _alternate_bottom(
+            doc, DB, result['bottom_mat'], (xmin_mm, xmax_mm, ymin_mm, ymax_mm), bottom_z_ft, laps, column_lines)
+
+
+def _closure_ubars_for_floor(topo, footing_mod, DB, raw_outer, raw_holes, bounds_mm, side_cover_mm,
+                             bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
+                             x_anchor_ubar_dia_mm, y_anchor_ubar_dia_mm,
+                             x_leg_mm, x_anchor_ubar_spacing_mm, b1_z_ft, t1_z_ft,
+                             y_leg_mm, y_anchor_ubar_spacing_mm, b2_z_ft, t2_z_ft):
+    """Perimeter closure U-bars beside the bottom mat's rows, walked edge by edge."""
+    xmin_mm, xmax_mm, ymin_mm, ymax_mm = bounds_mm
+    # Closure U-bars sit at the ALREADY cover-offset boundary (bottom
+    # mat's own offset polygons are the reference here, since a
+    # closure bar's own diameter/cover is independent of the main
+    # mat's) — walked EDGE BY EDGE now (Phase 3.5 item 5), not
+    # derived from the main grid's scanline.
+    rows = mat_rows_mm(xmin_mm, xmax_mm, ymin_mm, ymax_mm,
+                       bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, footing_mod)
+    rows.update({'x_dia_mm': bottom_dia_x_mm, 'y_dia_mm': bottom_dia_y_mm,
+                 'x_ubar_dia_mm': x_anchor_ubar_dia_mm, 'y_ubar_dia_mm': y_anchor_ubar_dia_mm})
+    # The U-bar back's centreline sits at cover + radius: placed at the cover
+    # line, Revit pushed Set bars in by d/2 (shortening their legs) but not
+    # FreeForm bars, so skewed edges got longer legs and less cover.
+    ubar_inset_mm = side_cover_mm + max(x_anchor_ubar_dia_mm, y_anchor_ubar_dia_mm) / 2.0
+    ubar_outer = topo.offset_polygon_mm(raw_outer, ubar_inset_mm)
+    ubar_holes = [topo.offset_polygon_mm(h, -ubar_inset_mm) for h in raw_holes]
+    return _build_edge_ubars(
+        topo, footing_mod, DB, ubar_outer, ubar_holes,
+        x_leg_mm, x_anchor_ubar_spacing_mm, b1_z_ft, t1_z_ft,
+        y_leg_mm, y_anchor_ubar_spacing_mm, b2_z_ft, t2_z_ft,
+        raw_holes=raw_holes, mat_rows=rows)
+
+
+def _hole_trimmers_for_floor(DB, footing_mod, cover_mgr, result, raw_holes, bounds_mm, side_cover_mm,
+                             bottom_z_ft, top_z_ft, include_opening_diagonals,
+                             include_perimeter_closure_ubars, include_top_mat,
+                             x_anchor_ubar_dia_mm, y_anchor_ubar_dia_mm,
+                             bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, b1_z_ft, b2_z_ft,
+                             top_dia_x_mm, top_dia_y_mm, top_spacing_mm, t1_z_ft, t2_z_ft, std):
+    """Opening trimmers into result; returns the holes that get automatic corner diagonals."""
+    from nosa_utils import mesh_rules
+    xmin_mm, xmax_mm, ymin_mm, ymax_mm = bounds_mm
+    # SMDSC 4th ed. 6.2 (vii): openings of 500-1000 mm in slabs over 250 mm get corner diagonals top and bottom
+    auto_diagonal_holes = []
+    if raw_holes and not include_opening_diagonals and _mm_depth(footing_mod, cover_mgr, bottom_z_ft) > 250.0:
+        for hole in raw_holes:
+            hx0, hx1, hy0, hy1 = _hole_bbox(hole)
+            if mesh_rules.slab_hole_class(hx1 - hx0, hy1 - hy0) == u'both':
+                auto_diagonal_holes.append(hole)
+    if raw_holes:
+        result['hole_trimmers'], result['hole_notes'] = _hole_trimmers(
+            DB, raw_holes, (xmin_mm, xmax_mm, ymin_mm, ymax_mm), side_cover_mm,
+            max(x_anchor_ubar_dia_mm or 0.0, y_anchor_ubar_dia_mm or 0.0) if include_perimeter_closure_ubars else 0.0,
+            [(u'trimmer_bottom', bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, b1_z_ft, b2_z_ft)]
+            + ([(u'trimmer_top', top_dia_x_mm, top_dia_y_mm, top_spacing_mm, t1_z_ft, t2_z_ft)]
+               if include_top_mat else []),
+            (top_z_ft - bottom_z_ft) * _MM_PER_FT if top_z_ft is not None else 0.0,
+            include_opening_diagonals or bool(auto_diagonal_holes),
+            lambda dia, top: footing_mod.default_anchorage_length_mm(
+                dia, std=std, good_bond=not top or footing_mod.good_bond_for_top_bars(
+                    (top_z_ft - bottom_z_ft) * _MM_PER_FT if top_z_ft is not None else 0.0)))
+    return auto_diagonal_holes
+
+
+def _corner_torsion_for_floor(DB, footing_mod, cover_mgr, result, top_z_ft, raw_outer, side_cover_mm,
+                              bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
+                              include_top_mat, top_dia_x_mm, top_dia_y_mm, top_spacing_mm, top_cover_mm):
+    """Corner torsion bars into result, fetching the top face itself if no mat needed it."""
+    if top_z_ft is None:
+        top_face = footing_mod.get_footing_top_face(cover_mgr)
+        top_z_ft = top_face.origin.Z if top_face is not None else None
+    if top_z_ft is not None:
+        result['corner_torsion'], result['torsion_notes'] = _corner_torsion(
+            DB, raw_outer, side_cover_mm, top_z_ft, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+            bottom_spacing_mm, top_dia_x_mm if include_top_mat else None,
+            top_dia_y_mm if include_top_mat else None, top_spacing_mm if include_top_mat else None,
+            top_cover_mm if include_top_mat else None)
+
+
+def _opening_diagonals_for_floor(engine, DB, topo, footing_mod, result, raw_holes, auto_diagonal_holes,
+                                 bottom_outer, bottom_holes, side_cover_mm, include_opening_diagonals,
+                                 opening_diagonal_dia_mm, include_top_mat, bottom_dia_x_mm,
+                                 bottom_dia_y_mm, b2_z_ft, top_dia_y_mm, t2_z_ft, std):
+    """Opening corner diagonals (requested or automatic) into result, bottom and, if room, top."""
+    from nosa_utils import mesh_rules
+    if include_opening_diagonals and not opening_diagonal_dia_mm:
+        raise ValueError(u'include_opening_diagonals requires opening_diagonal_dia_mm.')
+    dia = opening_diagonal_dia_mm if include_opening_diagonals else max(bottom_dia_x_mm, bottom_dia_y_mm)
+    result['opening_diagonal_dia_mm'] = dia
+    half_mm = mesh_rules.trimmer_reach_mm(footing_mod.default_anchorage_length_mm(dia, std=std))
+    segments, n_skipped = opening_corner_diagonals_mm(
+        topo, raw_holes if include_opening_diagonals else auto_diagonal_holes, bottom_outer, bottom_holes,
+        side_cover_mm, dia, half_mm)
+    if not include_opening_diagonals:
+        result['hole_notes'] = (result.get('hole_notes') or []) + [
+            u'{} opening(s) of 500-1000 mm in a slab over 250 mm: corner diagonals H{:.0f} added top and bottom '
+            u'(SMDSC 4th ed. 6.2).'.format(len(auto_diagonal_holes), dia)]
+    # Each diagonal sits on the inner face of its mat, clear of both layers.
+    diag_bottom_z = b2_z_ft + (bottom_dia_y_mm + dia) / 2.0 / _MM_PER_FT
+    step = dia / _MM_PER_FT
+    diagonals = {'bottom': _diagonal_bars(engine, DB, segments, diag_bottom_z, step),
+                 'top': None, 'n_skipped': n_skipped}
+    if include_top_mat:
+        diag_top_z = t2_z_ft - (top_dia_y_mm + dia) / 2.0 / _MM_PER_FT
+        if diag_top_z - diag_bottom_z >= 3.0 * dia / _MM_PER_FT:     # room for both crossing levels
+            diagonals['top'] = _diagonal_bars(engine, DB, segments, diag_top_z, -step)
+    result['opening_diagonals'] = diagonals
+
+
 def build_floor_reinforcement(doc, host,
                                bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
                                bottom_spacing_mm, bottom_hooks=False,
@@ -2025,22 +2372,7 @@ def build_floor_reinforcement(doc, host,
 
     cover_mgr = engine.CoverGeometryManager(doc, host)
     z_extent_ft = _solid_z_extent_ft(cover_mgr.solid)
-    bottom_face = footing_mod.get_footing_bottom_face(cover_mgr)
-    if bottom_face is None:
-        raise ValueError(u'Could not find a clearly downward-facing bottom face on this floor.')
-
-    raw_loops = topo.extract_loops_mm(bottom_face.face)
-    raw_outer, raw_holes, n_small_holes = topo.classify_loops(raw_loops)
-    # IStructE SMDSC 4th ed. 6.2: holes with sides of 150 mm or less are ignored, the bars run through
-    from nosa_utils import mesh_rules
-    kept_holes = []
-    for hole in raw_holes:
-        hx0, hx1, hy0, hy1 = topo.polygon_bbox_mm(hole)
-        if mesh_rules.slab_hole_class(hx1 - hx0, hy1 - hy0) == u'ignore':
-            n_small_holes += 1
-        else:
-            kept_holes.append(hole)
-    raw_holes = kept_holes
+    bottom_face, raw_outer, raw_holes, n_small_holes = _floor_outline(topo, footing_mod, cover_mgr)
     bottom_z_ft = bottom_face.origin.Z
 
     if include_top_mat and None in (top_cover_mm, top_dia_x_mm, top_dia_y_mm, top_spacing_mm):
@@ -2061,44 +2393,12 @@ def build_floor_reinforcement(doc, host,
     # _build_direction_bars' own narrow_threshold_mm docstring).
     x_leg_mm = y_leg_mm = None
     if include_perimeter_closure_ubars:
-        if not include_top_mat:
-            raise ValueError(u'Perimeter Closure U-Bars require Include Top '
-                              u'Reinforcement Mat to also be checked — the closure '
-                              u'bars anchor between the bottom and top mats.')
-        if None in (x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
-                    y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm):
-            raise ValueError(u'include_perimeter_closure_ubars requires '
-                              u'x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm, '
-                              u'y_anchor_ubar_dia_mm and y_anchor_ubar_spacing_mm '
-                              u'to all be given.')
-        # Edge U-bar legs lap with the mat bars (every bar at one section).
-        good = footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT)
-        x_leg_mm = footing_mod.default_lap_mm(x_anchor_ubar_dia_mm, std=std, good_bond=good)
-        y_leg_mm = footing_mod.default_lap_mm(y_anchor_ubar_dia_mm, std=std, good_bond=good)
-        # Slab edge U-bars: legs of at least twice the slab depth (EC2 9.3.1.4,
-        # IStructE SMDSC 4th ed. Fig. 6.8) — user decision 2026-09-30.
-        two_h_mm = 2.0 * (top_z_ft - bottom_z_ft) * _MM_PER_FT
-        x_leg_mm = max(x_leg_mm, two_h_mm)
-        y_leg_mm = max(y_leg_mm, two_h_mm)
+        x_leg_mm, y_leg_mm = _closure_leg_lengths(
+            footing_mod, include_top_mat, top_z_ft, bottom_z_ft,
+            x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
+            y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm, std)
 
-    # PHASE 3.5.8 item 1 FIX — the PLAN (X/Y) boundary offset is a
-    # LATERAL cover, not the bottom/top mat's own Z-direction FACE
-    # cover. Reusing bottom_cover_mm/top_cover_mm here (as before) drags
-    # in whatever the user typed for the mat's vertical face cover,
-    # which is a different, independent value from the slab's real side
-    # cover — the reported "excessive gap" on perimeter closure U-bars.
-    # Resolved instead from this floor's own native "Exterior" cover
-    # (CLEAR_COVER_OTHER — same lookup already used for columns/
-    # footings), falling back to bottom_cover_mm only if that native
-    # parameter isn't set on this element. This affects BOTH the main
-    # mat's own plan clipping AND the perimeter closure U-bars (they
-    # already shared bottom_outer/bottom_holes) — a disclosed side
-    # effect, and the correct one: the main bars should not run past the
-    # slab's real side cover either.
-    side_cover_mm = engine.get_native_cover_mm(doc, host, u'Exterior', default_mm=bottom_cover_mm)
-    # where the slab meets walls, beams or columns their cover governs (T12.5, user 2026-10-18: foundation > wall
-    # > column > beam > slab); one side cover serves the whole slab, so the larger, never less than its own
-    side_cover_mm = _governing_side_cover_mm(doc, DB, engine, host, side_cover_mm)
+    side_cover_mm = _floor_side_cover_mm(doc, DB, engine, host, bottom_cover_mm)
 
     # Real cover, per mat — the bottom mat's own outer/hole polygons
     # (offset inward/outward by side_cover_mm) drive B1/B2; the top mat
@@ -2108,6 +2408,7 @@ def build_floor_reinforcement(doc, host,
     bottom_outer = topo.offset_polygon_mm(raw_outer, side_cover_mm)
     bottom_holes = [topo.offset_polygon_mm(h, -side_cover_mm) for h in raw_holes]
     xmin_mm, xmax_mm, ymin_mm, ymax_mm = topo.polygon_bbox_mm(bottom_outer)
+    bounds_mm = (xmin_mm, xmax_mm, ymin_mm, ymax_mm)
 
     # Bar centrelines: cover + radius (T2.10b — they were a radius too close).
     b1_z_ft = _clamp_z_to_solid_ft(
@@ -2116,33 +2417,12 @@ def build_floor_reinforcement(doc, host,
         bottom_z_ft + (bottom_cover_mm + bottom_dia_x_mm + bottom_dia_y_mm / 2.0) / _MM_PER_FT,
         z_extent_ft)
 
-    bottom_target_z_ft = None
-    if bottom_hooks:
-        effective_top_cover_mm = top_cover_mm if include_top_mat else bottom_cover_mm
-        bottom_target_z_ft = top_z_ft - effective_top_cover_mm / _MM_PER_FT
-        if bottom_target_z_ft <= b1_z_ft:
-            raise ValueError(u'No usable internal height for the bottom mat\'s '
-                              u'full-depth U-bar legs — covers exceed this '
-                              u'floor\'s thickness.')
-
-    along_x_bottom = _build_direction_bars(
-        topo, footing_mod, engine, DB, bottom_outer, bottom_holes, 'x',
-        bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
-        xmin_mm, xmax_mm, ymin_mm, ymax_mm, b1_z_ft, max_stock_length_mm,
-        use_legs=bottom_hooks,
-        leg_length_mm=(abs(bottom_target_z_ft - b1_z_ft) * _MM_PER_FT) if bottom_hooks else 0.0,
-        leg_direction=DB.XYZ.BasisZ if bottom_hooks else None,
-        narrow_threshold_mm=(2.0 * x_leg_mm) if include_perimeter_closure_ubars else None,
-        std=std, stagger_laps=stagger_laps)
-    along_y_bottom = _build_direction_bars(
-        topo, footing_mod, engine, DB, bottom_outer, bottom_holes, 'y',
-        bottom_dia_y_mm, bottom_dia_x_mm, bottom_spacing_mm,
-        xmin_mm, xmax_mm, ymin_mm, ymax_mm, b2_z_ft, max_stock_length_mm,
-        use_legs=bottom_hooks,
-        leg_length_mm=(abs(bottom_target_z_ft - b2_z_ft) * _MM_PER_FT) if bottom_hooks else 0.0,
-        leg_direction=DB.XYZ.BasisZ if bottom_hooks else None,
-        narrow_threshold_mm=(2.0 * y_leg_mm) if include_perimeter_closure_ubars else None,
-        std=std, stagger_laps=stagger_laps)
+    along_x_bottom, along_y_bottom = _bottom_mat_bars(
+        topo, footing_mod, engine, DB, bottom_outer, bottom_holes, bounds_mm,
+        b1_z_ft, b2_z_ft, top_z_ft, bottom_cover_mm, top_cover_mm, include_top_mat,
+        bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, bottom_hooks,
+        x_leg_mm, y_leg_mm, include_perimeter_closure_ubars,
+        max_stock_length_mm, std, stagger_laps)
 
     result = {
         'bottom_mat': {'along_x': along_x_bottom, 'along_y': along_y_bottom},
@@ -2152,150 +2432,47 @@ def build_floor_reinforcement(doc, host,
         'opening_diagonals': None,
     }
 
-    top_outer = top_holes = None
     t1_z_ft = t2_z_ft = None
     if include_top_mat:
-        top_outer = topo.offset_polygon_mm(raw_outer, side_cover_mm)
-        top_holes = [topo.offset_polygon_mm(h, -side_cover_mm) for h in raw_holes]
-        t1_z_ft = _clamp_z_to_solid_ft(
-            top_z_ft - (top_cover_mm + top_dia_x_mm / 2.0) / _MM_PER_FT, z_extent_ft)
-        t2_z_ft = _clamp_z_to_solid_ft(
-            top_z_ft - (top_cover_mm + top_dia_x_mm + top_dia_y_mm / 2.0) / _MM_PER_FT, z_extent_ft)
+        t1_z_ft, t2_z_ft = _top_mat_bars(
+            doc, topo, footing_mod, engine, DB, result, raw_outer, raw_holes, side_cover_mm,
+            z_extent_ft, top_z_ft, bottom_z_ft, bottom_cover_mm, top_cover_mm,
+            top_dia_x_mm, top_dia_y_mm, top_spacing_mm, top_hooks,
+            x_leg_mm, y_leg_mm, include_perimeter_closure_ubars,
+            max_stock_length_mm, std, stagger_laps, top_over_supports)
 
-        top_target_z_ft = None
-        if top_hooks:
-            top_target_z_ft = bottom_z_ft + bottom_cover_mm / _MM_PER_FT
-            if top_target_z_ft >= t1_z_ft:
-                raise ValueError(u'No usable internal height for the top mat\'s '
-                                  u'full-depth U-bar legs — covers exceed this '
-                                  u'floor\'s thickness.')
-
-        # PHASE 2.6 FIX — row-scan bounds must come from THIS mat's own
-        # offset polygon, not the bottom mat's: if top_cover_mm !=
-        # bottom_cover_mm, bottom_outer's bbox is a different (wrong)
-        # extent for the top mat's own material, which is exactly the
-        # "scanning against the wrong polygon's Min/Max" failure mode
-        # flagged live.
-        top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm = topo.polygon_bbox_mm(top_outer)
-        along_x_top = _build_direction_bars(
-            topo, footing_mod, engine, DB, top_outer, top_holes, 'x',
-            top_dia_x_mm, top_dia_y_mm, top_spacing_mm,
-            top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm, t1_z_ft, max_stock_length_mm,
-            use_legs=top_hooks,
-            leg_length_mm=(abs(top_target_z_ft - t1_z_ft) * _MM_PER_FT) if top_hooks else 0.0,
-            leg_direction=DB.XYZ.BasisZ.Multiply(-1.0) if top_hooks else None,
-            narrow_threshold_mm=(2.0 * x_leg_mm) if include_perimeter_closure_ubars else None,
-            std=std, stagger_laps=stagger_laps,
-            good_bond=footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT))
-        along_y_top = _build_direction_bars(
-            topo, footing_mod, engine, DB, top_outer, top_holes, 'y',
-            top_dia_y_mm, top_dia_x_mm, top_spacing_mm,
-            top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm, t2_z_ft, max_stock_length_mm,
-            use_legs=top_hooks,
-            leg_length_mm=(abs(top_target_z_ft - t2_z_ft) * _MM_PER_FT) if top_hooks else 0.0,
-            leg_direction=DB.XYZ.BasisZ.Multiply(-1.0) if top_hooks else None,
-            narrow_threshold_mm=(2.0 * y_leg_mm) if include_perimeter_closure_ubars else None,
-            std=std, stagger_laps=stagger_laps,
-            good_bond=footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT))
-        result['top_mat'] = {'along_x': along_x_top, 'along_y': along_y_top}
-        if top_over_supports:
-            result['top_notes'] = _top_over_supports(
-                doc, DB, result['top_mat'], (top_xmin_mm, top_xmax_mm, top_ymin_mm, top_ymax_mm),
-                bottom_z_ft, tuple(footing_mod.default_anchorage_length_mm(
-                    d, std=std, good_bond=footing_mod.good_bond_for_top_bars((top_z_ft - bottom_z_ft) * _MM_PER_FT))
-                    for d in (top_dia_x_mm, top_dia_y_mm)))
-
-    column_lines = ((), ())
-    if flat_slab:
-        notes, xs, ys = _flat_slab(
-            doc, DB, [(result['bottom_mat'], False, bottom_spacing_mm),
-                      (result['top_mat'], True, top_spacing_mm)],
-            (xmin_mm, xmax_mm, ymin_mm, ymax_mm), bottom_z_ft,
-            mesh_rules.slab_max_pitch_mm(_mm_depth(footing_mod, cover_mgr, bottom_z_ft)))
-        column_lines = (xs, ys)
-        result['top_notes'] = (result.get('top_notes') or []) + notes
-    if alternate_bottom:
-        laps = tuple(footing_mod.default_lap_mm(d, std=std, good_bond=True)
-                     for d in (bottom_dia_x_mm, bottom_dia_y_mm))
-        result['top_notes'] = (result.get('top_notes') or []) + _alternate_bottom(
-            doc, DB, result['bottom_mat'], (xmin_mm, xmax_mm, ymin_mm, ymax_mm), bottom_z_ft, laps, column_lines)
+    _flat_slab_and_alternate(doc, DB, footing_mod, cover_mgr, result, bounds_mm, bottom_z_ft,
+                             flat_slab, alternate_bottom, bottom_spacing_mm, top_spacing_mm,
+                             bottom_dia_x_mm, bottom_dia_y_mm, std)
 
     if include_perimeter_closure_ubars:
-        # Closure U-bars sit at the ALREADY cover-offset boundary (bottom
-        # mat's own offset polygons are the reference here, since a
-        # closure bar's own diameter/cover is independent of the main
-        # mat's) — walked EDGE BY EDGE now (Phase 3.5 item 5), not
-        # derived from the main grid's scanline.
-        rows = mat_rows_mm(xmin_mm, xmax_mm, ymin_mm, ymax_mm,
-                           bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, footing_mod)
-        rows.update({'x_dia_mm': bottom_dia_x_mm, 'y_dia_mm': bottom_dia_y_mm,
-                     'x_ubar_dia_mm': x_anchor_ubar_dia_mm, 'y_ubar_dia_mm': y_anchor_ubar_dia_mm})
-        # The U-bar back's centreline sits at cover + radius: placed at the cover
-        # line, Revit pushed Set bars in by d/2 (shortening their legs) but not
-        # FreeForm bars, so skewed edges got longer legs and less cover.
-        ubar_inset_mm = side_cover_mm + max(x_anchor_ubar_dia_mm, y_anchor_ubar_dia_mm) / 2.0
-        ubar_outer = topo.offset_polygon_mm(raw_outer, ubar_inset_mm)
-        ubar_holes = [topo.offset_polygon_mm(h, -ubar_inset_mm) for h in raw_holes]
-        result['perimeter_closure_ubars'] = _build_edge_ubars(
-            topo, footing_mod, DB, ubar_outer, ubar_holes,
+        result['perimeter_closure_ubars'] = _closure_ubars_for_floor(
+            topo, footing_mod, DB, raw_outer, raw_holes, bounds_mm, side_cover_mm,
+            bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
+            x_anchor_ubar_dia_mm, y_anchor_ubar_dia_mm,
             x_leg_mm, x_anchor_ubar_spacing_mm, b1_z_ft, t1_z_ft,
-            y_leg_mm, y_anchor_ubar_spacing_mm, b2_z_ft, t2_z_ft,
-            raw_holes=raw_holes, mat_rows=rows)
+            y_leg_mm, y_anchor_ubar_spacing_mm, b2_z_ft, t2_z_ft)
 
-    # SMDSC 4th ed. 6.2 (vii): openings of 500-1000 mm in slabs over 250 mm get corner diagonals top and bottom
-    auto_diagonal_holes = []
-    if raw_holes and not include_opening_diagonals and _mm_depth(footing_mod, cover_mgr, bottom_z_ft) > 250.0:
-        for hole in raw_holes:
-            hx0, hx1, hy0, hy1 = _hole_bbox(hole)
-            if mesh_rules.slab_hole_class(hx1 - hx0, hy1 - hy0) == u'both':
-                auto_diagonal_holes.append(hole)
-    if raw_holes:
-        result['hole_trimmers'], result['hole_notes'] = _hole_trimmers(
-            DB, raw_holes, (xmin_mm, xmax_mm, ymin_mm, ymax_mm), side_cover_mm,
-            max(x_anchor_ubar_dia_mm or 0.0, y_anchor_ubar_dia_mm or 0.0) if include_perimeter_closure_ubars else 0.0,
-            [(u'trimmer_bottom', bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, b1_z_ft, b2_z_ft)]
-            + ([(u'trimmer_top', top_dia_x_mm, top_dia_y_mm, top_spacing_mm, t1_z_ft, t2_z_ft)]
-               if include_top_mat else []),
-            (top_z_ft - bottom_z_ft) * _MM_PER_FT if top_z_ft is not None else 0.0,
-            include_opening_diagonals or bool(auto_diagonal_holes),
-            lambda dia, top: footing_mod.default_anchorage_length_mm(
-                dia, std=std, good_bond=not top or footing_mod.good_bond_for_top_bars(
-                    (top_z_ft - bottom_z_ft) * _MM_PER_FT if top_z_ft is not None else 0.0)))
+    auto_diagonal_holes = _hole_trimmers_for_floor(
+        DB, footing_mod, cover_mgr, result, raw_holes, bounds_mm, side_cover_mm,
+        bottom_z_ft, top_z_ft, include_opening_diagonals,
+        include_perimeter_closure_ubars, include_top_mat,
+        x_anchor_ubar_dia_mm, y_anchor_ubar_dia_mm,
+        bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm, b1_z_ft, b2_z_ft,
+        top_dia_x_mm, top_dia_y_mm, top_spacing_mm, t1_z_ft, t2_z_ft, std)
 
     if corner_torsion:
-        if top_z_ft is None:
-            top_face = footing_mod.get_footing_top_face(cover_mgr)
-            top_z_ft = top_face.origin.Z if top_face is not None else None
-        if top_z_ft is not None:
-            result['corner_torsion'], result['torsion_notes'] = _corner_torsion(
-                DB, raw_outer, side_cover_mm, top_z_ft, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
-                bottom_spacing_mm, top_dia_x_mm if include_top_mat else None,
-                top_dia_y_mm if include_top_mat else None, top_spacing_mm if include_top_mat else None,
-                top_cover_mm if include_top_mat else None)
+        _corner_torsion_for_floor(
+            DB, footing_mod, cover_mgr, result, top_z_ft, raw_outer, side_cover_mm,
+            bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
+            include_top_mat, top_dia_x_mm, top_dia_y_mm, top_spacing_mm, top_cover_mm)
 
     if (include_opening_diagonals and raw_holes) or auto_diagonal_holes:
-        if include_opening_diagonals and not opening_diagonal_dia_mm:
-            raise ValueError(u'include_opening_diagonals requires opening_diagonal_dia_mm.')
-        dia = opening_diagonal_dia_mm if include_opening_diagonals else max(bottom_dia_x_mm, bottom_dia_y_mm)
-        result['opening_diagonal_dia_mm'] = dia
-        half_mm = mesh_rules.trimmer_reach_mm(footing_mod.default_anchorage_length_mm(dia, std=std))
-        segments, n_skipped = opening_corner_diagonals_mm(
-            topo, raw_holes if include_opening_diagonals else auto_diagonal_holes, bottom_outer, bottom_holes,
-            side_cover_mm, dia, half_mm)
-        if not include_opening_diagonals:
-            result['hole_notes'] = (result.get('hole_notes') or []) + [
-                u'{} opening(s) of 500-1000 mm in a slab over 250 mm: corner diagonals H{:.0f} added top and bottom '
-                u'(SMDSC 4th ed. 6.2).'.format(len(auto_diagonal_holes), dia)]
-        # Each diagonal sits on the inner face of its mat, clear of both layers.
-        diag_bottom_z = b2_z_ft + (bottom_dia_y_mm + dia) / 2.0 / _MM_PER_FT
-        step = dia / _MM_PER_FT
-        diagonals = {'bottom': _diagonal_bars(engine, DB, segments, diag_bottom_z, step),
-                     'top': None, 'n_skipped': n_skipped}
-        if include_top_mat:
-            diag_top_z = t2_z_ft - (top_dia_y_mm + dia) / 2.0 / _MM_PER_FT
-            if diag_top_z - diag_bottom_z >= 3.0 * dia / _MM_PER_FT:     # room for both crossing levels
-                diagonals['top'] = _diagonal_bars(engine, DB, segments, diag_top_z, -step)
-        result['opening_diagonals'] = diagonals
+        _opening_diagonals_for_floor(
+            engine, DB, topo, footing_mod, result, raw_holes, auto_diagonal_holes,
+            bottom_outer, bottom_holes, side_cover_mm, include_opening_diagonals,
+            opening_diagonal_dia_mm, include_top_mat, bottom_dia_x_mm,
+            bottom_dia_y_mm, b2_z_ft, top_dia_y_mm, t2_z_ft, std)
 
     # T8.58 (2026-10-25): a sloping slab's bars, worked out flat, lifted onto its faces (they were all left
     # level and 0 % inside the concrete)
