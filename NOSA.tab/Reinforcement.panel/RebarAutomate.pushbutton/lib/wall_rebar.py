@@ -667,79 +667,8 @@ def build_wall_foundation_starters(doc, host, bar_points, main_dia_mm, starter_d
         search_depth_ft=search_depth_mm / _MM_PER_FT)
 
 
-def build_wall_reinforcement(doc, host, cover_mm,
-                              vert_dia_mm, vert_spacing_mm,
-                              horiz_dia_mm, horiz_spacing_mm,
-                              both_faces=True, end_clear_mm=50.0,
-                              include_ties=False, tie_dia_mm=None,
-                              tie_spacing_mm=400.0,
-                              include_end_ubars=False, ubar_dia_mm=None,
-                              ubar_spacing_mm=None,
-                              include_top_ubars=False,
-                              include_starter_bars=False,
-                              starter_length_mm=None,
-                              stock_length_mm=12000.0,
-                              lap_length_mm=None,
-                              horiz_lap_length_mm=None,
-                              vert_is_outer=True,
-                              ubar_lap_length_mm=None,
-                              anchorage_mm=None, stagger_laps=False, end_conditions=None,
-                              earth_normal=None, earth_cover_mm=50.0, couplers=False):
-    """
-    Build vertical + horizontal mesh curve sets for one straight wall.
-    earth_normal (IStructE SMDSC 4th ed. MD RW1/MD RW2, retaining walls): the face looking this way is the earth
-    face — its verticals sit outside, at no less than earth_cover_mm; the other face keeps
-    vert_is_outer and cover_mm.
-    end_conditions (IStructE SMDSC 4th ed. MD W2, wall_joints.classify): per end, 'free' keeps the end
-    U-bars; 'through' runs the horizontals on to the other wall's outer face; 'stop' ends the
-    mesh at the other wall's inner face and closes it with U-bars of the horizontal size and
-    pitch looped round the corner (returned as 'corner_ubars'), two vertical bars inside the
-    loop (four over 300 mm thick).
-    stagger_laps (user decision 2026-10-05, optional): alternate bars lapped 1.3 l0 apart (T7.6);
-    off, every bar of a set laps in the same section and the caller sizes the lap for 100 %.
-    couplers (T8.52, SMDSC 4th ed. App. D): bars over the stock length are cut into pieces meeting end to end, for a
-    coupler at each joint, instead of lapped.
-
-    Optional:
-      - Ties: straight through-wall ties linking both faces
-      - End U-bars: horizontal U wrapping wall thickness at each free end
-      - Starter bars: verticals extended below the wall base (foundation lap)
-      - Stock split: vertical / horizontal bars longer than stock_length_mm
-        are split with a lap length the caller must supply. BUG FIX
-        (2026-09-01) — `lap_length_mm` (vert_dia's own normative lap) used
-        to be reused UNCHANGED for the horizontal mesh too, splicing
-        horiz_dia bars with a lap length sized for a DIFFERENT, usually
-        larger, diameter. `horiz_lap_length_mm` is now a separate value
-        for horiz_dia's own splices; if not given, falls back to
-        `lap_length_mm` (old behaviour, still wrong but never worse than
-        before for a caller that hasn't been updated yet).
-      - vert_is_outer (bool, default True): which mesh direction sits
-        in the OUTER layer (touching cover) vs the INNER layer (behind
-        the full diameter of whichever direction is outer) — user-
-        selectable (2026-09-01) rather than hardcoded, since the
-        correct order is a project/detailing convention, not a fixed
-        rule. True = vertical outer / horizontal inner (this project's
-        stated default); False flips it. End U-bars always follow
-        whichever mesh they anchor (vertical), Top U-bars follow
-        horizontal — so flipping this flips the U-bars' own layer too,
-        consistently.
-
-    Returns 'end_ubars'/'top_ubars' as {'sets': [...], 'bars': [...]} —
-    the same shape floor_rebar.py's perimeter closure U-bars use — so
-    ui.py's existing _create_grouped_bars (Set first, FreeForm-group
-    fallback, individual bars as the last resort) applies unchanged;
-    every other key here is still a flat list.
-    """
-    if isinstance(get_wall_axis(host, allow_arc=True), DB.Arc):
-        return build_curved_wall_reinforcement(
-            doc, host, cover_mm, vert_dia_mm, vert_spacing_mm, horiz_dia_mm, horiz_spacing_mm,
-            both_faces=both_faces, end_clear_mm=end_clear_mm, include_ties=include_ties,
-            tie_dia_mm=tie_dia_mm, tie_spacing_mm=tie_spacing_mm, include_end_ubars=include_end_ubars,
-            ubar_dia_mm=ubar_dia_mm, include_top_ubars=include_top_ubars,
-            include_starter_bars=include_starter_bars, starter_length_mm=starter_length_mm,
-            stock_length_mm=stock_length_mm, lap_length_mm=lap_length_mm,
-            horiz_lap_length_mm=horiz_lap_length_mm, vert_is_outer=vert_is_outer,
-            ubar_lap_length_mm=ubar_lap_length_mm, stagger_laps=stagger_laps)
+def _straight_wall_frame(doc, host, both_faces):
+    """Engine, axis frame, height and side faces of a straight wall."""
     engine = _ensure_engine()
     axis = get_wall_axis(host)
     axis_dir = axis.Direction.Normalize()
@@ -754,12 +683,11 @@ def build_wall_reinforcement(doc, host, cover_mm,
     faces = [face_a]
     if both_faces and face_b is not None:
         faces.append(face_b)
+    return engine, axis, axis_dir, p0, length_mm, height_ft, height_mm, face_a, face_b, faces
 
-    warnings = []
-    coupler_joints = []
-    if both_faces and face_b is None:
-        warnings.append(u'Only one side face found — mesh placed on a single face.')
 
+def _wall_base_z(host, p0):
+    """Z of the wall's bounding-box bottom, else of its location line."""
     z0 = p0.Z
     try:
         bbox = host.get_BoundingBox(None)
@@ -767,7 +695,12 @@ def build_wall_reinforcement(doc, host, cover_mm,
             z0 = bbox.Min.Z
     except Exception:
         log_swallowed(_LOG, u'build_wall_reinforcement')
+    return z0
 
+
+def _vertical_bar_extent(doc, engine, axis, axis_dir, p0, z0, height_ft, cover_mm, vert_dia_mm,
+                         include_starter_bars, starter_length_mm, warnings):
+    """(starter_mm, vert_bottom_z, vert_top_z) of the verticals, starters into the foundation included."""
     starter_mm = 0.0
     # a straight bar's end sits ON the cover (Revit snaps it there anyway, 2026-10-01)
     vert_bottom_z = z0 + cover_mm / _MM_PER_FT
@@ -794,9 +727,12 @@ def build_wall_reinforcement(doc, host, cover_mm,
     vert_top_z = z0 + height_ft - cover_mm / _MM_PER_FT
     vert_top_z = vert_bottom_z + whole_step_length_mm(
         (vert_top_z - vert_bottom_z) * _MM_PER_FT) / _MM_PER_FT
+    return starter_mm, vert_bottom_z, vert_top_z
 
-    # A slab cast on the wall head (user decision 2026-10-01): the verticals run on into it
-    # and end in an L foot under its top mat, turned into the slab; no coronation U-bars.
+
+def _slab_on_wall_head(doc, host, axis, z0, height_ft, cover_mm, vert_dia_mm, vert_top_z,
+                       include_top_ubars, warnings):
+    """(slab_top, vert_top_z, include_top_ubars) once a slab cast on the wall head is allowed for."""
     slab_top = find_slab_on_wall(doc, host, axis, z0 + height_ft)
     if slab_top is not None:
         slab, slab_top_z = slab_top
@@ -810,17 +746,12 @@ def build_wall_reinforcement(doc, host, cover_mm,
                                 u'monolithic element.'.format(slab.Id))
         except Exception:
             log_swallowed(_LOG, u'build_wall_reinforcement')
-    if vert_top_z <= vert_bottom_z + 1.0 / _MM_PER_FT:
-        raise ValueError(u'Wall is too short for the given cover and bar diameter.')
+    return slab_top, vert_top_z, include_top_ubars
 
-    ends = list(end_conditions or (None, None))
 
-    def _mode(k):
-        return (ends[k] or {}).get('mode', u'free')
-
-    def _half(k):
-        return float((ends[k] or {}).get('other_half_mm') or 0.0)
-
+def _mesh_positions(_mode, _half, length_mm, height_mm, vert_spacing_mm, horiz_spacing_mm,
+                    end_clear_mm, ubar_dia_mm, vert_dia_mm, include_top_ubars, cover_mm, horiz_dia_mm):
+    """(vert_positions, top_u_dia, top_clear_mm, horiz_positions) along and up the wall, mm."""
     stop_clear = [(_half(k) if _mode(k) == u'stop' else 0.0) for k in (0, 1)]
     vert_positions = _evenly_spaced_mm(length_mm, vert_spacing_mm, end_clear_mm + stop_clear[0],
                                        end_clear_mm + stop_clear[1])
@@ -829,14 +760,11 @@ def build_wall_reinforcement(doc, host, cover_mm,
     top_clear_mm = (cover_mm + top_u_dia + horiz_dia_mm / 2.0) if include_top_ubars else end_clear_mm
     horiz_positions = _evenly_spaced_mm(height_mm, horiz_spacing_mm, end_clear_mm,
                                         max(end_clear_mm, top_clear_mm))
+    return vert_positions, top_u_dia, top_clear_mm, horiz_positions
 
-    vertical_sets = []
-    horizontal_sets = []
-    ties = []
-    end_ubars = {'sets': [], 'bars': []}
-    top_ubars = {'sets': [], 'bars': []}
-    starter_bars = []
 
+def _layer_insets_mm(vert_is_outer, cover_mm, vert_dia_mm, horiz_dia_mm):
+    """(vert_inset_mm, horiz_inset_mm): depth of each mesh direction's bar axis from the face."""
     # BUG FIX (2026-09-01) — reported live: "no mantiene las capas...
     # chocarían". Vertical and horizontal mesh bars used to share a
     # SINGLE `depth` (both computed from cover_mm + vert_dia_mm/2.0),
@@ -853,23 +781,26 @@ def build_wall_reinforcement(doc, host, cover_mm,
     else:
         horiz_inset_mm = cover_mm + horiz_dia_mm / 2.0
         vert_inset_mm = cover_mm + horiz_dia_mm + vert_dia_mm / 2.0
+    return vert_inset_mm, horiz_inset_mm
 
-    def _horiz_reach(k):
-        """Distance from the line end to the horizontals' end: negative runs past it (MD W2)."""
-        if _mode(k) == u'through':
-            return -(_half(k) - cover_mm - horiz_dia_mm / 2.0)
-        if _mode(k) == u'stop':
-            return _half(k) + end_clear_mm
-        return end_clear_mm
 
-    face_depths = {}
-    locations = wall_face_codes(doc, host, faces, axis)
+def _slab_foot_bars(doc, host, faces, axis, slab_top, anchorage_mm, vert_dia_mm, vert_top_z, z0, height_ft):
+    """(foot_dirs, foot_mm) of the verticals' L feet into a slab on the wall head."""
     foot_dirs, foot_mm = {}, 0.0
     if slab_top is not None:
         foot_dirs = slab_foot_directions(doc, host, faces, axis, slab_top[1])
         anchor = anchorage_mm if anchorage_mm else 40.0 * vert_dia_mm
         embed_mm = (vert_top_z - (z0 + height_ft)) * _MM_PER_FT
         foot_mm = 25.0 * math.ceil(max(anchor - embed_mm, 12.0 * vert_dia_mm) / 25.0 - 1e-9)
+    return foot_dirs, foot_mm
+
+
+def _add_face_mesh_sets(engine, faces, p0, axis_dir, z0, length_mm, vert_positions, horiz_positions,
+                        vert_bottom_z, vert_top_z, vert_dia_mm, horiz_dia_mm, vert_spacing_mm,
+                        horiz_spacing_mm, cover_mm, earth_normal, earth_cover_mm, vert_is_outer,
+                        vert_inset_mm, horiz_inset_mm, foot_dirs, foot_mm, locations, _horiz_reach,
+                        face_depths, vertical_sets, horizontal_sets):
+    """Append each face's vertical and horizontal mesh set; fill face_depths."""
     for face in faces:
         face_normal = face.normal.Normalize()
         outer_v, v_inset, h_inset = vert_is_outer, vert_inset_mm, horiz_inset_mm
@@ -936,6 +867,11 @@ def build_wall_reinforcement(doc, host, cover_mm,
                     'location': layer_code(locations.get(id(face)), not outer_v),
                 })
 
+
+def _add_wall_ties(engine, include_ties, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+                   length_mm, height_ft, cover_mm, end_clear_mm, horiz_dia_mm, tie_dia_mm,
+                   tie_spacing_mm, ties, warnings):
+    """Append the through-wall ties linking both faces, or warn they were skipped."""
     # Ties — through-wall at intervals
     if include_ties and face_b is not None and len(faces) >= 2:
         t_dia = tie_dia_mm if tie_dia_mm else horiz_dia_mm
@@ -969,6 +905,12 @@ def build_wall_reinforcement(doc, host, cover_mm,
     elif include_ties and face_b is None:
         warnings.append(u'Ties require both wall faces — skipped.')
 
+
+def _build_end_ubars(engine, include_end_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+                     length_mm, height_mm, cover_mm, end_clear_mm, top_clear_mm, horiz_positions,
+                     horiz_inset_mm, horiz_dia_mm, vert_dia_mm, ubar_dia_mm, ubar_lap_length_mm,
+                     _mode, end_ubars, warnings):
+    """End U-bars at each free wall end; returns end_ubars (unchanged when not built)."""
     # End U-bars — horizontal U wrapping thickness at each free end.
     # BUG FIX (2026-09-01) — these used to come out as N individual
     # Rebar elements per end (one per height in u_heights), reported
@@ -1037,7 +979,15 @@ def build_wall_reinforcement(doc, host, cover_mm,
         end_ubars = {'sets': end_ubar_sets, 'bars': end_ubar_bars}
     elif include_end_ubars and face_b is None:
         warnings.append(u'End U-bars require both wall faces — skipped.')
+    return end_ubars
 
+
+def _build_corner_ubars(engine, ends, _mode, _half, _horiz_reach, face_a, face_b, faces, face_depths,
+                        locations, p0, axis_dir, z0, length_mm, height_mm, cover_mm, end_clear_mm,
+                        top_clear_mm, horiz_positions, horiz_inset_mm, horiz_dia_mm,
+                        horiz_lap_length_mm, vert_dia_mm, vert_spacing_mm, vert_bottom_z, vert_top_z,
+                        vert_is_outer, vertical_sets, warnings):
+    """MD W2 corner U-bars at 'stop' ends; appends their loop bars to vertical_sets."""
     # IStructE SMDSC 4th ed. MD W2 (Detail A): a wall end stopping against another wall is closed by U-bars
     # of the horizontal size and pitch, their back inside the other wall's outer horizontals and
     # their legs a full lap with this wall's horizontals; vertical bars stand inside the loop.
@@ -1097,7 +1047,13 @@ def build_wall_reinforcement(doc, host, cover_mm,
                         'location': layer_code(locations.get(id(face_k)), vert_is_outer)})
     elif stop_ends:
         warnings.append(u'Corner U-bars (SMDSC 4th ed. MD W2) need both wall faces: skipped.')
+    return corner_ubars
 
+
+def _build_top_ubars(include_top_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+                     length_mm, height_ft, height_mm, cover_mm, end_clear_mm, vert_positions,
+                     vert_dia_mm, top_u_dia, ubar_lap_length_mm, top_ubars, warnings):
+    """Coronation U-bars at the wall head; returns top_ubars (unchanged when not built)."""
     # Top U-bars — horizontal closure at wall head (both faces).
     # BUG FIX (2026-09-01) — reported live: End U-bars (capa vertical)
     # and Top U-bars (capa horizontal) used the exact SAME `cover_mm +
@@ -1154,7 +1110,14 @@ def build_wall_reinforcement(doc, host, cover_mm,
         top_ubars = {'sets': top_ubar_sets, 'bars': top_ubar_bars}
     elif include_top_ubars and face_b is None:
         warnings.append(u'Top U-bars require both wall faces — skipped.')
+    return top_ubars
 
+
+def _cut_mesh_at_openings(doc, host, engine, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+                          length_mm, height_mm, cover_mm, vert_dia_mm, horiz_dia_mm, vert_spacing_mm,
+                          horiz_spacing_mm, horiz_inset_mm, horiz_lap_length_mm, anchorage_mm,
+                          vert_bottom_z, vert_top_z, vertical_sets, horizontal_sets, warnings):
+    """MD W4 holes: (opening_bars, vertical_sets, horizontal_sets) with the mesh cut round them."""
     # IStructE SMDSC 4th ed. MD W4: holes cut the mesh, closed by U-bars with trimmer bars inside them
     opening_bars = {'ubars': {'sets': [], 'bars': []}, 'trimmers': []}
     openings = wall_openings_mm(doc, host, p0, axis_dir, z0, length_mm, height_mm)
@@ -1184,14 +1147,13 @@ def build_wall_reinforcement(doc, host, cover_mm,
                             u'them to SMDSC 4th ed. MD W4 / MD OP1.'.format(len(trimmed)))
         warnings.append(u'{} hole(s): mesh cut round them{}.'.format(
             len(openings), u', U-bars and trimmer bars added (SMDSC 4th ed. MD W4)' if trimmed else u''))
+    return opening_bars, vertical_sets, horizontal_sets
 
-    # Explicit starter bars (when mesh already extended, still list for marking)
-    if include_starter_bars and starter_mm > 0:
-        for vs in vertical_sets:
-            # Mark that verticals already include starter projection
-            vs['includes_starter'] = True
-            vs['starter_length_mm'] = starter_mm
 
+def _split_at_stock_length(engine, vertical_sets, horizontal_sets, stock_length_mm, lap_length_mm,
+                           horiz_lap_length_mm, vert_dia_mm, horiz_dia_mm, stagger_laps, couplers,
+                           coupler_joints, warnings):
+    """(vertical_sets, horizontal_sets) split by stock length, lapped or coupled."""
     # Stock-length split — keep Rebar Sets; never explode mesh into loose bars
     if stock_length_mm and stock_length_mm > 0:
         if stock_length_mm < 500.0:
@@ -1280,6 +1242,183 @@ def build_wall_reinforcement(doc, host, cover_mm,
 
         vertical_sets = _split_mesh_sets(vertical_sets, u'Wall Vertical', lap_mm, vert_dia_mm)
         horizontal_sets = _split_mesh_sets(horizontal_sets, u'Wall Horizontal', horiz_lap_mm, horiz_dia_mm)
+    return vertical_sets, horizontal_sets
+
+
+def build_wall_reinforcement(doc, host, cover_mm,
+                              vert_dia_mm, vert_spacing_mm,
+                              horiz_dia_mm, horiz_spacing_mm,
+                              both_faces=True, end_clear_mm=50.0,
+                              include_ties=False, tie_dia_mm=None,
+                              tie_spacing_mm=400.0,
+                              include_end_ubars=False, ubar_dia_mm=None,
+                              ubar_spacing_mm=None,
+                              include_top_ubars=False,
+                              include_starter_bars=False,
+                              starter_length_mm=None,
+                              stock_length_mm=12000.0,
+                              lap_length_mm=None,
+                              horiz_lap_length_mm=None,
+                              vert_is_outer=True,
+                              ubar_lap_length_mm=None,
+                              anchorage_mm=None, stagger_laps=False, end_conditions=None,
+                              earth_normal=None, earth_cover_mm=50.0, couplers=False):
+    """
+    Build vertical + horizontal mesh curve sets for one straight wall.
+    earth_normal (IStructE SMDSC 4th ed. MD RW1/MD RW2, retaining walls): the face looking this way is the earth
+    face — its verticals sit outside, at no less than earth_cover_mm; the other face keeps
+    vert_is_outer and cover_mm.
+    end_conditions (IStructE SMDSC 4th ed. MD W2, wall_joints.classify): per end, 'free' keeps the end
+    U-bars; 'through' runs the horizontals on to the other wall's outer face; 'stop' ends the
+    mesh at the other wall's inner face and closes it with U-bars of the horizontal size and
+    pitch looped round the corner (returned as 'corner_ubars'), two vertical bars inside the
+    loop (four over 300 mm thick).
+    stagger_laps (user decision 2026-10-05, optional): alternate bars lapped 1.3 l0 apart (T7.6);
+    off, every bar of a set laps in the same section and the caller sizes the lap for 100 %.
+    couplers (T8.52, SMDSC 4th ed. App. D): bars over the stock length are cut into pieces meeting end to end, for a
+    coupler at each joint, instead of lapped.
+
+    Optional:
+      - Ties: straight through-wall ties linking both faces
+      - End U-bars: horizontal U wrapping wall thickness at each free end
+      - Starter bars: verticals extended below the wall base (foundation lap)
+      - Stock split: vertical / horizontal bars longer than stock_length_mm
+        are split with a lap length the caller must supply. BUG FIX
+        (2026-09-01) — `lap_length_mm` (vert_dia's own normative lap) used
+        to be reused UNCHANGED for the horizontal mesh too, splicing
+        horiz_dia bars with a lap length sized for a DIFFERENT, usually
+        larger, diameter. `horiz_lap_length_mm` is now a separate value
+        for horiz_dia's own splices; if not given, falls back to
+        `lap_length_mm` (old behaviour, still wrong but never worse than
+        before for a caller that hasn't been updated yet).
+      - vert_is_outer (bool, default True): which mesh direction sits
+        in the OUTER layer (touching cover) vs the INNER layer (behind
+        the full diameter of whichever direction is outer) — user-
+        selectable (2026-09-01) rather than hardcoded, since the
+        correct order is a project/detailing convention, not a fixed
+        rule. True = vertical outer / horizontal inner (this project's
+        stated default); False flips it. End U-bars always follow
+        whichever mesh they anchor (vertical), Top U-bars follow
+        horizontal — so flipping this flips the U-bars' own layer too,
+        consistently.
+
+    Returns 'end_ubars'/'top_ubars' as {'sets': [...], 'bars': [...]} —
+    the same shape floor_rebar.py's perimeter closure U-bars use — so
+    ui.py's existing _create_grouped_bars (Set first, FreeForm-group
+    fallback, individual bars as the last resort) applies unchanged;
+    every other key here is still a flat list.
+    """
+    if isinstance(get_wall_axis(host, allow_arc=True), DB.Arc):
+        return build_curved_wall_reinforcement(
+            doc, host, cover_mm, vert_dia_mm, vert_spacing_mm, horiz_dia_mm, horiz_spacing_mm,
+            both_faces=both_faces, end_clear_mm=end_clear_mm, include_ties=include_ties,
+            tie_dia_mm=tie_dia_mm, tie_spacing_mm=tie_spacing_mm, include_end_ubars=include_end_ubars,
+            ubar_dia_mm=ubar_dia_mm, include_top_ubars=include_top_ubars,
+            include_starter_bars=include_starter_bars, starter_length_mm=starter_length_mm,
+            stock_length_mm=stock_length_mm, lap_length_mm=lap_length_mm,
+            horiz_lap_length_mm=horiz_lap_length_mm, vert_is_outer=vert_is_outer,
+            ubar_lap_length_mm=ubar_lap_length_mm, stagger_laps=stagger_laps)
+    (engine, axis, axis_dir, p0, length_mm, height_ft, height_mm,
+     face_a, face_b, faces) = _straight_wall_frame(doc, host, both_faces)
+
+    warnings = []
+    coupler_joints = []
+    if both_faces and face_b is None:
+        warnings.append(u'Only one side face found — mesh placed on a single face.')
+
+    z0 = _wall_base_z(host, p0)
+
+    starter_mm, vert_bottom_z, vert_top_z = _vertical_bar_extent(
+        doc, engine, axis, axis_dir, p0, z0, height_ft, cover_mm, vert_dia_mm,
+        include_starter_bars, starter_length_mm, warnings)
+
+    # A slab cast on the wall head (user decision 2026-10-01): the verticals run on into it
+    # and end in an L foot under its top mat, turned into the slab; no coronation U-bars.
+    slab_top, vert_top_z, include_top_ubars = _slab_on_wall_head(
+        doc, host, axis, z0, height_ft, cover_mm, vert_dia_mm, vert_top_z, include_top_ubars, warnings)
+    if vert_top_z <= vert_bottom_z + 1.0 / _MM_PER_FT:
+        raise ValueError(u'Wall is too short for the given cover and bar diameter.')
+
+    ends = list(end_conditions or (None, None))
+
+    def _mode(k):
+        return (ends[k] or {}).get('mode', u'free')
+
+    def _half(k):
+        return float((ends[k] or {}).get('other_half_mm') or 0.0)
+
+    vert_positions, top_u_dia, top_clear_mm, horiz_positions = _mesh_positions(
+        _mode, _half, length_mm, height_mm, vert_spacing_mm, horiz_spacing_mm,
+        end_clear_mm, ubar_dia_mm, vert_dia_mm, include_top_ubars, cover_mm, horiz_dia_mm)
+
+    vertical_sets = []
+    horizontal_sets = []
+    ties = []
+    end_ubars = {'sets': [], 'bars': []}
+    top_ubars = {'sets': [], 'bars': []}
+    starter_bars = []
+
+    vert_inset_mm, horiz_inset_mm = _layer_insets_mm(vert_is_outer, cover_mm, vert_dia_mm, horiz_dia_mm)
+
+    def _horiz_reach(k):
+        """Distance from the line end to the horizontals' end: negative runs past it (MD W2)."""
+        if _mode(k) == u'through':
+            return -(_half(k) - cover_mm - horiz_dia_mm / 2.0)
+        if _mode(k) == u'stop':
+            return _half(k) + end_clear_mm
+        return end_clear_mm
+
+    face_depths = {}
+    locations = wall_face_codes(doc, host, faces, axis)
+    foot_dirs, foot_mm = _slab_foot_bars(
+        doc, host, faces, axis, slab_top, anchorage_mm, vert_dia_mm, vert_top_z, z0, height_ft)
+    _add_face_mesh_sets(
+        engine, faces, p0, axis_dir, z0, length_mm, vert_positions, horiz_positions,
+        vert_bottom_z, vert_top_z, vert_dia_mm, horiz_dia_mm, vert_spacing_mm,
+        horiz_spacing_mm, cover_mm, earth_normal, earth_cover_mm, vert_is_outer,
+        vert_inset_mm, horiz_inset_mm, foot_dirs, foot_mm, locations, _horiz_reach,
+        face_depths, vertical_sets, horizontal_sets)
+
+    _add_wall_ties(
+        engine, include_ties, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_ft, cover_mm, end_clear_mm, horiz_dia_mm, tie_dia_mm,
+        tie_spacing_mm, ties, warnings)
+
+    end_ubars = _build_end_ubars(
+        engine, include_end_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_mm, cover_mm, end_clear_mm, top_clear_mm, horiz_positions,
+        horiz_inset_mm, horiz_dia_mm, vert_dia_mm, ubar_dia_mm, ubar_lap_length_mm,
+        _mode, end_ubars, warnings)
+
+    corner_ubars = _build_corner_ubars(
+        engine, ends, _mode, _half, _horiz_reach, face_a, face_b, faces, face_depths,
+        locations, p0, axis_dir, z0, length_mm, height_mm, cover_mm, end_clear_mm,
+        top_clear_mm, horiz_positions, horiz_inset_mm, horiz_dia_mm,
+        horiz_lap_length_mm, vert_dia_mm, vert_spacing_mm, vert_bottom_z, vert_top_z,
+        vert_is_outer, vertical_sets, warnings)
+
+    top_ubars = _build_top_ubars(
+        include_top_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_ft, height_mm, cover_mm, end_clear_mm, vert_positions,
+        vert_dia_mm, top_u_dia, ubar_lap_length_mm, top_ubars, warnings)
+
+    opening_bars, vertical_sets, horizontal_sets = _cut_mesh_at_openings(
+        doc, host, engine, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_mm, cover_mm, vert_dia_mm, horiz_dia_mm, vert_spacing_mm,
+        horiz_spacing_mm, horiz_inset_mm, horiz_lap_length_mm, anchorage_mm,
+        vert_bottom_z, vert_top_z, vertical_sets, horizontal_sets, warnings)
+
+    # Explicit starter bars (when mesh already extended, still list for marking)
+    if include_starter_bars and starter_mm > 0:
+        for vs in vertical_sets:
+            # Mark that verticals already include starter projection
+            vs['includes_starter'] = True
+            vs['starter_length_mm'] = starter_mm
+
+    vertical_sets, horizontal_sets = _split_at_stock_length(
+        engine, vertical_sets, horizontal_sets, stock_length_mm, lap_length_mm,
+        horiz_lap_length_mm, vert_dia_mm, horiz_dia_mm, stagger_laps, couplers,
+        coupler_joints, warnings)
 
     if (not vertical_sets and not horizontal_sets
             and not (end_ubars['sets'] or end_ubars['bars'])

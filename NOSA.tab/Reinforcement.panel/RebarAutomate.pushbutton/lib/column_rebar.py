@@ -2675,6 +2675,206 @@ def _build_circular_column_reinforcement(doc, host, axis, diameter_mm, cover_mm,
             'crank_knuckles_ft': _unique_levels_ft(knuckles)}
 
 
+def _resolve_column_bar_layout(doc, host, axis, cover_mm, bar_diameter_mm, bar_count,
+                               stirrup_diameter_mm):
+    """Return the rectangular section frame, bar insets/half-extents, fit warnings and n_u/n_v."""
+    engine = _ensure_engine()
+    cover_mgr = engine.CoverGeometryManager(doc, host)
+    section_source = _resolve_column_geometry_source(host, axis, cover_mgr)
+    u_dir, v_dir = section_source['u_dir'], section_source['v_dir']
+
+    # Corner bars seat in the link's bend (T2.10b); each face set shares their plane.
+    bar_inset_mm = cover_mm + stirrup_diameter_mm + bar_diameter_mm / 2.0 +         engine.link_corner_extra_inset_mm(bar_diameter_mm, stirrup_diameter_mm)
+    bar_half_w_mm, bar_half_d_mm = _half_extents_from_source(
+        engine, axis, section_source, bar_inset_mm)
+
+    # PHASE 3.5.1 item 3 — verify the vertical bars' full cylinder
+    # (bar_diameter_mm/2 included, via bar_inset_mm above) doesn't
+    # penetrate the real concrete face: bar_half_w_mm/bar_half_d_mm
+    # are the axis-to-bar-centre distance AFTER subtracting
+    # cover+stirrup+radius from the real face position, so <= 0 means
+    # the requested cover/stirrup/bar combination doesn't fit inside
+    # this column's own cross-section at all (the bar's outer surface
+    # would sit past the opposite face, or past the axis itself) —
+    # warn rather than silently generating degenerate bar positions.
+    warnings = []
+    if bar_half_w_mm <= 0 or bar_half_d_mm <= 0:
+        warnings.append(
+            u'cover ({:.0f}mm) + stirrup ({:.0f}mm) + bar radius '
+            u'({:.0f}mm) leaves no room inside this column\'s own '
+            u'cross-section for the vertical bars — the requested '
+            u'combination does not fit; verify cover/bar/stirrup sizes '
+            u'before construction.'.format(
+                cover_mm, stirrup_diameter_mm, bar_diameter_mm / 2.0))
+
+    n_u, n_v = distribute_bar_count(bar_count, bar_half_w_mm, bar_half_d_mm)
+    # PHASE 3.5.9 item 3 — explicit, unconditional floor: the main cage's
+    # perimeter faces (_face_groups, right below) must NEVER receive
+    # n_u/n_v < 2 — n=1 on an axis collapses that axis's two edges to a
+    # single shared midpoint, which is exactly a "bars at face centers,
+    # corners skipped" layout. distribute_bar_count already clamps both
+    # values to >= 2 internally, so this is defense-in-depth (never
+    # actually observed firing) — see the analysis note below for what
+    # ACTUALLY caused the reported "4 bars at face centers" symptom.
+    #
+    # ROOT CAUSE FOUND (not this clamp): PHASE 3.5.9 item 1 — a square
+    # column family exposing only 'b' (no 'h') was being misdetected as
+    # CIRCULAR (see the fix at this function's own circular-branch
+    # above), so it never reached _face_groups at all — it went through
+    # _build_circular_column_reinforcement's RADIAL placement instead,
+    # which for n=4 puts bars at angles 0/90/180/270 degrees from
+    # center. For a SQUARE section those angles land exactly on the
+    # FACE MIDPOINTS (a square's own corners sit at 45/135/225/315
+    # degrees) — reproducing the exact "face-center, corners skipped"
+    # symptom reported, with no bug in the corner-placement math itself.
+    # Fixing the misdetection routes these columns through THIS
+    # (rectangular, corner-correct) path again.
+    n_u = max(2, n_u)
+    n_v = max(2, n_v)
+    return (engine, section_source, u_dir, v_dir, bar_inset_mm,
+            bar_half_w_mm, bar_half_d_mm, warnings, n_u, n_v)
+
+
+def _warn_inward_l_feet(top, base, u_dir, v_dir, bar_half_w_mm, bar_half_d_mm, n_u, n_v,
+                        bar_diameter_mm, warnings):
+    """Warn once when an edge face's L feet turn in and reach the opposite face's bars."""
+    # an edge or corner column: a face whose feet turn in and reach the opposite face's bars is left with its L
+    # and said so, for technical review (user 2026-10-28, point 3.1 option a: detail B's U-bars on the edge face
+    # found no place clear of the opposite bars and the beams' bars at the 450/300 test joints; never moved to
+    # another clash - docs/PILARES_BORDE_L_CORONACION.md)
+    for face in _face_groups(bar_half_w_mm, bar_half_d_mm, n_u, n_v):
+        if not face['positions']:
+            continue
+        inward = (v_dir if face['edge_dir'] == 'u' else u_dir).Multiply(face['inward_sign'])
+        pts = [DB.XYZ(base.X, base.Y, top['bend_ft']) + u_dir.Multiply(pu / _MM_PER_FT)
+               + v_dir.Multiply(pv / _MM_PER_FT) for pu, pv in (face['positions'][0], face['positions'][-1])]
+        direction, _fits = choose_foot_direction(top, pts, inward.Negate())
+        apart = 2.0 * (bar_half_d_mm if face['edge_dir'] == 'u' else bar_half_w_mm)
+        if direction.DotProduct(inward) > 0.5 and inward_foot_reaches(top['foot_mm'], apart, bar_diameter_mm):
+            warnings.append(u'Edge column top: the L feet of an edge face turn in and run through the opposite '
+                            u'face\'s bars ({:.0f} mm feet, {:.0f} mm between the faces\' bars). The plugin does '
+                            u'not replace them with SMDSC 4th ed. MD C4 detail B U-bars on its own: their place '
+                            u'must clear the opposite bars and the beams\' bars at this joint - pending technical '
+                            u'review.'.format(top['foot_mm'], apart))
+            break
+
+
+def _build_column_vertical_bars(doc, host, axis, engine, top, base, u_dir, v_dir, bar_inset_mm,
+                                bar_half_w_mm, bar_half_d_mm, n_u, n_v, split_elevations_ft,
+                                lap_mm, include_starter_bars, use_cranked_laps, crank_offset_mm,
+                                crank_slope, bar_diameter_mm, kicker_mm, coupler_joint_mm,
+                                warnings, knuckles, vertical_bars, vertical_bar_sets):
+    """Append the per-face vertical bar chains (single bars and fixed-number sets)."""
+    for face in _face_groups(bar_half_w_mm, bar_half_d_mm, n_u, n_v):
+        positions = face['positions']
+        if not positions:
+            continue
+        edge_dir_key = face['edge_dir']
+        edge_dir = u_dir if edge_dir_key == 'u' else v_dir
+        inward_dir = (v_dir if edge_dir_key == 'u' else u_dir).Multiply(face['inward_sign'])
+        u0_mm, v0_mm = positions[0]
+        offset0 = u_dir.Multiply(u0_mm / _MM_PER_FT) + v_dir.Multiply(v0_mm / _MM_PER_FT)
+
+        if crank_offset_mm is not None:
+            crank_offset_fn = lambda z_ft: crank_offset_mm
+        else:
+            crank_offset_fn = lambda z_ft, _k=edge_dir_key: resolve_crank_offset_mm(
+                doc, host, axis, z_ft, _k, engine, bar_inset_mm,
+                bar_half_w_mm, bar_half_d_mm)
+
+        foot_dir = None
+        if top is not None and top['kind'] == 'l':
+            bar_points = [DB.XYZ(base.X, base.Y, top['bend_ft'])
+                          + u_dir.Multiply(pu / _MM_PER_FT) + v_dir.Multiply(pv / _MM_PER_FT)
+                          for pu, pv in (positions[0], positions[-1])]
+            foot_dir, fits = choose_foot_direction(top, bar_points, inward_dir.Negate())
+            if not fits:
+                warnings.append(u'L foot of {:.0f} mm does not fit in the slab on one face: '
+                                u'check its anchorage.'.format(top['foot_mm']))
+        chains_per_segment = build_story_segment_chains(
+            axis, offset0, split_elevations_ft, lap_mm, include_starter_bars,
+            use_cranked_laps, inward_dir, crank_offset_fn, crank_slope,
+            bar_diameter_mm=bar_diameter_mm, kicker_mm=kicker_mm, top=top,
+            foot_dir=foot_dir, warnings=warnings, knuckles=knuckles, coupler_joint_mm=coupler_joint_mm)
+
+        if len(positions) == 1:
+            for chain in chains_per_segment:
+                vertical_bars.append({'curves': chain, 'normal': edge_dir,
+                                      'shape': _chain_shape(chain)})
+            continue
+
+        u_last_mm, v_last_mm = positions[-1]
+        array_length_mm = abs((u_last_mm - u0_mm) if face['edge_dir'] == 'u'
+                               else (v_last_mm - v0_mm))
+        for chain in chains_per_segment:
+            vertical_bar_sets.append({
+                'curves': chain, 'normal': edge_dir, 'count': len(positions),
+                'array_length_mm': array_length_mm, 'style': None,
+                'shape': _chain_shape(chain),
+            })
+
+
+def _build_column_stirrups(engine, axis, section_source, u_dir, v_dir, cover_mm,
+                           stirrup_diameter_mm, floor_entries, dense_spacing_mm,
+                           normal_spacing_mm, densify_at_nodes, start_offset_mm, end_offset_mm,
+                           joint_zone_length_mm, std, kicker_mm, lap_mm, lap_link_spacing_mm):
+    """Return (zones, stirrup_sets) for the floor-band-excluded, lap-densified link zones."""
+    stirrup_inset_mm = cover_mm + stirrup_diameter_mm / 2.0
+    stirrup_half_w_mm, stirrup_half_d_mm = _half_extents_from_source(
+        engine, axis, section_source, stirrup_inset_mm)
+
+    clear_height_mm = axis.Length * _MM_PER_FT
+    larger_dim_mm = max(2 * stirrup_half_w_mm, 2 * stirrup_half_d_mm)
+    axis_base_ft = axis.GetEndPoint(0).Z
+    floor_bands_mm = [((e['bottom_ft'] - axis_base_ft) * _MM_PER_FT,
+                        (e['top_ft'] - axis_base_ft) * _MM_PER_FT) for e in (floor_entries or [])]
+    zones = generate_storey_stirrup_zones(
+        clear_height_mm, larger_dim_mm, dense_spacing_mm, normal_spacing_mm, densify_at_nodes,
+        start_offset_mm, end_offset_mm, floor_bands_mm=floor_bands_mm,
+        joint_zone_length_mm=joint_zone_length_mm, std=std)
+    zones = apply_lap_zones(zones, [(lo, lo + kicker_mm + lap_mm) for lo in
+                                    [0.0] + [hi for _lo, hi in floor_bands_mm]], lap_link_spacing_mm)
+
+    stirrup_sets = build_stirrup_sets(
+        axis, u_dir, v_dir, stirrup_half_w_mm, stirrup_half_d_mm, zones)
+    return zones, stirrup_sets
+
+
+def _build_column_crossties(include_crossties, axis, u_dir, v_dir, bar_half_w_mm, bar_half_d_mm,
+                            n_u, n_v, zones, crosstie_layout, bar_diameter_mm,
+                            stirrup_diameter_mm, link_bend_diameter_mm):
+    """Return (crosstie_sets, interior_stirrup_sets); both empty unless include_crossties."""
+    crosstie_sets = []
+    interior_stirrup_sets = []
+    if include_crossties:
+        crossties = build_crosstie_sets(
+            axis, u_dir, v_dir, bar_half_w_mm, bar_half_d_mm, n_u, n_v, zones,
+            layout=crosstie_layout, bar_diameter_mm=bar_diameter_mm,
+            link_diameter_mm=stirrup_diameter_mm, link_bend_diameter_mm=link_bend_diameter_mm)
+        crosstie_sets = crossties['crosstie_bars']
+        interior_stirrup_sets = crossties['interior_stirrup_sets']
+    return crosstie_sets, interior_stirrup_sets
+
+
+def _build_column_top_ubars(top, base, u_dir, v_dir, bar_diameter_mm, bar_half_w_mm,
+                            bar_half_d_mm, n_u, n_v, warnings):
+    """Return the MD C4 detail B inverted U-bar sets for a 'u' top, warning why; else []."""
+    top_ubar_sets = []
+    if top is not None and top['kind'] == 'u':
+        top_ubar_sets = _mc4_ubar_sets(base, u_dir, v_dir, top, bar_diameter_mm,
+                                       _face_groups(bar_half_w_mm, bar_half_d_mm, n_u, n_v))
+        if top.get('reason') == 'inward foot':
+            warnings.append(u'Edge column top: an L foot turned in would run through the opposite face\'s bars, '
+                            u'and shortened to clear them it would not be anchored: inverted U-bars lapped {:.0f} mm '
+                            u'with the bars instead (SMDSC 4th ed. MD C4 detail B) - confirm with design.'.format(
+                                top['lap_mm']))
+        else:
+            warnings.append(u'Top in a {:.0f} mm slab, under the {:.0f} mm an L needs for H{:.0f}: inverted '
+                            u'U-bars lapped {:.0f} mm with the bars (SMDSC 4th ed. MD C4 detail B).'.format(
+                                top['slab_depth_mm'], top['min_depth_mm'], bar_diameter_mm, top['lap_mm']))
+    return top_ubar_sets
+
+
 def build_column_reinforcement(doc, host, cover_mm, bar_diameter_mm, bar_count,
                                 stirrup_diameter_mm, dense_spacing_mm, normal_spacing_mm,
                                 densify_at_nodes=False, include_starter_bars=False,
@@ -2907,59 +3107,9 @@ def build_column_reinforcement(doc, host, cover_mm, bar_diameter_mm, bar_count,
             slab_top_mat_mm=slab_top_mat_mm, lap_link_spacing_mm=lap_link_spacing_mm,
             coupler_joint_mm=coupler_joint_mm)
 
-    engine = _ensure_engine()
-    cover_mgr = engine.CoverGeometryManager(doc, host)
-    section_source = _resolve_column_geometry_source(host, axis, cover_mgr)
-    u_dir, v_dir = section_source['u_dir'], section_source['v_dir']
-
-    # Corner bars seat in the link's bend (T2.10b); each face set shares their plane.
-    bar_inset_mm = cover_mm + stirrup_diameter_mm + bar_diameter_mm / 2.0 +         engine.link_corner_extra_inset_mm(bar_diameter_mm, stirrup_diameter_mm)
-    bar_half_w_mm, bar_half_d_mm = _half_extents_from_source(
-        engine, axis, section_source, bar_inset_mm)
-
-    # PHASE 3.5.1 item 3 — verify the vertical bars' full cylinder
-    # (bar_diameter_mm/2 included, via bar_inset_mm above) doesn't
-    # penetrate the real concrete face: bar_half_w_mm/bar_half_d_mm
-    # are the axis-to-bar-centre distance AFTER subtracting
-    # cover+stirrup+radius from the real face position, so <= 0 means
-    # the requested cover/stirrup/bar combination doesn't fit inside
-    # this column's own cross-section at all (the bar's outer surface
-    # would sit past the opposite face, or past the axis itself) —
-    # warn rather than silently generating degenerate bar positions.
-    warnings = []
-    if bar_half_w_mm <= 0 or bar_half_d_mm <= 0:
-        warnings.append(
-            u'cover ({:.0f}mm) + stirrup ({:.0f}mm) + bar radius '
-            u'({:.0f}mm) leaves no room inside this column\'s own '
-            u'cross-section for the vertical bars — the requested '
-            u'combination does not fit; verify cover/bar/stirrup sizes '
-            u'before construction.'.format(
-                cover_mm, stirrup_diameter_mm, bar_diameter_mm / 2.0))
-
-    n_u, n_v = distribute_bar_count(bar_count, bar_half_w_mm, bar_half_d_mm)
-    # PHASE 3.5.9 item 3 — explicit, unconditional floor: the main cage's
-    # perimeter faces (_face_groups, right below) must NEVER receive
-    # n_u/n_v < 2 — n=1 on an axis collapses that axis's two edges to a
-    # single shared midpoint, which is exactly a "bars at face centers,
-    # corners skipped" layout. distribute_bar_count already clamps both
-    # values to >= 2 internally, so this is defense-in-depth (never
-    # actually observed firing) — see the analysis note below for what
-    # ACTUALLY caused the reported "4 bars at face centers" symptom.
-    #
-    # ROOT CAUSE FOUND (not this clamp): PHASE 3.5.9 item 1 — a square
-    # column family exposing only 'b' (no 'h') was being misdetected as
-    # CIRCULAR (see the fix at this function's own circular-branch
-    # above), so it never reached _face_groups at all — it went through
-    # _build_circular_column_reinforcement's RADIAL placement instead,
-    # which for n=4 puts bars at angles 0/90/180/270 degrees from
-    # center. For a SQUARE section those angles land exactly on the
-    # FACE MIDPOINTS (a square's own corners sit at 45/135/225/315
-    # degrees) — reproducing the exact "face-center, corners skipped"
-    # symptom reported, with no bug in the corner-placement math itself.
-    # Fixing the misdetection routes these columns through THIS
-    # (rectangular, corner-correct) path again.
-    n_u = max(2, n_u)
-    n_v = max(2, n_v)
+    (engine, section_source, u_dir, v_dir, bar_inset_mm, bar_half_w_mm, bar_half_d_mm,
+     warnings, n_u, n_v) = _resolve_column_bar_layout(
+        doc, host, axis, cover_mm, bar_diameter_mm, bar_count, stirrup_diameter_mm)
 
     # PHASE F2.5 — see this function's own std docstring entry above:
     # assumed IN COMPRESSION, matching the circular branch's identical
@@ -2976,115 +3126,27 @@ def build_column_reinforcement(doc, host, cover_mm, bar_diameter_mm, bar_count,
     top = resolve_column_top(doc, host, axis, bar_diameter_mm, std, slab_top_mat_mm)
     base = axis.GetEndPoint(0)
     if top is not None and top['kind'] == 'l':
-        # an edge or corner column: a face whose feet turn in and reach the opposite face's bars is left with its L
-        # and said so, for technical review (user 2026-10-28, point 3.1 option a: detail B's U-bars on the edge face
-        # found no place clear of the opposite bars and the beams' bars at the 450/300 test joints; never moved to
-        # another clash - docs/PILARES_BORDE_L_CORONACION.md)
-        for face in _face_groups(bar_half_w_mm, bar_half_d_mm, n_u, n_v):
-            if not face['positions']:
-                continue
-            inward = (v_dir if face['edge_dir'] == 'u' else u_dir).Multiply(face['inward_sign'])
-            pts = [DB.XYZ(base.X, base.Y, top['bend_ft']) + u_dir.Multiply(pu / _MM_PER_FT)
-                   + v_dir.Multiply(pv / _MM_PER_FT) for pu, pv in (face['positions'][0], face['positions'][-1])]
-            direction, _fits = choose_foot_direction(top, pts, inward.Negate())
-            apart = 2.0 * (bar_half_d_mm if face['edge_dir'] == 'u' else bar_half_w_mm)
-            if direction.DotProduct(inward) > 0.5 and inward_foot_reaches(top['foot_mm'], apart, bar_diameter_mm):
-                warnings.append(u'Edge column top: the L feet of an edge face turn in and run through the opposite '
-                                u'face\'s bars ({:.0f} mm feet, {:.0f} mm between the faces\' bars). The plugin does '
-                                u'not replace them with SMDSC 4th ed. MD C4 detail B U-bars on its own: their place '
-                                u'must clear the opposite bars and the beams\' bars at this joint - pending technical '
-                                u'review.'.format(top['foot_mm'], apart))
-                break
-    for face in _face_groups(bar_half_w_mm, bar_half_d_mm, n_u, n_v):
-        positions = face['positions']
-        if not positions:
-            continue
-        edge_dir_key = face['edge_dir']
-        edge_dir = u_dir if edge_dir_key == 'u' else v_dir
-        inward_dir = (v_dir if edge_dir_key == 'u' else u_dir).Multiply(face['inward_sign'])
-        u0_mm, v0_mm = positions[0]
-        offset0 = u_dir.Multiply(u0_mm / _MM_PER_FT) + v_dir.Multiply(v0_mm / _MM_PER_FT)
+        _warn_inward_l_feet(top, base, u_dir, v_dir, bar_half_w_mm, bar_half_d_mm, n_u, n_v,
+                            bar_diameter_mm, warnings)
+    _build_column_vertical_bars(
+        doc, host, axis, engine, top, base, u_dir, v_dir, bar_inset_mm,
+        bar_half_w_mm, bar_half_d_mm, n_u, n_v, split_elevations_ft,
+        lap_mm, include_starter_bars, use_cranked_laps, crank_offset_mm,
+        crank_slope, bar_diameter_mm, kicker_mm, coupler_joint_mm,
+        warnings, knuckles, vertical_bars, vertical_bar_sets)
 
-        if crank_offset_mm is not None:
-            crank_offset_fn = lambda z_ft: crank_offset_mm
-        else:
-            crank_offset_fn = lambda z_ft, _k=edge_dir_key: resolve_crank_offset_mm(
-                doc, host, axis, z_ft, _k, engine, bar_inset_mm,
-                bar_half_w_mm, bar_half_d_mm)
+    zones, stirrup_sets = _build_column_stirrups(
+        engine, axis, section_source, u_dir, v_dir, cover_mm, stirrup_diameter_mm,
+        floor_entries, dense_spacing_mm, normal_spacing_mm, densify_at_nodes,
+        start_offset_mm, end_offset_mm, joint_zone_length_mm, std, kicker_mm, lap_mm,
+        lap_link_spacing_mm)
 
-        foot_dir = None
-        if top is not None and top['kind'] == 'l':
-            bar_points = [DB.XYZ(base.X, base.Y, top['bend_ft'])
-                          + u_dir.Multiply(pu / _MM_PER_FT) + v_dir.Multiply(pv / _MM_PER_FT)
-                          for pu, pv in (positions[0], positions[-1])]
-            foot_dir, fits = choose_foot_direction(top, bar_points, inward_dir.Negate())
-            if not fits:
-                warnings.append(u'L foot of {:.0f} mm does not fit in the slab on one face: '
-                                u'check its anchorage.'.format(top['foot_mm']))
-        chains_per_segment = build_story_segment_chains(
-            axis, offset0, split_elevations_ft, lap_mm, include_starter_bars,
-            use_cranked_laps, inward_dir, crank_offset_fn, crank_slope,
-            bar_diameter_mm=bar_diameter_mm, kicker_mm=kicker_mm, top=top,
-            foot_dir=foot_dir, warnings=warnings, knuckles=knuckles, coupler_joint_mm=coupler_joint_mm)
+    crosstie_sets, interior_stirrup_sets = _build_column_crossties(
+        include_crossties, axis, u_dir, v_dir, bar_half_w_mm, bar_half_d_mm, n_u, n_v,
+        zones, crosstie_layout, bar_diameter_mm, stirrup_diameter_mm, link_bend_diameter_mm)
 
-        if len(positions) == 1:
-            for chain in chains_per_segment:
-                vertical_bars.append({'curves': chain, 'normal': edge_dir,
-                                      'shape': _chain_shape(chain)})
-            continue
-
-        u_last_mm, v_last_mm = positions[-1]
-        array_length_mm = abs((u_last_mm - u0_mm) if face['edge_dir'] == 'u'
-                               else (v_last_mm - v0_mm))
-        for chain in chains_per_segment:
-            vertical_bar_sets.append({
-                'curves': chain, 'normal': edge_dir, 'count': len(positions),
-                'array_length_mm': array_length_mm, 'style': None,
-                'shape': _chain_shape(chain),
-            })
-
-    stirrup_inset_mm = cover_mm + stirrup_diameter_mm / 2.0
-    stirrup_half_w_mm, stirrup_half_d_mm = _half_extents_from_source(
-        engine, axis, section_source, stirrup_inset_mm)
-
-    clear_height_mm = axis.Length * _MM_PER_FT
-    larger_dim_mm = max(2 * stirrup_half_w_mm, 2 * stirrup_half_d_mm)
-    axis_base_ft = axis.GetEndPoint(0).Z
-    floor_bands_mm = [((e['bottom_ft'] - axis_base_ft) * _MM_PER_FT,
-                        (e['top_ft'] - axis_base_ft) * _MM_PER_FT) for e in (floor_entries or [])]
-    zones = generate_storey_stirrup_zones(
-        clear_height_mm, larger_dim_mm, dense_spacing_mm, normal_spacing_mm, densify_at_nodes,
-        start_offset_mm, end_offset_mm, floor_bands_mm=floor_bands_mm,
-        joint_zone_length_mm=joint_zone_length_mm, std=std)
-    zones = apply_lap_zones(zones, [(lo, lo + kicker_mm + lap_mm) for lo in
-                                    [0.0] + [hi for _lo, hi in floor_bands_mm]], lap_link_spacing_mm)
-
-    stirrup_sets = build_stirrup_sets(
-        axis, u_dir, v_dir, stirrup_half_w_mm, stirrup_half_d_mm, zones)
-
-    crosstie_sets = []
-    interior_stirrup_sets = []
-    if include_crossties:
-        crossties = build_crosstie_sets(
-            axis, u_dir, v_dir, bar_half_w_mm, bar_half_d_mm, n_u, n_v, zones,
-            layout=crosstie_layout, bar_diameter_mm=bar_diameter_mm,
-            link_diameter_mm=stirrup_diameter_mm, link_bend_diameter_mm=link_bend_diameter_mm)
-        crosstie_sets = crossties['crosstie_bars']
-        interior_stirrup_sets = crossties['interior_stirrup_sets']
-
-    top_ubar_sets = []
-    if top is not None and top['kind'] == 'u':
-        top_ubar_sets = _mc4_ubar_sets(base, u_dir, v_dir, top, bar_diameter_mm,
-                                       _face_groups(bar_half_w_mm, bar_half_d_mm, n_u, n_v))
-        if top.get('reason') == 'inward foot':
-            warnings.append(u'Edge column top: an L foot turned in would run through the opposite face\'s bars, '
-                            u'and shortened to clear them it would not be anchored: inverted U-bars lapped {:.0f} mm '
-                            u'with the bars instead (SMDSC 4th ed. MD C4 detail B) - confirm with design.'.format(
-                                top['lap_mm']))
-        else:
-            warnings.append(u'Top in a {:.0f} mm slab, under the {:.0f} mm an L needs for H{:.0f}: inverted '
-                            u'U-bars lapped {:.0f} mm with the bars (SMDSC 4th ed. MD C4 detail B).'.format(
-                                top['slab_depth_mm'], top['min_depth_mm'], bar_diameter_mm, top['lap_mm']))
+    top_ubar_sets = _build_column_top_ubars(top, base, u_dir, v_dir, bar_diameter_mm,
+                                            bar_half_w_mm, bar_half_d_mm, n_u, n_v, warnings)
 
     return {'vertical_bars': vertical_bars, 'vertical_bar_sets': vertical_bar_sets,
             'top_ubar_sets': top_ubar_sets,

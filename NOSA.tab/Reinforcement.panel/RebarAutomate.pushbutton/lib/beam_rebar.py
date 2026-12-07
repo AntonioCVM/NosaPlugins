@@ -1068,6 +1068,357 @@ def _soffit_drop_fn(host, p_start, axis_dir, height_dir, top_ft, face_ft, inset_
 # Orchestration
 # ══════════════════════════════════════════════════════════════════════════
 
+def _beam_inputs(doc, host, bar_diameter_mm, stock_length_mm, top_drop_mm):
+    """Stock length, engine, clamped axis, classified faces and spans of one beam."""
+    from nosa_utils import standards
+    stock_length_mm = standards.bar_stock_length_mm(bar_diameter_mm, stock_length_mm)   # SMDSC 4th ed. 4.2.4
+    engine = _ensure_engine()
+    axis = get_beam_axis(host)
+    # BUG FIX (2026-09-01) — see _clamp_axis_to_bbox's own docstring:
+    # the raw LocationCurve can run past the beam's actual (mitred)
+    # solid at each end; every downstream use of `axis` (longitudinal
+    # bars AND stirrup zones) needs the clamped version, so this
+    # happens once, immediately, before anything else derives from it.
+    axis = _clamp_axis_to_bbox(axis, host)
+    warnings = []
+    cover_mgr = engine.CoverGeometryManager(doc, host)
+    top, bottom, side_a, side_b = _beam_faces(cover_mgr, axis.Direction)
+    top = lowered_top(engine, top, top_drop_mm)       # T8.49: under a slab's top mat / a main beam's top bars
+    spans_mm = beam_spans_mm(host, axis)
+    return stock_length_mm, engine, axis, warnings, top, bottom, side_a, side_b, spans_mm
+
+
+def _longitudinal_lines(axis, top, bottom, side_a, side_b, cover_mm, n_top_bars, n_bottom_bars,
+                        bar_diameter_mm, stirrup_bar_diameter_mm):
+    """Shared side normal plus the straight top and bottom bar lines."""
+    # Computed here (not after, as before the round-4 fix) so BOTH the
+    # top and the bottom compute_longitudinal_bar_lines calls below can
+    # share this ONE fixed normal as their seed_side_normal — see that
+    # function's own docstring/BUG FIX note for why using each call's
+    # own local width_dir (which flips sign between a top and a bottom
+    # face_info) would only fix one of the two.
+    long_bar_normal_vec = axis.Direction.CrossProduct(top.normal.Normalize()).Normalize()
+
+    top_lines = compute_longitudinal_bar_lines(
+        axis, top, side_a, side_b, cover_mm, n_top_bars, bar_diameter_mm,
+        stirrup_diameter_mm=stirrup_bar_diameter_mm,
+        seed_side_normal=long_bar_normal_vec)
+    bottom_lines = compute_longitudinal_bar_lines(
+        axis, bottom, side_a, side_b, cover_mm, n_bottom_bars, bar_diameter_mm,
+        stirrup_diameter_mm=stirrup_bar_diameter_mm,
+        seed_side_normal=long_bar_normal_vec)
+    return long_bar_normal_vec, top_lines, bottom_lines
+
+
+def _support_extensions(doc, host, axis, top, top_lines, bottom_lines, cover_mm, bar_diameter_mm,
+                        stirrup_bar_diameter_mm, continuous_ends, internal_bottom_ext_mm, bottom_stop_mm,
+                        bottom_stop_leg, n_support_bars, support_bar_diameter_mm):
+    """Extensions and legs into the supports, extended bar lines and the clear height between rows."""
+    # Anchorage into the supporting columns (user decision 2026-10-01): through the
+    # column to its far face, then a 90 degree leg back into the beam.
+    end_inset_mm = cover_mm + stirrup_bar_diameter_mm
+    from nosa_utils.revit_helpers import is_ground_beam
+    ext0_mm, ext1_mm = support_extensions_mm(doc, axis, end_inset_mm, foundations=is_ground_beam(host),
+                                             own_cover_mm=cover_mm)
+    # T7.2 — a span of a continuous beam: at an intermediate support the bottom bars only run
+    # straight into it (no leg) and the top bars are the line's own continuous hanger bars.
+    b_ext0 = internal_bottom_ext_mm[0] if continuous_ends[0] else ext0_mm
+    b_ext1 = internal_bottom_ext_mm[1] if continuous_ends[1] else ext1_mm
+    # SMDSC 4th ed. MD B1 flexible detailing: at an end column the bottom bars stop short, lapping the end U-bars
+    b_leg0, b_leg1 = (0.0 if continuous_ends[0] else ext0_mm), (0.0 if continuous_ends[1] else ext1_mm)
+    # a half joint (SMDSC 4th ed. 6.9): the bottom bars stop at the notch and turn up behind the hanger links
+    # T8.49, SMDSC 4th ed. MD B1: the legs in one column nest, the top bars outermost, the support bars inside them, the
+    # bottom bars inside both (they coincided, found by the rebar QA)
+    from nosa_utils import joints
+    insets = joints.nested_leg_insets_mm(bar_diameter_mm, bar_diameter_mm,
+                                         (support_bar_diameter_mm or bar_diameter_mm) if n_support_bars else None)
+    for end, ext in ((0, ext0_mm), (1, ext1_mm)):
+        if ext and not continuous_ends[end] and bottom_stop_mm[end] is None:
+            nested = max(ext - insets['bottom'], 0.0)
+            if end == 0:
+                b_ext0 = b_leg0 = nested
+            else:
+                b_ext1 = b_leg1 = nested
+    if bottom_stop_mm[0] is not None:
+        b_ext0, b_leg0 = bottom_stop_mm[0], (1.0 if bottom_stop_leg[0] else 0.0)
+    if bottom_stop_mm[1] is not None:
+        b_ext1, b_leg1 = bottom_stop_mm[1], (1.0 if bottom_stop_leg[1] else 0.0)
+    if ext0_mm or ext1_mm:
+        top_lines = [_extend_line(l, ext0_mm, ext1_mm) for l in top_lines]
+    if b_ext0 or b_ext1:
+        bottom_lines = [_extend_line(l, b_ext0, b_ext1) for l in bottom_lines]
+    height_dir_legs = top.normal.Normalize()
+    if top_lines and bottom_lines:
+        clear_mm = abs((top_lines[0].GetEndPoint(0) - bottom_lines[0].GetEndPoint(0))
+                       .DotProduct(height_dir_legs)) * _MM_PER_FT
+    else:
+        clear_mm = 0.0
+    return (ext0_mm, ext1_mm, b_ext0, b_ext1, b_leg0, b_leg1, insets,
+            top_lines, bottom_lines, height_dir_legs, clear_mm)
+
+
+def _bar_chains(axis, spans_mm, top_lines, bottom_lines, ext0_mm, ext1_mm, height_dir_legs,
+                bar_diameter_mm, stock_length_mm, lap_length_mm, lap_offset_mm, warnings):
+    """Split the top and bottom bar lines into lapped chains (appends lap notes to warnings)."""
+    needs_split = any(l.Length * _MM_PER_FT > stock_length_mm
+                       for l in (top_lines + bottom_lines))
+    if needs_split and lap_length_mm is None:
+        raise ValueError(
+            u'At least one longitudinal bar exceeds stock_length_mm '
+            u'({} mm) but lap_length_mm was not supplied — required to '
+            u'split it.'.format(stock_length_mm))
+
+    if lap_length_mm is not None and len(spans_mm) > 1 and any(
+            l.Length * _MM_PER_FT > stock_length_mm for l in top_lines):
+        # laps of the top bars where hogging is nil: central third of a span
+        import continuous_beam as cb
+        top_chains = []
+        x_start, x_end = -ext0_mm, axis.Length * _MM_PER_FT + ext1_mm
+        segments, lap_notes = cb.lap_cuts(x_start, x_end, [{'x0': a, 'x1': b} for a, b in spans_mm],
+                                          stock_length_mm, lap_length_mm)
+        warnings.extend(lap_notes)
+        down = height_dir_legs.Negate().Multiply(bar_diameter_mm / _MM_PER_FT)
+        for line in top_lines:
+            p0 = line.GetEndPoint(0) + axis.Direction.Multiply(ext0_mm / _MM_PER_FT)
+            chain = []
+            for j, (a, b) in enumerate(segments):
+                pa, pb = p0 + axis.Direction.Multiply(a / _MM_PER_FT), p0 + axis.Direction.Multiply(b / _MM_PER_FT)
+                if j % 2:
+                    pa, pb = pa + down, pb + down
+                chain.append(DB.Line.CreateBound(pa, pb))
+            top_chains.append(chain)
+        bottom_chains = split_long_bars(bottom_lines, stock_length_mm, lap_length_mm, lap_offset_mm)
+    elif lap_length_mm is not None:
+        top_chains = split_long_bars(top_lines, stock_length_mm, lap_length_mm, lap_offset_mm)
+        bottom_chains = split_long_bars(bottom_lines, stock_length_mm, lap_length_mm, lap_offset_mm)
+    else:
+        top_chains = [[l] for l in top_lines]
+        bottom_chains = [[l] for l in bottom_lines]
+    return top_chains, bottom_chains
+
+
+def _anchor_chains(top_chains, bottom_chains, ext0_mm, ext1_mm, b_leg0, b_leg1, height_dir_legs,
+                   anchorage_mm, bar_diameter_mm, clear_mm, insets, include_top, warnings):
+    """Add the support legs to the top and bottom chains; returns the anchorage length too."""
+    anchor_mm = anchorage_mm if anchorage_mm else 40.0 * bar_diameter_mm
+    if (ext0_mm or ext1_mm) and clear_mm and clear_mm - bar_diameter_mm < 12.0 * bar_diameter_mm:
+        warnings.append(u'Anchorage legs into the columns are only {:.0f} mm (under 12 bar '
+                        u'diameters): the beam section is just {:.0f} mm between its top and '
+                        u'bottom bars. If a floor is cutting the beam, switch the join order '
+                        u'(Modify > Join > Switch Join Order) and regenerate.'.format(
+                            max(clear_mm - bar_diameter_mm, 0.0), clear_mm))
+    top_chains = _add_support_legs(top_chains, ext0_mm, ext1_mm, height_dir_legs.Negate(),
+                                   anchor_mm, bar_diameter_mm, clear_mm)
+    # the inner (bottom) legs rise only to under the top bars' bends they stand inside (T8.49)
+    bottom_clear = clear_mm
+    if clear_mm and insets['bottom'] and (ext0_mm or ext1_mm):
+        from nosa_utils import joints
+        room = joints.nested_leg_room_mm(clear_mm, insets['bottom'], bar_diameter_mm, bar_diameter_mm)
+        bottom_clear = room + bar_diameter_mm          # support_leg_mm takes the bar size off again
+    if bottom_clear and (ext0_mm or ext1_mm):
+        # and under a top bar lapped in contact under its neighbour (a continuous line's lowered run): the
+        # upstand stopped 5 mm into it at B11's end (QA 2026-10-17)
+        bottom_clear -= bar_diameter_mm
+    bottom_chains = _add_support_legs(bottom_chains, b_leg0, b_leg1, height_dir_legs,
+                                      anchor_mm, bar_diameter_mm, bottom_clear)
+    if not include_top:
+        top_chains = []
+    return anchor_mm, top_chains, bottom_chains
+
+
+def _longitudinal_bar_sets(top_lines, bottom_lines, top_chains, bottom_chains, long_bar_normal_vec):
+    """Group the top and bottom chains into Rebar Sets."""
+    # Optimisation: n parallel, identically-shaped longitudinal bars
+    # (top_lines/bottom_lines are plain parallel translates of each
+    # other across the width) become ONE Rebar Set instead of n
+    # individual elements wherever possible — see
+    # group_parallel_bar_chains_into_sets' own docstring. Spacing is
+    # read straight off the real bar geometry (works whether n_bars
+    # ended up evenly or unevenly distributed). long_bar_normal_vec was
+    # already computed above (shared with the seed_side_normal passed
+    # into compute_longitudinal_bar_lines).
+    top_spacing_mm = (top_lines[1].GetEndPoint(0).DistanceTo(top_lines[0].GetEndPoint(0))
+                       * _MM_PER_FT) if len(top_lines) > 1 else 0.0
+    bottom_spacing_mm = (bottom_lines[1].GetEndPoint(0).DistanceTo(bottom_lines[0].GetEndPoint(0))
+                          * _MM_PER_FT) if len(bottom_lines) > 1 else 0.0
+    top_bar_sets = group_parallel_bar_chains_into_sets(
+        top_chains, top_spacing_mm, long_bar_normal_vec, u'Beam Top Bars') if top_chains else []
+    bottom_bar_sets = group_parallel_bar_chains_into_sets(
+        bottom_chains, bottom_spacing_mm, long_bar_normal_vec, u'Beam Bottom Bars')
+    return top_bar_sets, bottom_bar_sets
+
+
+def _link_section(engine, axis, top, bottom, side_a, side_b, cover_mm, stirrup_bar_diameter_mm,
+                  confine_length_mm):
+    """Cover-inset link section: directions, half sizes, origin, beam height and confine length."""
+    # BUG FIX (2026-09-01, confirmed live): the stirrup rectangle used
+    # to be inset by cover + FULL longitudinal bar diameter — LARGER
+    # than the main bars' own inset (cover + bar_dia/2, now cover +
+    # stirrup_dia + bar_dia/2 — see compute_longitudinal_bar_lines'
+    # own fix above), which put the stirrup INSIDE the bar cage instead
+    # of wrapping around it ("cercos por dentro de las barras"). Cover
+    # is measured to the OUTERMOST reinforcement — the stirrup itself —
+    # so its own rectangle sits at cover + ITS OWN half-diameter, always
+    # closer to the face than the main bars behind it, for any bar/
+    # stirrup diameter combination (not just the common case where the
+    # stirrup happens to be thinner than the main bars).
+    height_dir = top.normal.Normalize()
+    width_dir = axis.Direction.CrossProduct(height_dir).Normalize()
+    p_start = axis.GetEndPoint(0)
+
+    inset_mm = cover_mm + stirrup_bar_diameter_mm / 2.0
+    top_pt = engine.compute_cover_point(top, inset_mm)
+    bottom_pt = engine.compute_cover_point(bottom, inset_mm)
+    side_a_pt = engine.compute_cover_point(side_a, inset_mm)
+    side_b_pt = engine.compute_cover_point(side_b, inset_mm)
+
+    h_top_ft = (top_pt - p_start).DotProduct(height_dir)
+    h_bot_ft = (bottom_pt - p_start).DotProduct(height_dir)
+    half_height_mm = abs(h_top_ft - h_bot_ft) / 2.0 * _MM_PER_FT
+    half_width_mm = abs((side_a_pt - p_start).DotProduct(width_dir)
+                         - (side_b_pt - p_start).DotProduct(width_dir)) / 2.0 * _MM_PER_FT
+
+    # LocationCurve is often on the TOP of the beam — offset to the
+    # geometric mid-height of the cover-inset stirrup section.
+    mid_h_ft = (h_top_ft + h_bot_ft) / 2.0
+    section_origin = p_start + height_dir.Multiply(mid_h_ft)
+
+    beam_height_mm = half_height_mm * 2.0 + 2.0 * inset_mm
+    # Default confine length = 2 * effective depth (approx beam height)
+    if confine_length_mm is None or confine_length_mm <= 0:
+        confine_length_mm = 2.0 * beam_height_mm
+    return (height_dir, width_dir, p_start, inset_mm, h_top_ft, h_bot_ft, half_height_mm, half_width_mm,
+            section_origin, beam_height_mm, confine_length_mm)
+
+
+def _link_zone_groups(axis, spans_mm, p_start, densify_ends, dense_spacing_mm, stirrup_spacing_mm,
+                      confine_length_mm, stirrup_start_offset_mm, stirrup_end_offset_mm):
+    """Link positions grouped by zone, span by span."""
+    zone_groups = []
+    for k, (a, b) in enumerate(spans_mm):
+        # one span at a time: no links inside an intermediate column
+        span_axis = axis if len(spans_mm) == 1 else DB.Line.CreateBound(
+            p_start + axis.Direction.Multiply(a / _MM_PER_FT), p_start + axis.Direction.Multiply(b / _MM_PER_FT))
+        if densify_ends:
+            dens = dense_spacing_mm if dense_spacing_mm else max(stirrup_spacing_mm * 0.5, 75.0)
+            groups = generate_stirrup_positions_densified(
+                span_axis, stirrup_spacing_mm, dens, confine_length_mm,
+                stirrup_start_offset_mm, stirrup_end_offset_mm)
+        else:
+            positions = generate_stirrup_positions(
+                span_axis, stirrup_spacing_mm, stirrup_start_offset_mm, stirrup_end_offset_mm)
+            groups = [{
+                'zone': u'middle',
+                'spacing_mm': stirrup_spacing_mm,
+                'positions': positions,
+            }] if positions else []
+        for g in groups:
+            g['positions'] = [a + x for x in g['positions']]
+            if len(spans_mm) > 1:
+                g['zone'] = u'span {} {}'.format(k + 1, g['zone'])
+        zone_groups.extend(groups)
+    return zone_groups
+
+
+def _link_sets(host, axis, zone_groups, p_start, width_dir, height_dir, h_top_ft, h_bot_ft, inset_mm,
+               section_origin, half_width_mm, half_height_mm, warnings):
+    """Link rectangles and their Sets per zone, following a haunched soffit (appends warnings)."""
+    from nosa_utils import haunch as _haunch
+    # T8.58: under a haunch the soffit drops below the bottom face the links were sized on
+    soffit = _soffit_drop_fn(host, p_start, axis.Direction, height_dir, h_top_ft, h_bot_ft - inset_mm / _MM_PER_FT,
+                             inset_mm)
+    stirrups = []
+    stirrup_sets = []
+    haunched = set()
+    for zg in zone_groups:
+        for positions, drop in _haunch.depth_runs(zg['positions'], [soffit(d) for d in zg['positions']]):
+            origin = section_origin - height_dir.Multiply(drop / 2.0 / _MM_PER_FT)
+            zone_curves = [
+                build_stirrup_rectangle(axis, d, width_dir, height_dir,
+                                        half_width_mm, half_height_mm + drop / 2.0,
+                                        section_origin=origin)
+                for d in positions
+            ]
+            stirrups.extend(zone_curves)
+            n = len(zone_curves)
+            if drop:
+                haunched.add(u'start' if positions[0] < axis.Length * _MM_PER_FT / 2.0 else u'end')
+            # The Set spans the zone's real positions, at its real (evenly
+            # distributed) step: the nominal spacing overshot into the next zone.
+            array_mm = positions[-1] - positions[0] if n > 1 else 0.0
+            spacing = (array_mm / (n - 1) + 0.01) if n > 1 else zg['spacing_mm']
+            stirrup_sets.append({
+                'zone': zg['zone'] + (u' haunch' if drop else u''),
+                'curves': zone_curves[0],
+                'all_curves': zone_curves,
+                'spacing_mm': spacing,
+                'array_length_mm': array_mm,
+                'count': n,
+                'normal': axis.Direction.Normalize(),
+                'positions': positions,
+            })
+    for end in sorted(haunched):
+        warnings.append(u'haunch at the {}: the links follow the soffit, one per depth; the bars along the haunch '
+                        u'soffit are not made - detail them by hand (T8.58).'.format(end))
+    return stirrups, stirrup_sets
+
+
+def _additional_bars(axis, spans_mm, top_lines, bottom_lines, ext0_mm, ext1_mm, b_ext0, b_ext1,
+                     continuous_ends, height_dir_legs, long_bar_normal_vec, bar_diameter_mm, beam_height_mm,
+                     cover_mm, stirrup_bar_diameter_mm, anchor_mm, clear_mm, n_support_bars,
+                     support_bar_diameter_mm, n_span_bars, span_bar_diameter_mm, insets, warnings):
+    """Hogging support bars and sagging span bars (appends warnings)."""
+    # Additional bars (user decision 2026-10-05): hogging bars over the supports, sagging bars in
+    # the spans — EC2 + UK NA, Concrete Centre / IStructE simplified curtailment (continuous_beam).
+    d_mm = beam_height_mm - longitudinal_bar_inset_mm(cover_mm, bar_diameter_mm, stirrup_bar_diameter_mm)
+    extra = additional_bar_sets(
+        axis, spans_mm, top_lines, bottom_lines, (ext0_mm, ext1_mm), (b_ext0, b_ext1),
+        continuous_ends, height_dir_legs, long_bar_normal_vec, bar_diameter_mm, d_mm, anchor_mm,
+        clear_mm, n_support_bars, support_bar_diameter_mm, n_span_bars, span_bar_diameter_mm,
+        support_inset_mm=insets['support'])
+    support_bar_sets, span_bar_sets = extra['support'], extra['span']
+    if (n_support_bars or n_span_bars) and not any(continuous_ends):
+        warnings.extend(cb_rules().simplified_rules_warnings([b - a for a, b in spans_mm]))
+    return extra, support_bar_sets, span_bar_sets
+
+
+def _interior_ties(include_interior_ties, stirrup_sets, section_origin, axis, width_dir, height_dir,
+                   half_width_mm, half_height_mm, inset_mm, cover_mm, bar_diameter_mm,
+                   stirrup_bar_diameter_mm, n_top_bars, n_bottom_bars, link_bend_diameter_mm, tie_layout,
+                   warnings):
+    """Longitudinal bar inset and the optional interior links/crossties (appends warnings)."""
+    bar_inset = longitudinal_bar_inset_mm(cover_mm, bar_diameter_mm, stirrup_bar_diameter_mm)
+    interior_tie_sets = []
+    if include_interior_ties:
+        interior_tie_sets = build_interior_tie_sets(
+            stirrup_sets, section_origin, axis.Direction.Normalize(), width_dir, height_dir,
+            half_width_mm + inset_mm - bar_inset, half_height_mm + inset_mm - bar_inset,
+            n_top_bars, n_bottom_bars, bar_diameter_mm, stirrup_bar_diameter_mm,
+            link_bend_diameter_mm, tie_layout)
+        if n_top_bars and n_bottom_bars and n_top_bars != n_bottom_bars and interior_tie_sets:
+            warnings.append(u'interior links/crossties follow the row with more bars ({} vs {}); '
+                            u'the other row is not held at every leg.'.format(
+                                max(n_top_bars, n_bottom_bars), min(n_top_bars, n_bottom_bars)))
+    return bar_inset, interior_tie_sets
+
+
+def _side_bars_and_hanger(axis, section_origin, width_dir, height_dir, half_width_mm, half_height_mm,
+                          inset_mm, stirrup_bar_diameter_mm, bar_diameter_mm, stirrup_sets, beam_height_mm,
+                          side_bar_diameter_mm, n_support_bars, n_top_bars, support_bar_diameter_mm, warnings):
+    """Side (skin) bar Sets plus the hanger-bar check (appends warnings)."""
+    side_bar_sets = build_side_bar_sets(
+        axis, section_origin, width_dir, height_dir, half_width_mm, half_height_mm,
+        stirrup_bar_diameter_mm, bar_diameter_mm, stirrup_sets, beam_height_mm, side_bar_diameter_mm,
+        beam_width_mm=half_width_mm * 2.0 + 2.0 * inset_mm)
+    if n_support_bars and n_top_bars:
+        from nosa_utils import links as _links
+        hanger = _links.hanger_issue(n_top_bars, bar_diameter_mm, n_support_bars,
+                                     support_bar_diameter_mm or bar_diameter_mm)
+        if hanger:
+            warnings.append(hanger + u'.')
+    return side_bar_sets
+
+
 def build_beam_rebar_curves(doc, host, cover_mm, bar_diameter_mm,
                              n_top_bars, n_bottom_bars,
                              stirrup_spacing_mm, stirrup_bar_diameter_mm=8.0,
@@ -1114,289 +1465,50 @@ def build_beam_rebar_curves(doc, host, cover_mm, bar_diameter_mm,
     its top-bar laps in the central third of a span and, with n_support_bars, the support bars
     of a continuous line (continuous_beam's rules).
     """
-    from nosa_utils import standards
-    stock_length_mm = standards.bar_stock_length_mm(bar_diameter_mm, stock_length_mm)   # SMDSC 4th ed. 4.2.4
-    engine = _ensure_engine()
-    axis = get_beam_axis(host)
-    # BUG FIX (2026-09-01) — see _clamp_axis_to_bbox's own docstring:
-    # the raw LocationCurve can run past the beam's actual (mitred)
-    # solid at each end; every downstream use of `axis` (longitudinal
-    # bars AND stirrup zones) needs the clamped version, so this
-    # happens once, immediately, before anything else derives from it.
-    axis = _clamp_axis_to_bbox(axis, host)
-    warnings = []
-    cover_mgr = engine.CoverGeometryManager(doc, host)
-    top, bottom, side_a, side_b = _beam_faces(cover_mgr, axis.Direction)
-    top = lowered_top(engine, top, top_drop_mm)       # T8.49: under a slab's top mat / a main beam's top bars
-    spans_mm = beam_spans_mm(host, axis)
+    stock_length_mm, engine, axis, warnings, top, bottom, side_a, side_b, spans_mm = _beam_inputs(
+        doc, host, bar_diameter_mm, stock_length_mm, top_drop_mm)
+    long_bar_normal_vec, top_lines, bottom_lines = _longitudinal_lines(
+        axis, top, bottom, side_a, side_b, cover_mm, n_top_bars, n_bottom_bars,
+        bar_diameter_mm, stirrup_bar_diameter_mm)
+    (ext0_mm, ext1_mm, b_ext0, b_ext1, b_leg0, b_leg1, insets,
+     top_lines, bottom_lines, height_dir_legs, clear_mm) = _support_extensions(
+        doc, host, axis, top, top_lines, bottom_lines, cover_mm, bar_diameter_mm,
+        stirrup_bar_diameter_mm, continuous_ends, internal_bottom_ext_mm, bottom_stop_mm,
+        bottom_stop_leg, n_support_bars, support_bar_diameter_mm)
 
-    # Computed here (not after, as before the round-4 fix) so BOTH the
-    # top and the bottom compute_longitudinal_bar_lines calls below can
-    # share this ONE fixed normal as their seed_side_normal — see that
-    # function's own docstring/BUG FIX note for why using each call's
-    # own local width_dir (which flips sign between a top and a bottom
-    # face_info) would only fix one of the two.
-    long_bar_normal_vec = axis.Direction.CrossProduct(top.normal.Normalize()).Normalize()
+    top_chains, bottom_chains = _bar_chains(
+        axis, spans_mm, top_lines, bottom_lines, ext0_mm, ext1_mm, height_dir_legs,
+        bar_diameter_mm, stock_length_mm, lap_length_mm, lap_offset_mm, warnings)
+    anchor_mm, top_chains, bottom_chains = _anchor_chains(
+        top_chains, bottom_chains, ext0_mm, ext1_mm, b_leg0, b_leg1, height_dir_legs,
+        anchorage_mm, bar_diameter_mm, clear_mm, insets, include_top, warnings)
+    top_bar_sets, bottom_bar_sets = _longitudinal_bar_sets(
+        top_lines, bottom_lines, top_chains, bottom_chains, long_bar_normal_vec)
 
-    top_lines = compute_longitudinal_bar_lines(
-        axis, top, side_a, side_b, cover_mm, n_top_bars, bar_diameter_mm,
-        stirrup_diameter_mm=stirrup_bar_diameter_mm,
-        seed_side_normal=long_bar_normal_vec)
-    bottom_lines = compute_longitudinal_bar_lines(
-        axis, bottom, side_a, side_b, cover_mm, n_bottom_bars, bar_diameter_mm,
-        stirrup_diameter_mm=stirrup_bar_diameter_mm,
-        seed_side_normal=long_bar_normal_vec)
+    (height_dir, width_dir, p_start, inset_mm, h_top_ft, h_bot_ft, half_height_mm, half_width_mm,
+     section_origin, beam_height_mm, confine_length_mm) = _link_section(
+        engine, axis, top, bottom, side_a, side_b, cover_mm, stirrup_bar_diameter_mm, confine_length_mm)
+    zone_groups = _link_zone_groups(
+        axis, spans_mm, p_start, densify_ends, dense_spacing_mm, stirrup_spacing_mm,
+        confine_length_mm, stirrup_start_offset_mm, stirrup_end_offset_mm)
+    stirrups, stirrup_sets = _link_sets(
+        host, axis, zone_groups, p_start, width_dir, height_dir, h_top_ft, h_bot_ft, inset_mm,
+        section_origin, half_width_mm, half_height_mm, warnings)
 
-    # Anchorage into the supporting columns (user decision 2026-10-01): through the
-    # column to its far face, then a 90 degree leg back into the beam.
-    end_inset_mm = cover_mm + stirrup_bar_diameter_mm
-    from nosa_utils.revit_helpers import is_ground_beam
-    ext0_mm, ext1_mm = support_extensions_mm(doc, axis, end_inset_mm, foundations=is_ground_beam(host),
-                                             own_cover_mm=cover_mm)
-    # T7.2 — a span of a continuous beam: at an intermediate support the bottom bars only run
-    # straight into it (no leg) and the top bars are the line's own continuous hanger bars.
-    b_ext0 = internal_bottom_ext_mm[0] if continuous_ends[0] else ext0_mm
-    b_ext1 = internal_bottom_ext_mm[1] if continuous_ends[1] else ext1_mm
-    # SMDSC 4th ed. MD B1 flexible detailing: at an end column the bottom bars stop short, lapping the end U-bars
-    b_leg0, b_leg1 = (0.0 if continuous_ends[0] else ext0_mm), (0.0 if continuous_ends[1] else ext1_mm)
-    # a half joint (SMDSC 4th ed. 6.9): the bottom bars stop at the notch and turn up behind the hanger links
-    # T8.49, SMDSC 4th ed. MD B1: the legs in one column nest, the top bars outermost, the support bars inside them, the
-    # bottom bars inside both (they coincided, found by the rebar QA)
-    from nosa_utils import joints
-    insets = joints.nested_leg_insets_mm(bar_diameter_mm, bar_diameter_mm,
-                                         (support_bar_diameter_mm or bar_diameter_mm) if n_support_bars else None)
-    for end, ext in ((0, ext0_mm), (1, ext1_mm)):
-        if ext and not continuous_ends[end] and bottom_stop_mm[end] is None:
-            nested = max(ext - insets['bottom'], 0.0)
-            if end == 0:
-                b_ext0 = b_leg0 = nested
-            else:
-                b_ext1 = b_leg1 = nested
-    if bottom_stop_mm[0] is not None:
-        b_ext0, b_leg0 = bottom_stop_mm[0], (1.0 if bottom_stop_leg[0] else 0.0)
-    if bottom_stop_mm[1] is not None:
-        b_ext1, b_leg1 = bottom_stop_mm[1], (1.0 if bottom_stop_leg[1] else 0.0)
-    if ext0_mm or ext1_mm:
-        top_lines = [_extend_line(l, ext0_mm, ext1_mm) for l in top_lines]
-    if b_ext0 or b_ext1:
-        bottom_lines = [_extend_line(l, b_ext0, b_ext1) for l in bottom_lines]
-    height_dir_legs = top.normal.Normalize()
-    if top_lines and bottom_lines:
-        clear_mm = abs((top_lines[0].GetEndPoint(0) - bottom_lines[0].GetEndPoint(0))
-                       .DotProduct(height_dir_legs)) * _MM_PER_FT
-    else:
-        clear_mm = 0.0
-
-    needs_split = any(l.Length * _MM_PER_FT > stock_length_mm
-                       for l in (top_lines + bottom_lines))
-    if needs_split and lap_length_mm is None:
-        raise ValueError(
-            u'At least one longitudinal bar exceeds stock_length_mm '
-            u'({} mm) but lap_length_mm was not supplied — required to '
-            u'split it.'.format(stock_length_mm))
-
-    if lap_length_mm is not None and len(spans_mm) > 1 and any(
-            l.Length * _MM_PER_FT > stock_length_mm for l in top_lines):
-        # laps of the top bars where hogging is nil: central third of a span
-        import continuous_beam as cb
-        top_chains = []
-        x_start, x_end = -ext0_mm, axis.Length * _MM_PER_FT + ext1_mm
-        segments, lap_notes = cb.lap_cuts(x_start, x_end, [{'x0': a, 'x1': b} for a, b in spans_mm],
-                                          stock_length_mm, lap_length_mm)
-        warnings.extend(lap_notes)
-        down = height_dir_legs.Negate().Multiply(bar_diameter_mm / _MM_PER_FT)
-        for line in top_lines:
-            p0 = line.GetEndPoint(0) + axis.Direction.Multiply(ext0_mm / _MM_PER_FT)
-            chain = []
-            for j, (a, b) in enumerate(segments):
-                pa, pb = p0 + axis.Direction.Multiply(a / _MM_PER_FT), p0 + axis.Direction.Multiply(b / _MM_PER_FT)
-                if j % 2:
-                    pa, pb = pa + down, pb + down
-                chain.append(DB.Line.CreateBound(pa, pb))
-            top_chains.append(chain)
-        bottom_chains = split_long_bars(bottom_lines, stock_length_mm, lap_length_mm, lap_offset_mm)
-    elif lap_length_mm is not None:
-        top_chains = split_long_bars(top_lines, stock_length_mm, lap_length_mm, lap_offset_mm)
-        bottom_chains = split_long_bars(bottom_lines, stock_length_mm, lap_length_mm, lap_offset_mm)
-    else:
-        top_chains = [[l] for l in top_lines]
-        bottom_chains = [[l] for l in bottom_lines]
-
-    anchor_mm = anchorage_mm if anchorage_mm else 40.0 * bar_diameter_mm
-    if (ext0_mm or ext1_mm) and clear_mm and clear_mm - bar_diameter_mm < 12.0 * bar_diameter_mm:
-        warnings.append(u'Anchorage legs into the columns are only {:.0f} mm (under 12 bar '
-                        u'diameters): the beam section is just {:.0f} mm between its top and '
-                        u'bottom bars. If a floor is cutting the beam, switch the join order '
-                        u'(Modify > Join > Switch Join Order) and regenerate.'.format(
-                            max(clear_mm - bar_diameter_mm, 0.0), clear_mm))
-    top_chains = _add_support_legs(top_chains, ext0_mm, ext1_mm, height_dir_legs.Negate(),
-                                   anchor_mm, bar_diameter_mm, clear_mm)
-    # the inner (bottom) legs rise only to under the top bars' bends they stand inside (T8.49)
-    bottom_clear = clear_mm
-    if clear_mm and insets['bottom'] and (ext0_mm or ext1_mm):
-        room = joints.nested_leg_room_mm(clear_mm, insets['bottom'], bar_diameter_mm, bar_diameter_mm)
-        bottom_clear = room + bar_diameter_mm          # support_leg_mm takes the bar size off again
-    if bottom_clear and (ext0_mm or ext1_mm):
-        # and under a top bar lapped in contact under its neighbour (a continuous line's lowered run): the
-        # upstand stopped 5 mm into it at B11's end (QA 2026-10-17)
-        bottom_clear -= bar_diameter_mm
-    bottom_chains = _add_support_legs(bottom_chains, b_leg0, b_leg1, height_dir_legs,
-                                      anchor_mm, bar_diameter_mm, bottom_clear)
-    if not include_top:
-        top_chains = []
-
-    # Optimisation: n parallel, identically-shaped longitudinal bars
-    # (top_lines/bottom_lines are plain parallel translates of each
-    # other across the width) become ONE Rebar Set instead of n
-    # individual elements wherever possible — see
-    # group_parallel_bar_chains_into_sets' own docstring. Spacing is
-    # read straight off the real bar geometry (works whether n_bars
-    # ended up evenly or unevenly distributed). long_bar_normal_vec was
-    # already computed above (shared with the seed_side_normal passed
-    # into compute_longitudinal_bar_lines).
-    top_spacing_mm = (top_lines[1].GetEndPoint(0).DistanceTo(top_lines[0].GetEndPoint(0))
-                       * _MM_PER_FT) if len(top_lines) > 1 else 0.0
-    bottom_spacing_mm = (bottom_lines[1].GetEndPoint(0).DistanceTo(bottom_lines[0].GetEndPoint(0))
-                          * _MM_PER_FT) if len(bottom_lines) > 1 else 0.0
-    top_bar_sets = group_parallel_bar_chains_into_sets(
-        top_chains, top_spacing_mm, long_bar_normal_vec, u'Beam Top Bars') if top_chains else []
-    bottom_bar_sets = group_parallel_bar_chains_into_sets(
-        bottom_chains, bottom_spacing_mm, long_bar_normal_vec, u'Beam Bottom Bars')
-
-    # BUG FIX (2026-09-01, confirmed live): the stirrup rectangle used
-    # to be inset by cover + FULL longitudinal bar diameter — LARGER
-    # than the main bars' own inset (cover + bar_dia/2, now cover +
-    # stirrup_dia + bar_dia/2 — see compute_longitudinal_bar_lines'
-    # own fix above), which put the stirrup INSIDE the bar cage instead
-    # of wrapping around it ("cercos por dentro de las barras"). Cover
-    # is measured to the OUTERMOST reinforcement — the stirrup itself —
-    # so its own rectangle sits at cover + ITS OWN half-diameter, always
-    # closer to the face than the main bars behind it, for any bar/
-    # stirrup diameter combination (not just the common case where the
-    # stirrup happens to be thinner than the main bars).
-    height_dir = top.normal.Normalize()
-    width_dir = axis.Direction.CrossProduct(height_dir).Normalize()
-    p_start = axis.GetEndPoint(0)
-
-    inset_mm = cover_mm + stirrup_bar_diameter_mm / 2.0
-    top_pt = engine.compute_cover_point(top, inset_mm)
-    bottom_pt = engine.compute_cover_point(bottom, inset_mm)
-    side_a_pt = engine.compute_cover_point(side_a, inset_mm)
-    side_b_pt = engine.compute_cover_point(side_b, inset_mm)
-
-    h_top_ft = (top_pt - p_start).DotProduct(height_dir)
-    h_bot_ft = (bottom_pt - p_start).DotProduct(height_dir)
-    half_height_mm = abs(h_top_ft - h_bot_ft) / 2.0 * _MM_PER_FT
-    half_width_mm = abs((side_a_pt - p_start).DotProduct(width_dir)
-                         - (side_b_pt - p_start).DotProduct(width_dir)) / 2.0 * _MM_PER_FT
-
-    # LocationCurve is often on the TOP of the beam — offset to the
-    # geometric mid-height of the cover-inset stirrup section.
-    mid_h_ft = (h_top_ft + h_bot_ft) / 2.0
-    section_origin = p_start + height_dir.Multiply(mid_h_ft)
-
-    beam_height_mm = half_height_mm * 2.0 + 2.0 * inset_mm
-    # Default confine length = 2 * effective depth (approx beam height)
-    if confine_length_mm is None or confine_length_mm <= 0:
-        confine_length_mm = 2.0 * beam_height_mm
-
-    zone_groups = []
-    for k, (a, b) in enumerate(spans_mm):
-        # one span at a time: no links inside an intermediate column
-        span_axis = axis if len(spans_mm) == 1 else DB.Line.CreateBound(
-            p_start + axis.Direction.Multiply(a / _MM_PER_FT), p_start + axis.Direction.Multiply(b / _MM_PER_FT))
-        if densify_ends:
-            dens = dense_spacing_mm if dense_spacing_mm else max(stirrup_spacing_mm * 0.5, 75.0)
-            groups = generate_stirrup_positions_densified(
-                span_axis, stirrup_spacing_mm, dens, confine_length_mm,
-                stirrup_start_offset_mm, stirrup_end_offset_mm)
-        else:
-            positions = generate_stirrup_positions(
-                span_axis, stirrup_spacing_mm, stirrup_start_offset_mm, stirrup_end_offset_mm)
-            groups = [{
-                'zone': u'middle',
-                'spacing_mm': stirrup_spacing_mm,
-                'positions': positions,
-            }] if positions else []
-        for g in groups:
-            g['positions'] = [a + x for x in g['positions']]
-            if len(spans_mm) > 1:
-                g['zone'] = u'span {} {}'.format(k + 1, g['zone'])
-        zone_groups.extend(groups)
-
-    from nosa_utils import haunch as _haunch
-    # T8.58: under a haunch the soffit drops below the bottom face the links were sized on
-    soffit = _soffit_drop_fn(host, p_start, axis.Direction, height_dir, h_top_ft, h_bot_ft - inset_mm / _MM_PER_FT,
-                             inset_mm)
-    stirrups = []
-    stirrup_sets = []
-    haunched = set()
-    for zg in zone_groups:
-        for positions, drop in _haunch.depth_runs(zg['positions'], [soffit(d) for d in zg['positions']]):
-            origin = section_origin - height_dir.Multiply(drop / 2.0 / _MM_PER_FT)
-            zone_curves = [
-                build_stirrup_rectangle(axis, d, width_dir, height_dir,
-                                        half_width_mm, half_height_mm + drop / 2.0,
-                                        section_origin=origin)
-                for d in positions
-            ]
-            stirrups.extend(zone_curves)
-            n = len(zone_curves)
-            if drop:
-                haunched.add(u'start' if positions[0] < axis.Length * _MM_PER_FT / 2.0 else u'end')
-            # The Set spans the zone's real positions, at its real (evenly
-            # distributed) step: the nominal spacing overshot into the next zone.
-            array_mm = positions[-1] - positions[0] if n > 1 else 0.0
-            spacing = (array_mm / (n - 1) + 0.01) if n > 1 else zg['spacing_mm']
-            stirrup_sets.append({
-                'zone': zg['zone'] + (u' haunch' if drop else u''),
-                'curves': zone_curves[0],
-                'all_curves': zone_curves,
-                'spacing_mm': spacing,
-                'array_length_mm': array_mm,
-                'count': n,
-                'normal': axis.Direction.Normalize(),
-                'positions': positions,
-            })
-    for end in sorted(haunched):
-        warnings.append(u'haunch at the {}: the links follow the soffit, one per depth; the bars along the haunch '
-                        u'soffit are not made - detail them by hand (T8.58).'.format(end))
-
-    # Additional bars (user decision 2026-10-05): hogging bars over the supports, sagging bars in
-    # the spans — EC2 + UK NA, Concrete Centre / IStructE simplified curtailment (continuous_beam).
-    d_mm = beam_height_mm - longitudinal_bar_inset_mm(cover_mm, bar_diameter_mm, stirrup_bar_diameter_mm)
-    extra = additional_bar_sets(
-        axis, spans_mm, top_lines, bottom_lines, (ext0_mm, ext1_mm), (b_ext0, b_ext1),
-        continuous_ends, height_dir_legs, long_bar_normal_vec, bar_diameter_mm, d_mm, anchor_mm,
-        clear_mm, n_support_bars, support_bar_diameter_mm, n_span_bars, span_bar_diameter_mm,
-        support_inset_mm=insets['support'])
-    support_bar_sets, span_bar_sets = extra['support'], extra['span']
-    if (n_support_bars or n_span_bars) and not any(continuous_ends):
-        warnings.extend(cb_rules().simplified_rules_warnings([b - a for a, b in spans_mm]))
-
-    bar_inset = longitudinal_bar_inset_mm(cover_mm, bar_diameter_mm, stirrup_bar_diameter_mm)
-    interior_tie_sets = []
-    if include_interior_ties:
-        interior_tie_sets = build_interior_tie_sets(
-            stirrup_sets, section_origin, axis.Direction.Normalize(), width_dir, height_dir,
-            half_width_mm + inset_mm - bar_inset, half_height_mm + inset_mm - bar_inset,
-            n_top_bars, n_bottom_bars, bar_diameter_mm, stirrup_bar_diameter_mm,
-            link_bend_diameter_mm, tie_layout)
-        if n_top_bars and n_bottom_bars and n_top_bars != n_bottom_bars and interior_tie_sets:
-            warnings.append(u'interior links/crossties follow the row with more bars ({} vs {}); '
-                            u'the other row is not held at every leg.'.format(
-                                max(n_top_bars, n_bottom_bars), min(n_top_bars, n_bottom_bars)))
-
-    side_bar_sets = build_side_bar_sets(
+    extra, support_bar_sets, span_bar_sets = _additional_bars(
+        axis, spans_mm, top_lines, bottom_lines, ext0_mm, ext1_mm, b_ext0, b_ext1,
+        continuous_ends, height_dir_legs, long_bar_normal_vec, bar_diameter_mm, beam_height_mm,
+        cover_mm, stirrup_bar_diameter_mm, anchor_mm, clear_mm, n_support_bars,
+        support_bar_diameter_mm, n_span_bars, span_bar_diameter_mm, insets, warnings)
+    bar_inset, interior_tie_sets = _interior_ties(
+        include_interior_ties, stirrup_sets, section_origin, axis, width_dir, height_dir,
+        half_width_mm, half_height_mm, inset_mm, cover_mm, bar_diameter_mm,
+        stirrup_bar_diameter_mm, n_top_bars, n_bottom_bars, link_bend_diameter_mm, tie_layout,
+        warnings)
+    side_bar_sets = _side_bars_and_hanger(
         axis, section_origin, width_dir, height_dir, half_width_mm, half_height_mm,
-        stirrup_bar_diameter_mm, bar_diameter_mm, stirrup_sets, beam_height_mm, side_bar_diameter_mm,
-        beam_width_mm=half_width_mm * 2.0 + 2.0 * inset_mm)
-    if n_support_bars and n_top_bars:
-        from nosa_utils import links as _links
-        hanger = _links.hanger_issue(n_top_bars, bar_diameter_mm, n_support_bars,
-                                     support_bar_diameter_mm or bar_diameter_mm)
-        if hanger:
-            warnings.append(hanger + u'.')
+        inset_mm, stirrup_bar_diameter_mm, bar_diameter_mm, stirrup_sets, beam_height_mm,
+        side_bar_diameter_mm, n_support_bars, n_top_bars, support_bar_diameter_mm, warnings)
 
     return {
         'side_bar_sets': side_bar_sets,
