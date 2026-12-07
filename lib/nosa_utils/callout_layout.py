@@ -205,6 +205,286 @@ def _crossing_keys(laid, blockers):
     return out
 
 
+def _level_run_crossings(key, start, side, lines, box):
+    """How many other indicator lines a level run from start to the member's side crosses."""
+    # the other items' indicator lines a level run from start out to the member's side would cross
+    run = (start, (box[0] if side == 'left' else box[2], start[1]))
+    return sum(1 for k, seg in lines.items() if k != key and _crosses(run, seg))
+
+
+def _pick_side(key, it, left, right, nearer, blocked, lines, box):
+    """The side of the member a calling-up's column goes on."""
+    # the side whose column is clear of the other members drawn (2026-10-18, Revit 2026: S3's calling-ups
+    # stood on the next slab), then whose line crosses fewer of the others' (W10), the nearer one when even
+    if it.get('side'):
+        return it['side']
+    if blocked['left'] != blocked['right']:
+        return 'right' if blocked['left'] else 'left'
+    cl, cr = (_level_run_crossings(key, left, 'left', lines, box),
+              _level_run_crossings(key, right, 'right', lines, box))
+    if cl == cr:
+        return nearer
+    return 'left' if cl < cr else 'right'
+
+
+def _is_level(it):
+    """Whether a zone is called up as a level one."""
+    # a bar seen as little more than a point (a diagonal marked where it is) is called up as a level one: an
+    # upright line from it ran metres along no bar (S1, 2026-10-18)
+    a, b = it['a'], it['b']
+    short = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 < 2.0 * it['height']
+    return short or abs(b[0] - a[0]) >= abs(b[1] - a[1])
+
+
+def _blocked_sides(items, box, outside, neighbours):
+    """{'left', 'right'}: whether another member drawn stands where that side's column would go."""
+    # twice a column's width: section heads and grids push a column out before it stands (S1, Revit 2026)
+    reach = 2.0 * (outside + max([it['length'] for it in items.values()] or [0.0]))
+    return {'left': any(overlap((box[0] - reach, box[1], box[0], box[3]), q) for q in neighbours),
+            'right': any(overlap((box[2], box[1], box[2] + reach, box[3]), q) for q in neighbours)}
+
+
+def _level_lines(items, box, blocked, lines):
+    """{id: (lo, hi, side)} of the zones called up as level ones."""
+    level = {}
+    for key, it in items.items():
+        a, b = it['a'], it['b']
+        if _is_level(it):
+            lo, hi = (a, b) if a[0] <= b[0] else (b, a)
+            level[key] = (lo, hi, _pick_side(key, it, lo, hi,
+                                             'right' if box[2] - hi[0] <= lo[0] - box[0] else 'left',
+                                             blocked, lines, box))
+    return level
+
+
+def _find_risers(items, level, gap, box, obstacles):
+    """{id: riser} of the level zones whose line rises from its own middle."""
+    risers = {}
+    for key, (lo, hi, side) in level.items():
+        # zones end to end on one row: the inner one's line would run out over the outer one's, so it rises square
+        # from its own middle to a height of its own (2026-10-18: two such lines read as one closed box)
+        y, h = lo[1], items[key]['height']
+        if hi[0] - lo[0] < 2.0 * h:
+            continue                         # a bar marked at a point jogs beside the member, it does not rise
+        for other, (olo, ohi, oside) in level.items():
+            if other == key or oside != side or abs(olo[1] - y) > h / 2.0:
+                continue
+            if (side == 'left' and ohi[0] <= lo[0] + TOUCH) or (side == 'right' and olo[0] >= hi[0] - TOUCH):
+                risers[key] = _riser(lo, hi, side, h, gap, box, obstacles)
+                break
+    return risers
+
+
+def _side_rows(items, box, lift, blocked, lines, level, risers):
+    """{side: [(id, end, span, wanted height)]}: each zone's row on the side its column goes."""
+    sides = {}
+    for key, it in items.items():
+        a, b = it['a'], it['b']
+        if key in level:
+            lo, hi, side = level[key]
+            end = hi if side == 'right' else lo
+            span, under = None, end[1]
+            if key in risers:
+                end, under = risers[key]
+        else:
+            lo, hi = (a, b) if a[1] <= b[1] else (b, a)
+            x = (a[0] + b[0]) / 2.0
+            span = (lo[1], hi[1])
+            under = min(max(it.get('at', (lo[1] + hi[1]) / 2.0), lo[1]), hi[1])
+            side = _pick_side(key, it, (x, under), (x, under), 'right' if box[2] - x <= x - box[0] else 'left',
+                              blocked, lines, box)
+            end = (x, under)
+        sides.setdefault(side, []).append((key, end, span, under + it['height'] / 2.0 + lift))
+    return sides
+
+
+def _jog_positions(ctx, rows, at, start, edge, sign):
+    """{id: x} where each line packed off its own height jogs in the gap beside the member."""
+    items, gap, lift, placed, risers = ctx['items'], ctx['gap'], ctx['lift'], ctx['placed'], ctx['risers']
+    lifted = [(r[0], r[1][1], c - items[r[0]]['height'] / 2.0 - lift) for r, c in zip(rows, at)
+              if r[2] is None and r[0] not in risers]
+    # an upright bar whose row is past its end leaves from that end and jogs in the gap as the others do: run
+    # on along its line it crossed the others' lines where there is no bar (S1, 2026-10-18)
+    for r, c in zip(rows, at):
+        u = c - items[r[0]]['height'] / 2.0 - lift
+        if r[2] is not None and not (r[2][0] - 1e-6 <= u <= r[2][1] + 1e-6):
+            lifted.append((r[0], min(max(u, r[2][0]), r[2][1]), u))
+    ups = sorted([k for k, y, u in lifted if u > y + 1e-6], key=lambda k: -dict((a, y) for a, y, _u in lifted)[k])
+    downs = sorted([k for k, y, u in lifted if u < y - 1e-6], key=lambda k: dict((a, y) for a, y, _u in lifted)[k])
+    ys = dict((a, (y, u)) for a, y, u in lifted)
+    order = jog_order(ups + downs, ys)
+    jog_at = {}
+    prev = 0.0
+    for i, k in enumerate(order):
+        base = (i + 1.0) / (len(order) + 1.0)
+        y0, y1 = sorted(ys[k])
+        # clear of what is drawn in the gap (a section mark's arrow beside a column, 2026-10-18), but always
+        # beyond the jog before it, so the order that keeps the lines from crossing holds (S1, 2026-10-18)
+        room = 1.0 - (len(order) - i) * 0.02
+        fs = [f for f in [base] + [j / 40.0 for j in range(1, 40)] if prev + 0.01 <= f <= room] or [base]
+        best = None
+        for f in sorted(fs, key=lambda q: abs(q - base)):
+            x = edge + sign * start * f
+            over = sum(min(q[3], y1) - max(q[1], y0) for q in placed
+                       if q[0] - gap / 4.0 < x < q[2] + gap / 4.0 and q[1] < y1 and q[3] > y0)
+            if best is None or over < best[0] - 1e-6:
+                best = (over, x, f)
+            if over <= 0.0:
+                break
+        jog_at[k] = best[1]
+        prev = best[2]
+    return jog_at
+
+
+def _lay_side_native(ctx, side, rows, at, near, sign, legs):
+    """One side's texts with Revit's own tag leaders, one elbow each."""
+    items, risers, level = ctx['items'], ctx['risers'], ctx['level']
+    res = {}
+    for (key, end, span, _w), c in zip(rows, at):
+        n, h = items[key]['length'], items[key]['height']
+        u = c                                     # a tag's leader meets its text at the text's middle
+        text = (near, u)
+        if key in risers:
+            start = end
+        elif span is None:
+            lo_, hi_, _s = level[key]
+            a_, b_ = (hi_, lo_) if side == 'right' else (lo_, hi_)     # from the end nearer the texts inward
+            f = legs.get(key, 0.0)
+            start = (a_[0] + (b_[0] - a_[0]) * f, a_[1] + (b_[1] - a_[1]) * f)
+        else:
+            start = (end[0], min(max(u, span[0]), span[1]))
+        path = [start, text] if abs(start[1] - u) < 1e-6 else [start, (start[0], u), text]
+        far = (near + sign * n, u)
+        bx = (min(near, far[0]), c - h / 2.0, max(near, far[0]), c + h / 2.0)
+        res[key] = {'centre': (near + sign * n / 2.0, c), 'path': path, 'box': bx, 'side': side}
+    return res
+
+
+def _lay_side(ctx, side, rows, desired, legs=None):
+    """One side's texts in the order of rows, with their lines."""
+    items, box, gap, outside = ctx['items'], ctx['box'], ctx['gap'], ctx['outside']
+    placed, lift, risers = ctx['placed'], ctx['lift'], ctx['risers']
+    # one side's texts in the order of rows, their lines from the indicator lines or bars
+    keys = [r[0] for r in rows]
+    heights = [items[k]['height'] for k in keys]
+    at = pack(desired, heights, gap)
+    reach = max(items[k]['length'] for k in keys)
+    lo_band = min(c - h / 2.0 for c, h in zip(at, heights))
+    hi_band = max(c + h / 2.0 for c, h in zip(at, heights))
+    start = outside
+    for _ in range(12):
+        x0 = box[2] + start if side == 'right' else box[0] - start - reach
+        hits = [q for q in placed if overlap((x0, lo_band, x0 + reach, hi_band), q, gap)]
+        if not hits:
+            break
+        start = (max(q[2] for q in hits) - box[2] if side == 'right' else box[0] - min(q[0] for q in hits)) + gap
+    sign = 1.0 if side == 'right' else -1.0
+    res = {}
+    near = box[2] + start if side == 'right' else box[0] - start
+    edge = box[2] if side == 'right' else box[0]
+    # lines packed off their own height jog square in the gap beside the member, each at its own distance, in
+    # the order that keeps them from crossing: of those going up the highest jogs nearest the member, of
+    # those going down the lowest (2026-10-18: jogs sharing one upright read as one line)
+    if ctx['native']:
+        return _lay_side_native(ctx, side, rows, at, near, sign, legs or {})
+    jog_at = _jog_positions(ctx, rows, at, start, edge, sign)
+    for (key, end, span, _w), c in zip(rows, at):
+        n, h = items[key]['length'], items[key]['height']
+        u = c - h / 2.0 - lift                    # the underline's height
+        far = (near + sign * n, u)
+        if key in risers:
+            path = [end, (end[0], u), far]
+        elif span is None:
+            if abs(u - end[1]) < 1e-6:
+                path = [end, far]
+            else:                                 # packed off its line: a square jog in the gap beside the member
+                jog = jog_at.get(key, near - sign * min(outside, start) / 2.0)
+                path = [end, (jog, end[1]), (jog, u), far]
+        else:
+            foot = (end[0], min(max(u, span[0]), span[1]))
+            if abs(foot[1] - u) < 1e-6:
+                path = [foot, far]
+            else:
+                jog = jog_at.get(key, near - sign * min(outside, start) / 2.0)
+                path = [foot, (jog, foot[1]), (jog, u), far]
+        centre = (near + sign * n / 2.0, c)
+        bx = (min(near, far[0]), c - h / 2.0, max(near, far[0]), c + h / 2.0)
+        res[key] = {'centre': centre, 'path': path, 'box': bx, 'side': side}
+    return res
+
+
+def _layout_cost(ctx, rows, laid):
+    """(leader crossings, crossings plus blocker hits, run along no bar) of one side's layout."""
+    native = ctx['native']
+    # first no two lines crossing, then the least run along no bar: an upright bar's leader carried past
+    # its end to a row far off (S1, 2026-10-18)
+    over = 0.0
+    for r in rows:
+        if r[2] is not None:
+            y = laid[r[0]]['path'][-1][1] if native else laid[r[0]]['path'][0][1]
+            over += max(0.0, r[2][0] - y, y - r[2][1])
+    hits = blocker_hits([r_['path'] for r_ in laid.values()], ctx['boxed_blockers'])
+    n = path_crossings(laid)       # two leaders crossing read worse than a leader over a dimension
+    return (n, n + hits, round(over, 3))
+
+
+def _search_side(ctx, side, desired, rows, legs, cost_rows):
+    """Local search of one side's row order and leader starts; cost_rows is the order the cost sums over."""
+    native, risers = ctx['native'], ctx['risers']
+    # moves while they leave fewer crossings: where each level leader leaves its line, then rows swapped
+    # or taken out and put back elsewhere
+    best = _lay_side(ctx, side, rows, desired, legs)
+    best_c = _layout_cost(ctx, cost_rows, best)
+    for _ in range(len(rows) * len(rows)):
+        if best_c == (0, 0, 0.0):
+            break
+        better = False
+        if native:
+            for key in [r[0] for r in rows if r[2] is None and r[0] not in risers]:
+                for f in LEG_AT:
+                    trial_legs = dict(legs)
+                    trial_legs[key] = f
+                    laid = _lay_side(ctx, side, rows, desired, trial_legs)
+                    c = _layout_cost(ctx, cost_rows, laid)
+                    if c < best_c:
+                        legs, best, best_c, better = trial_legs, laid, c, True
+        for i in range(len(rows)):
+            for j in range(len(rows)):
+                if i == j:
+                    continue
+                trial = list(rows)
+                if i < j:
+                    trial[i], trial[j] = trial[j], trial[i]
+                else:
+                    trial.insert(j, trial.pop(i))
+                laid = _lay_side(ctx, side, trial, desired, legs)
+                c = _layout_cost(ctx, cost_rows, laid)
+                if c < best_c:
+                    rows, best, best_c, better = trial, laid, c, True
+        if not better:
+            break
+    return rows, legs, best, best_c
+
+
+def _shake_search(ctx, side, desired, rows, legs, best, best_c):
+    """Seeded shaken restarts of a side's search, keeping what crosses less."""
+    # still crossing: the moves above stop where no single one helps (S1, 2026-10-24) - shake a few rows
+    # and search again, keeping what crosses less; seeded, so a drawing comes out the same every run
+    import random
+    rng = random.Random(len(rows))
+    for _restart in range(RESTARTS):
+        trial = list(rows)
+        for _k in range(3):
+            i, j = rng.randrange(len(trial)), rng.randrange(len(trial))
+            trial[i], trial[j] = trial[j], trial[i]
+        t_rows, t_legs, t_best, t_c = _search_side(ctx, side, desired, trial, dict(legs), rows)
+        if t_c < best_c:
+            rows, legs, best, best_c = t_rows, t_legs, t_best, t_c
+        if not best_c[0]:
+            break
+    return rows, legs, best, best_c
+
+
 def _align_rows_once(items, box, gap, outside, placed=(), lift=0.0, obstacles=(), neighbours=(), native=False,
                      blockers=()):
     """
@@ -223,176 +503,14 @@ def _align_rows_once(items, box, gap, outside, placed=(), lift=0.0, obstacles=()
     indicator lines - 2026-10-24 review: leaders across other zones' indicator lines).
     """
     placed = list(placed)
-    sides = {}
-    level = {}
     lines = dict((k, (it['a'], it['b'])) for k, it in items.items())
     boxed_blockers = _boxed([(None, tuple(tuple(p) for p in b)) for b in blockers])
-
-    def crossings(key, start, side):
-        # the other items' indicator lines a level run from start out to the member's side would cross
-        run = (start, (box[0] if side == 'left' else box[2], start[1]))
-        return sum(1 for k, seg in lines.items() if k != key and _crosses(run, seg))
-
-    # twice a column's width: section heads and grids push a column out before it stands (S1, Revit 2026)
-    reach = 2.0 * (outside + max([it['length'] for it in items.values()] or [0.0]))
-    blocked = {'left': any(overlap((box[0] - reach, box[1], box[0], box[3]), q) for q in neighbours),
-               'right': any(overlap((box[2], box[1], box[2] + reach, box[3]), q) for q in neighbours)}
-
-    def pick(key, it, left, right, nearer):
-        # the side whose column is clear of the other members drawn (2026-10-18, Revit 2026: S3's calling-ups
-        # stood on the next slab), then whose line crosses fewer of the others' (W10), the nearer one when even
-        if it.get('side'):
-            return it['side']
-        if blocked['left'] != blocked['right']:
-            return 'right' if blocked['left'] else 'left'
-        cl, cr = crossings(key, left, 'left'), crossings(key, right, 'right')
-        if cl == cr:
-            return nearer
-        return 'left' if cl < cr else 'right'
-
-    def is_level(it):
-        # a bar seen as little more than a point (a diagonal marked where it is) is called up as a level one: an
-        # upright line from it ran metres along no bar (S1, 2026-10-18)
-        a, b = it['a'], it['b']
-        short = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 < 2.0 * it['height']
-        return short or abs(b[0] - a[0]) >= abs(b[1] - a[1])
-
-    for key, it in items.items():
-        a, b = it['a'], it['b']
-        if is_level(it):
-            lo, hi = (a, b) if a[0] <= b[0] else (b, a)
-            level[key] = (lo, hi, pick(key, it, lo, hi, 'right' if box[2] - hi[0] <= lo[0] - box[0] else 'left'))
-    risers = {}
-    for key, (lo, hi, side) in level.items():
-        # zones end to end on one row: the inner one's line would run out over the outer one's, so it rises square
-        # from its own middle to a height of its own (2026-10-18: two such lines read as one closed box)
-        y, h = lo[1], items[key]['height']
-        if hi[0] - lo[0] < 2.0 * h:
-            continue                         # a bar marked at a point jogs beside the member, it does not rise
-        for other, (olo, ohi, oside) in level.items():
-            if other == key or oside != side or abs(olo[1] - y) > h / 2.0:
-                continue
-            if (side == 'left' and ohi[0] <= lo[0] + TOUCH) or (side == 'right' and olo[0] >= hi[0] - TOUCH):
-                risers[key] = _riser(lo, hi, side, h, gap, box, obstacles)
-                break
-    for key, it in items.items():
-        a, b = it['a'], it['b']
-        if key in level:
-            lo, hi, side = level[key]
-            end = hi if side == 'right' else lo
-            span, under = None, end[1]
-            if key in risers:
-                end, under = risers[key]
-        else:
-            lo, hi = (a, b) if a[1] <= b[1] else (b, a)
-            x = (a[0] + b[0]) / 2.0
-            span = (lo[1], hi[1])
-            under = min(max(it.get('at', (lo[1] + hi[1]) / 2.0), lo[1]), hi[1])
-            side = pick(key, it, (x, under), (x, under), 'right' if box[2] - x <= x - box[0] else 'left')
-            end = (x, under)
-        sides.setdefault(side, []).append((key, end, span, under + it['height'] / 2.0 + lift))
-
-    def lay(side, rows, desired, legs=None):
-        # one side's texts in the order of rows, their lines from the indicator lines or bars
-        keys = [r[0] for r in rows]
-        heights = [items[k]['height'] for k in keys]
-        at = pack(desired, heights, gap)
-        reach = max(items[k]['length'] for k in keys)
-        lo_band = min(c - h / 2.0 for c, h in zip(at, heights))
-        hi_band = max(c + h / 2.0 for c, h in zip(at, heights))
-        start = outside
-        for _ in range(12):
-            x0 = box[2] + start if side == 'right' else box[0] - start - reach
-            hits = [q for q in placed if overlap((x0, lo_band, x0 + reach, hi_band), q, gap)]
-            if not hits:
-                break
-            start = (max(q[2] for q in hits) - box[2] if side == 'right' else box[0] - min(q[0] for q in hits)) + gap
-        sign = 1.0 if side == 'right' else -1.0
-        res = {}
-        near = box[2] + start if side == 'right' else box[0] - start
-        edge = box[2] if side == 'right' else box[0]
-        # lines packed off their own height jog square in the gap beside the member, each at its own distance, in
-        # the order that keeps them from crossing: of those going up the highest jogs nearest the member, of
-        # those going down the lowest (2026-10-18: jogs sharing one upright read as one line)
-        if native:
-            return lay_native(side, rows, at, near, sign, legs or {})
-        lifted = [(r[0], r[1][1], c - items[r[0]]['height'] / 2.0 - lift) for r, c in zip(rows, at)
-                  if r[2] is None and r[0] not in risers]
-        # an upright bar whose row is past its end leaves from that end and jogs in the gap as the others do: run
-        # on along its line it crossed the others' lines where there is no bar (S1, 2026-10-18)
-        for r, c in zip(rows, at):
-            u = c - items[r[0]]['height'] / 2.0 - lift
-            if r[2] is not None and not (r[2][0] - 1e-6 <= u <= r[2][1] + 1e-6):
-                lifted.append((r[0], min(max(u, r[2][0]), r[2][1]), u))
-        ups = sorted([k for k, y, u in lifted if u > y + 1e-6], key=lambda k: -dict((a, y) for a, y, _u in lifted)[k])
-        downs = sorted([k for k, y, u in lifted if u < y - 1e-6], key=lambda k: dict((a, y) for a, y, _u in lifted)[k])
-        ys = dict((a, (y, u)) for a, y, u in lifted)
-        order = jog_order(ups + downs, ys)
-        jog_at = {}
-        prev = 0.0
-        for i, k in enumerate(order):
-            base = (i + 1.0) / (len(order) + 1.0)
-            y0, y1 = sorted(ys[k])
-            # clear of what is drawn in the gap (a section mark's arrow beside a column, 2026-10-18), but always
-            # beyond the jog before it, so the order that keeps the lines from crossing holds (S1, 2026-10-18)
-            room = 1.0 - (len(order) - i) * 0.02
-            fs = [f for f in [base] + [j / 40.0 for j in range(1, 40)] if prev + 0.01 <= f <= room] or [base]
-            best = None
-            for f in sorted(fs, key=lambda q: abs(q - base)):
-                x = edge + sign * start * f
-                over = sum(min(q[3], y1) - max(q[1], y0) for q in placed
-                           if q[0] - gap / 4.0 < x < q[2] + gap / 4.0 and q[1] < y1 and q[3] > y0)
-                if best is None or over < best[0] - 1e-6:
-                    best = (over, x, f)
-                if over <= 0.0:
-                    break
-            jog_at[k] = best[1]
-            prev = best[2]
-        for (key, end, span, _w), c in zip(rows, at):
-            n, h = items[key]['length'], items[key]['height']
-            u = c - h / 2.0 - lift                    # the underline's height
-            far = (near + sign * n, u)
-            if key in risers:
-                path = [end, (end[0], u), far]
-            elif span is None:
-                if abs(u - end[1]) < 1e-6:
-                    path = [end, far]
-                else:                                 # packed off its line: a square jog in the gap beside the member
-                    jog = jog_at.get(key, near - sign * min(outside, start) / 2.0)
-                    path = [end, (jog, end[1]), (jog, u), far]
-            else:
-                foot = (end[0], min(max(u, span[0]), span[1]))
-                if abs(foot[1] - u) < 1e-6:
-                    path = [foot, far]
-                else:
-                    jog = jog_at.get(key, near - sign * min(outside, start) / 2.0)
-                    path = [foot, (jog, foot[1]), (jog, u), far]
-            centre = (near + sign * n / 2.0, c)
-            bx = (min(near, far[0]), c - h / 2.0, max(near, far[0]), c + h / 2.0)
-            res[key] = {'centre': centre, 'path': path, 'box': bx, 'side': side}
-        return res
-
-    def lay_native(side, rows, at, near, sign, legs):
-        res = {}
-        for (key, end, span, _w), c in zip(rows, at):
-            n, h = items[key]['length'], items[key]['height']
-            u = c                                     # a tag's leader meets its text at the text's middle
-            text = (near, u)
-            if key in risers:
-                start = end
-            elif span is None:
-                lo_, hi_, _s = level[key]
-                a_, b_ = (hi_, lo_) if side == 'right' else (lo_, hi_)     # from the end nearer the texts inward
-                f = legs.get(key, 0.0)
-                start = (a_[0] + (b_[0] - a_[0]) * f, a_[1] + (b_[1] - a_[1]) * f)
-            else:
-                start = (end[0], min(max(u, span[0]), span[1]))
-            path = [start, text] if abs(start[1] - u) < 1e-6 else [start, (start[0], u), text]
-            far = (near + sign * n, u)
-            bx = (min(near, far[0]), c - h / 2.0, max(near, far[0]), c + h / 2.0)
-            res[key] = {'centre': (near + sign * n / 2.0, c), 'path': path, 'box': bx, 'side': side}
-        return res
-
+    blocked = _blocked_sides(items, box, outside, neighbours)
+    level = _level_lines(items, box, blocked, lines)
+    risers = _find_risers(items, level, gap, box, obstacles)
+    sides = _side_rows(items, box, lift, blocked, lines, level, risers)
+    ctx = {'items': items, 'box': box, 'gap': gap, 'outside': outside, 'placed': placed, 'lift': lift,
+           'native': native, 'risers': risers, 'level': level, 'boxed_blockers': boxed_blockers}
     out = {}
     for side, rows in sides.items():
         rows.sort(key=lambda r: r[3])
@@ -401,70 +519,9 @@ def _align_rows_once(items, box, gap, outside, placed=(), lift=0.0, obstacles=()
         # 2026-10-18), so rows swap while that leaves fewer lines crossing
         desired = [r[3] + 1e-9 * i for i, r in enumerate(rows)]
         legs = {}
-
-        def cost(laid):
-            # first no two lines crossing, then the least run along no bar: an upright bar's leader carried past
-            # its end to a row far off (S1, 2026-10-18)
-            over = 0.0
-            for r in rows:
-                if r[2] is not None:
-                    y = laid[r[0]]['path'][-1][1] if native else laid[r[0]]['path'][0][1]
-                    over += max(0.0, r[2][0] - y, y - r[2][1])
-            hits = blocker_hits([r_['path'] for r_ in laid.values()], boxed_blockers)
-            n = path_crossings(laid)       # two leaders crossing read worse than a leader over a dimension
-            return (n, n + hits, round(over, 3))
-
-        def search(rows, legs):
-            # moves while they leave fewer crossings: where each level leader leaves its line, then rows swapped
-            # or taken out and put back elsewhere
-            best = lay(side, rows, desired, legs)
-            best_c = cost(best)
-            for _ in range(len(rows) * len(rows)):
-                if best_c == (0, 0, 0.0):
-                    break
-                better = False
-                if native:
-                    for key in [r[0] for r in rows if r[2] is None and r[0] not in risers]:
-                        for f in LEG_AT:
-                            trial_legs = dict(legs)
-                            trial_legs[key] = f
-                            laid = lay(side, rows, desired, trial_legs)
-                            c = cost(laid)
-                            if c < best_c:
-                                legs, best, best_c, better = trial_legs, laid, c, True
-                for i in range(len(rows)):
-                    for j in range(len(rows)):
-                        if i == j:
-                            continue
-                        trial = list(rows)
-                        if i < j:
-                            trial[i], trial[j] = trial[j], trial[i]
-                        else:
-                            trial.insert(j, trial.pop(i))
-                        laid = lay(side, trial, desired, legs)
-                        c = cost(laid)
-                        if c < best_c:
-                            rows, best, best_c, better = trial, laid, c, True
-                if not better:
-                    break
-            return rows, legs, best, best_c
-
-        rows, legs, best, best_c = search(rows, legs)
+        rows, legs, best, best_c = _search_side(ctx, side, desired, rows, legs, rows)
         if native and best_c[0] and len(rows) > 3:
-            # still crossing: the moves above stop where no single one helps (S1, 2026-10-24) - shake a few rows
-            # and search again, keeping what crosses less; seeded, so a drawing comes out the same every run
-            import random
-            rng = random.Random(len(rows))
-            for _restart in range(RESTARTS):
-                trial = list(rows)
-                for _k in range(3):
-                    i, j = rng.randrange(len(trial)), rng.randrange(len(trial))
-                    trial[i], trial[j] = trial[j], trial[i]
-                t_rows, t_legs, t_best, t_c = search(trial, dict(legs))
-                if t_c < best_c:
-                    rows, legs, best, best_c = t_rows, t_legs, t_best, t_c
-                if not best_c[0]:
-                    break
+            rows, legs, best, best_c = _shake_search(ctx, side, desired, rows, legs, best, best_c)
         for key in [r[0] for r in rows]:
             placed.append(best[key]['box'])
             out[key] = best[key]
