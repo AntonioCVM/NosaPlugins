@@ -1887,6 +1887,60 @@ def build_perimeter_closure_ubars_topology(doc, host,
         y_leg_mm, y_anchor_spacing_mm, b2_z_ft, t2_z_ft, mat_rows=rows)
 
 
+def _build_footing_top_mat(doc, host, cover_mgr, z_min_mm, z_max_mm, bottom_cover_mm,
+                           top_cover_mm, top_dia_x_mm, top_dia_y_mm, top_spacing_mm, top_hooks,
+                           include_side_rebar, side_diameter_mm, max_stock_length_mm):
+    """Validate the top-mat inputs and build the footing's top mat."""
+    if None in (top_cover_mm, top_dia_x_mm, top_dia_y_mm, top_spacing_mm):
+        raise ValueError(u'include_top_mat requires top_cover_mm, top_dia_x_mm, '
+                          u'top_dia_y_mm and top_spacing_mm to all be given.')
+    top_face = get_footing_top_face(cover_mgr)
+    if top_face is None:
+        raise ValueError(u'Include Top Mat was requested but no clearly '
+                          u'upward-facing top face was found on this footing.')
+
+    top_target_z_mm = None
+    if top_hooks:
+        top_target_z_mm = z_min_mm + bottom_cover_mm
+        if top_target_z_mm >= z_max_mm - top_cover_mm:
+            raise ValueError(u'No usable internal height for the top mat\'s '
+                              u'full-depth U-bar legs — covers exceed this '
+                              u'footing\'s thickness.')
+
+    return build_mat_bars_topology(
+        doc, host, is_top=True, cover_mm=top_cover_mm,
+        dia_x_mm=top_dia_x_mm, dia_y_mm=top_dia_y_mm,
+        spacing_x_mm=top_spacing_mm, spacing_y_mm=top_spacing_mm,
+        max_stock_length_mm=max_stock_length_mm,
+        target_z_mm=top_target_z_mm,
+        leg_direction=DB.XYZ.BasisZ.Multiply(-1.0) if top_hooks else None,
+        side_inset_mm=(top_cover_mm + side_diameter_mm) if include_side_rebar and side_diameter_mm else None)
+
+
+def _build_footing_closure_ubars(doc, host, include_top_mat,
+                                 bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+                                 bottom_spacing_mm, top_cover_mm, top_dia_x_mm, top_dia_y_mm,
+                                 x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
+                                 y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm, std):
+    """Validate the closure U-bar inputs and build the perimeter closure U-bars."""
+    if not include_top_mat:
+        raise ValueError(u'Perimeter Closure U-Bars require Include Top '
+                          u'Reinforcement Mat to also be checked — the closure '
+                          u'bars anchor between the bottom and top mats.')
+    if None in (x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
+                y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm):
+        raise ValueError(u'include_perimeter_closure_ubars requires '
+                          u'x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm, '
+                          u'y_anchor_ubar_dia_mm and y_anchor_ubar_spacing_mm '
+                          u'to all be given.')
+    return build_perimeter_closure_ubars_topology(
+        doc, host, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+        top_cover_mm, top_dia_x_mm, top_dia_y_mm,
+        x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
+        y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm, std=std,
+        bottom_spacing_mm=bottom_spacing_mm)
+
+
 def build_footing_reinforcement(doc, host,
                                  bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
                                  bottom_spacing_mm, bottom_hooks=False,
@@ -2061,30 +2115,10 @@ def build_footing_reinforcement(doc, host,
               'perimeter_closure_ubars': None}
 
     if include_top_mat:
-        if None in (top_cover_mm, top_dia_x_mm, top_dia_y_mm, top_spacing_mm):
-            raise ValueError(u'include_top_mat requires top_cover_mm, top_dia_x_mm, '
-                              u'top_dia_y_mm and top_spacing_mm to all be given.')
-        top_face = get_footing_top_face(cover_mgr)
-        if top_face is None:
-            raise ValueError(u'Include Top Mat was requested but no clearly '
-                              u'upward-facing top face was found on this footing.')
-
-        top_target_z_mm = None
-        if top_hooks:
-            top_target_z_mm = z_min_mm + bottom_cover_mm
-            if top_target_z_mm >= z_max_mm - top_cover_mm:
-                raise ValueError(u'No usable internal height for the top mat\'s '
-                                  u'full-depth U-bar legs — covers exceed this '
-                                  u'footing\'s thickness.')
-
-        top_mat = build_mat_bars_topology(
-            doc, host, is_top=True, cover_mm=top_cover_mm,
-            dia_x_mm=top_dia_x_mm, dia_y_mm=top_dia_y_mm,
-            spacing_x_mm=top_spacing_mm, spacing_y_mm=top_spacing_mm,
-            max_stock_length_mm=max_stock_length_mm,
-            target_z_mm=top_target_z_mm,
-            leg_direction=DB.XYZ.BasisZ.Multiply(-1.0) if top_hooks else None,
-            side_inset_mm=(top_cover_mm + side_diameter_mm) if include_side_rebar and side_diameter_mm else None)
+        top_mat = _build_footing_top_mat(
+            doc, host, cover_mgr, z_min_mm, z_max_mm, bottom_cover_mm,
+            top_cover_mm, top_dia_x_mm, top_dia_y_mm, top_spacing_mm, top_hooks,
+            include_side_rebar, side_diameter_mm, max_stock_length_mm)
         result['top_mat'] = top_mat
 
     if include_dowels:
@@ -2110,21 +2144,10 @@ def build_footing_reinforcement(doc, host,
             bottom_clear_mm=bottom_clear, top_clear_mm=top_clear)
 
     if include_perimeter_closure_ubars:
-        if not include_top_mat:
-            raise ValueError(u'Perimeter Closure U-Bars require Include Top '
-                              u'Reinforcement Mat to also be checked — the closure '
-                              u'bars anchor between the bottom and top mats.')
-        if None in (x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
-                    y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm):
-            raise ValueError(u'include_perimeter_closure_ubars requires '
-                              u'x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm, '
-                              u'y_anchor_ubar_dia_mm and y_anchor_ubar_spacing_mm '
-                              u'to all be given.')
-        result['perimeter_closure_ubars'] = build_perimeter_closure_ubars_topology(
-            doc, host, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
-            top_cover_mm, top_dia_x_mm, top_dia_y_mm,
+        result['perimeter_closure_ubars'] = _build_footing_closure_ubars(
+            doc, host, include_top_mat, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+            bottom_spacing_mm, top_cover_mm, top_dia_x_mm, top_dia_y_mm,
             x_anchor_ubar_dia_mm, x_anchor_ubar_spacing_mm,
-            y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm, std=std,
-            bottom_spacing_mm=bottom_spacing_mm)
+            y_anchor_ubar_dia_mm, y_anchor_ubar_spacing_mm, std)
 
     return result
