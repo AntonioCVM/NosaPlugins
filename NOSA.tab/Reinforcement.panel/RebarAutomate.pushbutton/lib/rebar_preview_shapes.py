@@ -49,6 +49,15 @@ def _foot_mm(dia):
     return max(MIN_STARTER_FOOT_MM, 12.0 * dia)
 
 
+def _plain_copy(value):
+    """Copy nested dicts and lists; every other value (Revit objects included) is shared."""
+    if isinstance(value, dict):
+        return dict((k, _plain_copy(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return [_plain_copy(v) for v in value]
+    return value
+
+
 def mat_section_shapes(width_mm, thickness_mm, cover_mm, dia_x, dia_y, spacing_mm,
                        include_top=False, top_cover_mm=None, top_dia_x=None, top_dia_y=None,
                        top_spacing_mm=None, ubars=False, ubar_dia=None, is_floor=False,
@@ -340,9 +349,8 @@ def stair_section_shapes(run, cover, main_dia, main_spacing, top_dia, top_spacin
                          dist_spacing, anchorage, slab_anchor=True, ubar_dia=None, starter_dia=None,
                          starter_mode='cast', starter_lap=600.0, support_depth=500.0, a_mm=None):
     """Longitudinal section of one flight (stair_rebar geometry): bars in plane, distribution end-on."""
-    import copy
     import stair_rebar
-    run = copy.deepcopy(run)
+    run = _plain_copy(run)
     shapes = [{'kind': 'outline', 'points': stair_rebar.section_profile(run)}]
     if ubar_dia and run['upper']['kind'] == 'landing':
         run['upper']['u_dia'] = ubar_dia
