@@ -3,7 +3,6 @@
 Logic for Sheet/Scope Box visibility.
 """
 from Autodesk.Revit import DB
-from pyrevit import revit
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 from nosa_utils.dynamic_params import ensure_dynamic_bound

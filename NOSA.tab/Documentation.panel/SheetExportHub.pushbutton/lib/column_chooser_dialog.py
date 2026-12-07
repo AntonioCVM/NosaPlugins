@@ -6,8 +6,6 @@ overwritten or deleted; "Save as new..." forks the current checklist into an
 editable custom preset.
 """
 import os
-import System
-from System.Windows import MessageBox
 from System.Collections.ObjectModel import ObservableCollection
 from nosa_utils.base_window import NOSAWindow
 
@@ -71,18 +69,20 @@ class ColumnChooserDialog(NOSAWindow):
         name = self._current_preset_name()
         if not name or column_presets.ColumnPresetManager.is_builtin(name):
             return
+        from pyrevit import forms
         checked = [i.Name for i in self._items if i.IsChecked]
         if not checked:
-            MessageBox.Show("Select at least one column.")
+            forms.alert(u"Select at least one column.")
             return
         column_presets.ColumnPresetManager.save_preset(name, checked)
         self.result_preset_name = name
-        MessageBox.Show("Preset '{}' updated.".format(name))
+        forms.alert(u"Preset '{}' updated.".format(name), warn_icon=False)
 
     def SaveAsNew_Click(self, sender, args):
+        from pyrevit import forms
         checked = [i.Name for i in self._items if i.IsChecked]
         if not checked:
-            MessageBox.Show("Select at least one column.")
+            forms.alert(u"Select at least one column.")
             return
         from pyrevit.forms import ask_for_string
         name = ask_for_string(prompt="Enter a name for this new column preset:", title="Save Column Preset")
@@ -90,25 +90,26 @@ class ColumnChooserDialog(NOSAWindow):
             return
         name = name.strip()
         if column_presets.ColumnPresetManager.is_builtin(name):
-            MessageBox.Show("'{}' is a built-in preset name; choose another.".format(name))
+            forms.alert(u"'{}' is a built-in preset name; choose another.".format(name))
             return
         ok = column_presets.ColumnPresetManager.save_preset(name, checked)
         if ok:
             self.result_preset_name = name
             self._load_presets_combo(name)
-            MessageBox.Show("Saved preset '{}'.".format(name))
+            forms.alert(u"Saved preset '{}'.".format(name), warn_icon=False)
         else:
-            MessageBox.Show("Failed to save preset.")
+            forms.alert(u"Failed to save preset.")
 
     def Delete_Click(self, sender, args):
         name = self._current_preset_name()
         if not name or column_presets.ColumnPresetManager.is_builtin(name):
             return
-        res = MessageBox.Show(
-            "Delete column preset '{}'?".format(name), "Confirm Delete",
-            System.Windows.MessageBoxButton.YesNo
+        from pyrevit import forms
+        res = forms.alert(
+            u"Delete column preset '{}'?".format(name), title=u"Confirm Delete",
+            yes=True, no=True
         )
-        if str(res) == "Yes":
+        if res:
             column_presets.ColumnPresetManager.delete_preset(name)
             self.result_preset_name = column_presets.DEFAULT_PRESET_NAME
             self._load_presets_combo(self.result_preset_name)

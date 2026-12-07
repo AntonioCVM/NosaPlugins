@@ -1,6 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
 from Autodesk.Revit import DB
-from pyrevit import revit
 import math
 
 from nosa_utils import unit_conversion as _uc10

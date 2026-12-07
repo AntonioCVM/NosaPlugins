@@ -27,7 +27,7 @@ _CATEGORIES = [
     (u'Mechanical Equipment', 'OST_MechanicalEquipment'),
     (u'Electrical Fixtures','OST_ElectricalFixtures'),
     (u'Plumbing Fixtures', 'OST_PlumbingFixtures'),
-    (u'Pipe Types',        'OST_PipeRun'),
+    (u'Pipe Types',        'OST_PipeCurves'),
     (u'Duct Types',        'OST_DuctCurves'),
 ]
 

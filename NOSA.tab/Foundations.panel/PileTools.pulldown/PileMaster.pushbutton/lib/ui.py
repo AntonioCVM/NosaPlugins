@@ -5,7 +5,7 @@ import sys
 import os
 import System
 from System.Collections.ObjectModel import ObservableCollection
-from nosa_utils.telemetry import log_swallowed
+from nosa_utils.telemetry import log_swallowed, log_info
 _LOG = u'pilemaster'
 
 _ext_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
@@ -449,14 +449,10 @@ class PileMasterWindow(NOSAWindow):
             if item.Key not in ["NO_ELEMENTS", "NO_TYPES", "INFO"]:
                 config_map[item.Key] = (item.Prefix, item.Suffix)
         
-        # DEBUG: Print to pyRevit console
-        from pyrevit import script
-        output = script.get_output()
-        output.print_md("## DEBUG: Configuration Map from UI")
-        output.print_md("Number of items in config_map: **{}**".format(len(config_map)))
-        for k, v in config_map.items():
-            output.print_md("- Family: `{}` -> Prefix: `{}`, Suffix: `{}`".format(k, v[0], v[1]))
-            
+        log_info(_LOG, u'run_numbering config_map ({} items): {}'.format(
+            len(config_map),
+            u'; '.join(u'{} -> {} / {}'.format(k, v[0], v[1]) for k, v in config_map.items())))
+
         if not elements:
             forms.alert("No Structural Foundations found in the selected scope.\n\nCheck 'Selection Scope' (Active View vs Project).", title="Empty Selection")
             return

@@ -117,7 +117,7 @@ def rename_views(doc, renames):
     Returns (ok, failed).
     """
     ok = failed = 0
-    with nosa_tx.guard(DB.Transaction(doc, "NOSA — Rename Views")) as t:
+    with nosa_tx.guard(DB.Transaction(doc, u"NOSA — Rename Views")) as t:
         t.Start()
         for eid, new_name in renames:
             try:
@@ -140,7 +140,7 @@ def apply_view_template(doc, view_ids, template_id):
     Returns (ok, failed).
     """
     ok = failed = 0
-    with nosa_tx.guard(DB.Transaction(doc, "NOSA — Apply View Template")) as t:
+    with nosa_tx.guard(DB.Transaction(doc, u"NOSA — Apply View Template")) as t:
         t.Start()
         for eid in view_ids:
             try:

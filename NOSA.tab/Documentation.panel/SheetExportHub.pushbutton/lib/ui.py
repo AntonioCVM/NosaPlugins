@@ -11,7 +11,6 @@ except Exception:  # nosa-lint: disable=NOSA006 - assemblies usually already ref
 import os
 import re
 import System
-from System.Windows import MessageBox
 from System.Windows.Controls import DataGridTextColumn, DataGridLength
 from System.Windows.Data import Binding
 from System.Windows.Media import Brushes, Color, SolidColorBrush
@@ -445,7 +444,7 @@ class SheetExportHubWindow(NOSAWindow):
         range_text = range_text.strip()
         parts = range_text.split("-")
         if len(parts) != 2:
-            MessageBox.Show("Invalid range format. Use START-END.")
+            forms.alert(u"Invalid range format. Use START-END.")
             return
         start_raw, end_raw = parts[0].strip(), parts[1].strip()
 
@@ -463,7 +462,7 @@ class SheetExportHubWindow(NOSAWindow):
             n1 = self._extract_first_number(start_raw)
             n2 = self._extract_first_number(end_raw)
             if n1 is None or n2 is None:
-                MessageBox.Show("Could not parse numeric range.")
+                forms.alert(u"Could not parse numeric range.")
                 return
             low, high = sorted((n1, n2))
 
@@ -487,7 +486,7 @@ class SheetExportHubWindow(NOSAWindow):
 
         self.UpdateStatus()
         self.SaveLastConfig()
-        MessageBox.Show("Checked {} items in range.".format(matched))
+        forms.alert(u"Checked {} items in range.".format(matched), warn_icon=False)
 
     def CheckHighlighted_Click(self, sender, args):
         """Check the export checkbox for every row currently row-selected
@@ -495,7 +494,7 @@ class SheetExportHubWindow(NOSAWindow):
         rows with the mouse, then use this to check them all at once."""
         highlighted = list(self.GridSheets.SelectedItems)
         if not highlighted:
-            MessageBox.Show("Highlight one or more rows first (click, or Ctrl/Shift-click for several).")
+            forms.alert(u"Highlight one or more rows first (click, or Ctrl/Shift-click for several).")
             return
         self._suspend_status_update = True
         try:
@@ -561,11 +560,11 @@ class SheetExportHubWindow(NOSAWindow):
     def LoadSet_Click(self, sender, args):
         name = self.ComboSheetSets.SelectedItem
         if not name or str(name) == "":
-            MessageBox.Show("Select a sheet set first.")
+            forms.alert(u"Select a sheet set first.")
             return
         ids = ViewSetManager.load_set(str(name))
         if not ids:
-            MessageBox.Show("Could not load set '{}'. It may be empty or missing.".format(name))
+            forms.alert(u"Could not load set '{}'. It may be empty or missing.".format(name))
             return
         id_values = set(get_id_value(eid) for eid in ids)
         self._suspend_status_update = True
@@ -580,7 +579,7 @@ class SheetExportHubWindow(NOSAWindow):
     def SaveSet_Click(self, sender, args):
         selected_ids = [item.Id for item in self.sheet_items if item.IsChecked]
         if not selected_ids:
-            MessageBox.Show("Select at least one sheet before saving a set.")
+            forms.alert(u"Select at least one sheet before saving a set.")
             return
         from pyrevit.forms import ask_for_string
         name = ask_for_string(prompt="Enter a name for this sheet set:", title="Save Sheet Set")
@@ -589,21 +588,21 @@ class SheetExportHubWindow(NOSAWindow):
         ok = ViewSetManager.save_set(name.strip(), selected_ids)
         if ok:
             self._load_sheet_sets()
-            MessageBox.Show("Saved set '{}' with {} sheets.".format(name, len(selected_ids)))
+            forms.alert(u"Saved set '{}' with {} sheets.".format(name, len(selected_ids)), warn_icon=False)
         else:
-            MessageBox.Show("Failed to save set.")
+            forms.alert(u"Failed to save set.")
 
     def DeleteSet_Click(self, sender, args):
         name = self.ComboSheetSets.SelectedItem
         if not name or str(name) == "":
-            MessageBox.Show("Select a sheet set to delete.")
+            forms.alert(u"Select a sheet set to delete.")
             return
-        res = MessageBox.Show(
-            "Delete sheet set '{}'?".format(name),
-            "Confirm Delete",
-            System.Windows.MessageBoxButton.YesNo
+        res = forms.alert(
+            u"Delete sheet set '{}'?".format(name),
+            title=u"Confirm Delete",
+            yes=True, no=True
         )
-        if str(res) == "Yes":
+        if res:
             ViewSetManager.delete_set(str(name))
             self._load_sheet_sets()
 
@@ -667,12 +666,12 @@ class SheetExportHubWindow(NOSAWindow):
         self._pending_changes.clear()
         self.BtnApplyEdits.IsEnabled = False
         self.GridSheets.Items.Refresh()
-        forms.alert("Applied: {}   /   Failed: {}".format(ok, fail))
+        forms.alert("Applied: {}   /   Failed: {}".format(ok, fail), warn_icon=False)
 
     def EditParameters_Click(self, sender, args):
         checked = [item for item in self.sheet_items if item.IsChecked]
         if not checked:
-            MessageBox.Show("Check one or more sheets/views first.")
+            forms.alert(u"Check one or more sheets/views first.")
             return
         from edit_parameters_dialog import EditParametersDialog
         editable_fields = [n for n in _sp.NOSA_PARAM_ORDER if param_editor.is_editable(n)]
@@ -694,7 +693,7 @@ class SheetExportHubWindow(NOSAWindow):
                         item.HasPending = False
             self.BtnApplyEdits.IsEnabled = len(self._pending_changes) > 0
             self.GridSheets.Items.Refresh()
-            forms.alert("Applied: {}   /   Failed: {}".format(ok, fail))
+            forms.alert("Applied: {}   /   Failed: {}".format(ok, fail), warn_icon=False)
 
     # =========================================================================
     # NAMING
@@ -970,20 +969,20 @@ class SheetExportHubWindow(NOSAWindow):
         )
         if ok:
             self._load_export_presets()
-            MessageBox.Show("Saved preset '{}'.".format(name))
+            forms.alert(u"Saved preset '{}'.".format(name), warn_icon=False)
         else:
-            MessageBox.Show("Failed to save preset.")
+            forms.alert(u"Failed to save preset.")
 
     def DeleteExportPreset_Click(self, sender, args):
         if not self.ComboExportPreset.SelectedItem:
-            MessageBox.Show("Select a preset to delete.")
+            forms.alert(u"Select a preset to delete.")
             return
         name = self.ComboExportPreset.SelectedItem.Name
-        res = MessageBox.Show(
-            "Delete export preset '{}'?".format(name), "Confirm Delete",
-            System.Windows.MessageBoxButton.YesNo
+        res = forms.alert(
+            u"Delete export preset '{}'?".format(name), title=u"Confirm Delete",
+            yes=True, no=True
         )
-        if str(res) == "Yes":
+        if res:
             ExportPresetManager.delete_preset(name)
             self._load_export_presets()
 
@@ -1033,12 +1032,12 @@ class SheetExportHubWindow(NOSAWindow):
     def Export_Click(self, sender, args):
         selected_elements = [item.Element for item in self.sheet_items if item.IsChecked]
         if not selected_elements:
-            MessageBox.Show("Please select sheets/views first.")
+            forms.alert(u"Please select sheets/views first.")
             return
 
         output_folder = self._effective_output_folder()
         if not output_folder:
-            MessageBox.Show("Please select a destination folder.")
+            forms.alert(u"Please select a destination folder.")
             return
 
         self.LoadProjectParameters()
@@ -1053,7 +1052,7 @@ class SheetExportHubWindow(NOSAWindow):
             try:
                 os.makedirs(output_folder)
             except Exception as e:
-                MessageBox.Show("Could not create destination folder: {}".format(e))
+                forms.alert(u"Could not create destination folder: {}".format(e))
                 return
 
         from confirm_export_dialog import ConfirmExportDialog
@@ -1070,13 +1069,13 @@ class SheetExportHubWindow(NOSAWindow):
             names = "\n".join(flagged[:10])
             if len(flagged) > 10:
                 names += "\n... and {} more".format(len(flagged) - 10)
-            res = MessageBox.Show(
-                "Warning: {} view(s) have temporary Hide/Isolate or overrides active.\n\n{}\n\n"
-                "These may affect export colours.\n\nContinue anyway?".format(len(flagged), names),
-                "Pre-export Warning",
-                System.Windows.MessageBoxButton.YesNo
+            res = forms.alert(
+                u"Warning: {} view(s) have temporary Hide/Isolate or overrides active.\n\n{}\n\n"
+                u"These may affect export colours.\n\nContinue anyway?".format(len(flagged), names),
+                title=u"Pre-export Warning",
+                yes=True, no=True, warn_icon=True
             )
-            if str(res) != 'Yes':
+            if not res:
                 return
 
         try:
@@ -1132,11 +1131,11 @@ class SheetExportHubWindow(NOSAWindow):
         selected = [item.Element for item in self.sheet_items if item.IsChecked]
         sheets = [e for e in selected if isinstance(e, DB.ViewSheet)]
         if not sheets:
-            MessageBox.Show("Select the sheets to check first.")
+            forms.alert(u"Select the sheets to check first.")
             return
         _s, labels, findings = self._drawing_findings(sheets)
         if not findings:
-            MessageBox.Show("{} sheet(s) checked: no issues found.".format(len(labels)))
+            forms.alert(u"{} sheet(s) checked: no issues found.".format(len(labels)), warn_icon=False)
             return
         from protocol_report_dialog import ProtocolReportDialog
         dlg = ProtocolReportDialog(findings, labels, for_export=False)

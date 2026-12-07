@@ -1,6 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
 from Autodesk.Revit import DB
-from pyrevit import revit
 import sys
 import re
 from collections import defaultdict, OrderedDict

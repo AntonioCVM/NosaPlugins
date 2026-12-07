@@ -273,7 +273,6 @@ class RebarBatch(object):
             extension's "fail warning, not exploding" convention for
             anything UI-facing.
         """
-        from pyrevit import revit
         from Autodesk.Revit.DB import TransactionGroup
 
         doc = self.ctx['doc']
@@ -464,8 +463,6 @@ class RebarBatch(object):
             {'deleted': [DB.ElementId,...], 'protected': [DB.ElementId,...],
              'errors': [unicode,...]}
         """
-        from pyrevit import revit
-
         ids = RebarBatch.select_batch(doc, batch_id)
         protected_ids = []
         to_delete_ids = []

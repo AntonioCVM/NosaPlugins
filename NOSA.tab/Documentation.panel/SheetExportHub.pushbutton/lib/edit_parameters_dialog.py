@@ -41,8 +41,8 @@ class EditParametersDialog(NOSAWindow):
             if v:
                 values[item.Name] = v
         if not values:
-            from System.Windows import MessageBox
-            MessageBox.Show("Fill in at least one field, or Cancel.")
+            from pyrevit import forms
+            forms.alert(u"Fill in at least one field, or Cancel.")
             return
         self.result_values = values
         self.DialogResult = True

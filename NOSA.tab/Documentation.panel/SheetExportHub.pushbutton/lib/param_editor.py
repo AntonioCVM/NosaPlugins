@@ -11,7 +11,6 @@ Sheet Number is deliberately excluded from what this module treats as
 editable — renumbering (F1-F7) is Sheet Hub's job, not this plugin's.
 """
 from Autodesk.Revit import DB
-from pyrevit import revit
 
 from nosa_utils import sheet_protocol as _sp
 from nosa_utils.telemetry import log_swallowed, log_info
