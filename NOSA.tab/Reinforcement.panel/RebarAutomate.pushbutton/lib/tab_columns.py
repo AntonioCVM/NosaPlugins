@@ -521,37 +521,8 @@ class ColumnsMixin(object):
                           u'bars are marked E (SMDSC 4th ed. App. D).'.format(get_id_value(host.Id), made,
                                                                    couplers.JOINT_ABOVE_SLAB_MM))
 
-    def _process_column(self, host, values, wrapper, bar_types, errors, created_rebars):
-        """
-        PHASE 3.2 — vertical bars are now Rebar SETS, one per column
-        face per storey segment (SetLayoutAsFixedNumber — see
-        column_rebar.build_column_reinforcement's own docstring for why
-        this is now a Set, and for the multi-story splitting/cranked-lap
-        behaviour); the rare face reduced to a single bar position
-        (e.g. a V-edge on a small column) stays an individual element,
-        since a Set has nothing to propagate for a count of 1.
-        Links/ties remain Rebar Sets (1 zone, or 3 if
-        densify_at_nodes, now split further wherever they'd otherwise
-        run through a detected floor — Phase 3.4 item 2), the same
-        create_rebar_set mechanism footing_rebar.build_side_rebar_set
-        already proved live for a vertically-propagated closed
-        rectangle. Interior links and crossties, if requested, are Sets
-        too (column_rebar.interior_tie_layout), created after the
-        verticals are pinned to the faces.
-        """
-        # PHASE 3.5.3 item 4 — cover read from THIS host's own native
-        # Rebar Cover ('Exterior' face — a column's cover is uniform
-        # across all 4 side faces in this plugin's model), not a UI
-        # text field.
-        cover_mm = re_engine.get_native_cover_mm(
-            self.doc, host, u'Exterior', self._standard_default_cover_mm(u'column'))
-        try:
-            section = column_rebar.detect_column_geometry(self.doc, host)
-        except Exception:
-            section = None
-        if section and section.get('shape') == 'poly':
-            return self._process_polygon_column(host, values, section, cover_mm, wrapper, bar_types, errors,
-                                                created_rebars)
+    def _review_column_links(self, host, values, cover_mm, errors):
+        """Fit, link pitch and lap bursting checks; returns values with the reviewed link spacings."""
         try:
             # T8.47, SMDSC 4th ed. 5.2/5.3: do the bars fit inside the links at their actual size?
             import fit_checks
@@ -587,11 +558,15 @@ class ColumnsMixin(object):
                 values = dict(values, link_spacing=pitch, dense_spacing=dense)
         except Exception:
             log_swallowed(_LOG, u'column fit check')
+        return values
+
+    def _build_column_curves(self, host, values, cover_mm, bar_types):
+        """Runs column_rebar.build_column_reinforcement with this column's settings."""
         try:
             link_bend_mm = bar_types[values['link_dia']].StirrupTieBendDiameter * 304.8
         except Exception:
             link_bend_mm = None
-        reinforcement = column_rebar.build_column_reinforcement(
+        return column_rebar.build_column_reinforcement(
             self.doc, host,
             cover_mm=cover_mm,
             bar_diameter_mm=values['bar_dia'],
@@ -610,6 +585,8 @@ class ColumnsMixin(object):
             + self._preview_number(self.TxtTopDiaY, 12.0),
             coupler_joint_mm=self._coupler_joint_mm(values))
 
+    def _report_column_warnings(self, host, reinforcement, errors):
+        """Adds the builder's warnings and flags a column that produced no curves at all."""
         mark = host.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
         mark = (mark.AsString() or u'').strip() if mark is not None else u''
         name = u'{} ({})'.format(mark, get_id_value(host.Id)) if mark else u'{}'.format(get_id_value(host.Id))
@@ -636,7 +613,8 @@ class ColumnsMixin(object):
                 u'report this exact column/model to investigate further.'.format(
                     get_id_value(host.Id)))
 
-        bar_type_vert = bar_types.get(values['bar_dia'])
+    def _create_column_verticals(self, host, reinforcement, bar_type_vert, wrapper, errors, created_rebars):
+        """Creates the vertical bar sets and single bars; returns the vertical Rebars created."""
         first_vertical = len(created_rebars)
         if bar_type_vert is not None:
             for vs in reinforcement['vertical_bar_sets']:
@@ -672,27 +650,28 @@ class ColumnsMixin(object):
                     self._stamp_layer(rebar, u'vertical')
                     created_rebars.append(rebar)
 
-        vertical_rebars = created_rebars[first_vertical:]
-        if values.get('couplers') and len(vertical_rebars) > 1:
-            self._couple_columns(host, vertical_rebars, errors)
-        if bar_type_vert is not None:
-            for us in reinforcement.get('top_ubar_sets', []):
-                if us['count'] > 1:
-                    rebar = wrapper.create_rebar_set_fixed_number(
-                        host, us['curves'], bar_type_vert, us['count'], us['array_length_mm'],
-                        normal=us['normal'], transaction_name=u'NOSA — Create Column Top U-Bars')
-                else:
-                    rebar = wrapper.create_from_curves(
-                        host, us['curves'], bar_type_vert, normal=us['normal'],
-                        transaction_name=u'NOSA — Create Column Top U-Bar')
-                if rebar is None:
-                    errors.append(u'Column {}: top U-bars (SMDSC 4th ed. MD C4) — {}'.format(
-                        get_id_value(host.Id), wrapper.last_error))
-                else:
-                    self._stamp_layer(rebar, u'top_ubar')
-                    created_rebars.append(rebar)
+        return created_rebars[first_vertical:]
 
-        bar_type_link = bar_types.get(values['link_dia'])
+    def _create_column_top_ubars(self, host, reinforcement, bar_type_vert, wrapper, errors, created_rebars):
+        """Creates the top U-bars (sets, or single bars for a count of 1)."""
+        for us in reinforcement.get('top_ubar_sets', []):
+            if us['count'] > 1:
+                rebar = wrapper.create_rebar_set_fixed_number(
+                    host, us['curves'], bar_type_vert, us['count'], us['array_length_mm'],
+                    normal=us['normal'], transaction_name=u'NOSA — Create Column Top U-Bars')
+            else:
+                rebar = wrapper.create_from_curves(
+                    host, us['curves'], bar_type_vert, normal=us['normal'],
+                    transaction_name=u'NOSA — Create Column Top U-Bar')
+            if rebar is None:
+                errors.append(u'Column {}: top U-bars (SMDSC 4th ed. MD C4) — {}'.format(
+                    get_id_value(host.Id), wrapper.last_error))
+            else:
+                self._stamp_layer(rebar, u'top_ubar')
+                created_rebars.append(rebar)
+
+    def _create_column_links(self, host, values, reinforcement, bar_type_link, wrapper, errors, created_rebars):
+        """Creates the main link sets (helical, lapped circle or polygon); returns the link Rebars created."""
         link_rebars = []
         if bar_type_link is not None:
             for s in reinforcement['stirrup_sets']:
@@ -725,50 +704,34 @@ class ColumnsMixin(object):
                     if wrapper.last_error:
                         errors.append(u'Column {}: links (set) — {}'.format(
                             get_id_value(host.Id), wrapper.last_error))
+        return link_rebars
 
-        if bar_type_link is not None:
-            self._crank_knuckle_links(host, reinforcement, bar_type_link, wrapper, errors, created_rebars)
-        if values.get('corbels'):
-            self._reinforce_corbels(host, values, cover_mm, reinforcement, bar_type_link, wrapper, errors,
-                                    created_rebars)
-
-        # PHASE F7.18 (2026-09-02, explicit request — "Starter bars con
-        # forma de L en columnas y muros... unidas a la cimentación") —
-        # a representative 4-corner starter cage (n_u=n_v=2, matching
-        # footing_rebar's own Dowels default of 4) reaching down into
-        # whatever foundation is detected below this column, distinct
-        # from values['starter_bars'] above (the column's OWN top, for
-        # future storeys — unrelated direction/purpose).
-        if vertical_rebars and reinforcement.get('bar_inset_mm'):
-            # T2.10b: links re-snap the verticals; pin them back to the design inset.
-            try:
-                with nosa_tx.guard(DB.Transaction(self.doc, u'NOSA — Pin Column Vertical Bars')) as t:
-                    t.Start()
-                    for rebar in link_rebars:     # off the cover of a beam joined through the column
-                        # cover + link diameter: the distance Revit itself keeps on the hooked sides,
-                        # so a column with a beam through it matches its neighbours in the BBS
-                        re_engine.pin_rebar_to_host_faces(self.doc, rebar, host, cover_mm + values['link_dia'],
-                                                         foreign_handles=('Edge',))
+    def _pin_column_verticals(self, host, values, cover_mm, reinforcement, vertical_rebars, link_rebars, errors):
+        """Pins the links and the vertical bars back to the host faces after Revit re-snapped them."""
+        # T2.10b: links re-snap the verticals; pin them back to the design inset.
+        try:
+            with nosa_tx.guard(DB.Transaction(self.doc, u'NOSA — Pin Column Vertical Bars')) as t:
+                t.Start()
+                for rebar in link_rebars:     # off the cover of a beam joined through the column
+                    # cover + link diameter: the distance Revit itself keeps on the hooked sides,
+                    # so a column with a beam through it matches its neighbours in the BBS
+                    re_engine.pin_rebar_to_host_faces(self.doc, rebar, host, cover_mm + values['link_dia'],
+                                                     foreign_handles=('Edge',))
+                if link_rebars:
+                    self.doc.Regenerate()
+                for rebar in vertical_rebars:
+                    re_engine.pin_rebar_to_host_faces(
+                        self.doc, rebar, host, reinforcement['bar_inset_mm'])
                     if link_rebars:
                         self.doc.Regenerate()
-                    for rebar in vertical_rebars:
-                        re_engine.pin_rebar_to_host_faces(
-                            self.doc, rebar, host, reinforcement['bar_inset_mm'])
-                        if link_rebars:
-                            self.doc.Regenerate()
-                    t.Commit()
-            except Exception as e:
-                errors.append(u'Column {}: vertical bars left where Revit snapped them '
-                              u'(could not pin to the faces: {}).'.format(get_id_value(host.Id), e))
+                t.Commit()
+        except Exception as e:
+            errors.append(u'Column {}: vertical bars left where Revit snapped them '
+                          u'(could not pin to the faces: {}).'.format(get_id_value(host.Id), e))
 
-        # Interior links and crossties (column_rebar.interior_tie_layout) are Sets laid out like
-        # the main links, created AFTER the verticals are pinned: pinning re-targets the handles
-        # Revit snapped to other bars, so ties present by then dragged verticals to a wrong face.
-        if bar_type_link is not None:
-            self._create_interior_tie_sets(
-                host, reinforcement.get('interior_stirrup_sets', []), bar_type_link, wrapper, errors,
-                created_rebars, u'Column')
-
+    def _create_column_foundation_starters(self, host, values, cover_mm, vertical_rebars, bar_type_vert, wrapper,
+                                           errors, created_rebars):
+        """Creates the foundation starters and their links, unless the footing already has NOSA dowels."""
         if values.get('foundation_starters') and bar_type_vert is not None and \
                 re_engine.nosa_bars_in_footprint(self.doc, host, (u'dowel', u'foundation_starter')):
             errors.append(u'Column {}: foundation starters skipped — the footing below already '
@@ -800,6 +763,80 @@ class ColumnsMixin(object):
                 wrapper, [{'bars': lines, 'hand': hand, 'foundation': foundation}
                           for foundation, lines in by_foundation.values()],
                 values['bar_dia'], cover_mm, errors, created_rebars, u'Column', host)
+
+    def _process_column(self, host, values, wrapper, bar_types, errors, created_rebars):
+        """
+        PHASE 3.2 — vertical bars are now Rebar SETS, one per column
+        face per storey segment (SetLayoutAsFixedNumber — see
+        column_rebar.build_column_reinforcement's own docstring for why
+        this is now a Set, and for the multi-story splitting/cranked-lap
+        behaviour); the rare face reduced to a single bar position
+        (e.g. a V-edge on a small column) stays an individual element,
+        since a Set has nothing to propagate for a count of 1.
+        Links/ties remain Rebar Sets (1 zone, or 3 if
+        densify_at_nodes, now split further wherever they'd otherwise
+        run through a detected floor — Phase 3.4 item 2), the same
+        create_rebar_set mechanism footing_rebar.build_side_rebar_set
+        already proved live for a vertically-propagated closed
+        rectangle. Interior links and crossties, if requested, are Sets
+        too (column_rebar.interior_tie_layout), created after the
+        verticals are pinned to the faces.
+        """
+        # PHASE 3.5.3 item 4 — cover read from THIS host's own native
+        # Rebar Cover ('Exterior' face — a column's cover is uniform
+        # across all 4 side faces in this plugin's model), not a UI
+        # text field.
+        cover_mm = re_engine.get_native_cover_mm(
+            self.doc, host, u'Exterior', self._standard_default_cover_mm(u'column'))
+        try:
+            section = column_rebar.detect_column_geometry(self.doc, host)
+        except Exception:
+            section = None
+        if section and section.get('shape') == 'poly':
+            return self._process_polygon_column(host, values, section, cover_mm, wrapper, bar_types, errors,
+                                                created_rebars)
+        values = self._review_column_links(host, values, cover_mm, errors)
+        reinforcement = self._build_column_curves(host, values, cover_mm, bar_types)
+        self._report_column_warnings(host, reinforcement, errors)
+
+        bar_type_vert = bar_types.get(values['bar_dia'])
+        vertical_rebars = self._create_column_verticals(
+            host, reinforcement, bar_type_vert, wrapper, errors, created_rebars)
+        if values.get('couplers') and len(vertical_rebars) > 1:
+            self._couple_columns(host, vertical_rebars, errors)
+        if bar_type_vert is not None:
+            self._create_column_top_ubars(host, reinforcement, bar_type_vert, wrapper, errors, created_rebars)
+
+        bar_type_link = bar_types.get(values['link_dia'])
+        link_rebars = self._create_column_links(
+            host, values, reinforcement, bar_type_link, wrapper, errors, created_rebars)
+
+        if bar_type_link is not None:
+            self._crank_knuckle_links(host, reinforcement, bar_type_link, wrapper, errors, created_rebars)
+        if values.get('corbels'):
+            self._reinforce_corbels(host, values, cover_mm, reinforcement, bar_type_link, wrapper, errors,
+                                    created_rebars)
+
+        if vertical_rebars and reinforcement.get('bar_inset_mm'):
+            self._pin_column_verticals(host, values, cover_mm, reinforcement, vertical_rebars, link_rebars, errors)
+
+        # Interior links and crossties (column_rebar.interior_tie_layout) are Sets laid out like
+        # the main links, created AFTER the verticals are pinned: pinning re-targets the handles
+        # Revit snapped to other bars, so ties present by then dragged verticals to a wrong face.
+        if bar_type_link is not None:
+            self._create_interior_tie_sets(
+                host, reinforcement.get('interior_stirrup_sets', []), bar_type_link, wrapper, errors,
+                created_rebars, u'Column')
+
+        # PHASE F7.18 (2026-09-02, explicit request — "Starter bars con
+        # forma de L en columnas y muros... unidas a la cimentación") —
+        # a representative 4-corner starter cage (n_u=n_v=2, matching
+        # footing_rebar's own Dowels default of 4) reaching down into
+        # whatever foundation is detected below this column, distinct
+        # from values['starter_bars'] above (the column's OWN top, for
+        # future storeys — unrelated direction/purpose).
+        self._create_column_foundation_starters(
+            host, values, cover_mm, vertical_rebars, bar_type_vert, wrapper, errors, created_rebars)
 
     def _process_polygon_column(self, host, values, section, cover_mm, wrapper, bar_types, errors, created_rebars):
         """

@@ -894,7 +894,8 @@ class BeamsMixin(object):
                     DB.JoinGeometryUtils.SwitchJoinOrder(self.doc, self.doc.GetElement(jid), host)
             t.Commit()
 
-    def _process_straight_beam(self, host, values, wrapper, bar_types, errors, created_rebars, span=None):
+    def _straight_beam_cover_checks(self, host, values, errors):
+        """Host cover, ground-beam cover note and fit/link checks; returns (cover_mm, values)."""
         cover_mm = re_engine.get_native_cover_mm(
             self.doc, host, u'Other', self._standard_default_cover_mm(u'beam'))
         if is_ground_beam(host):
@@ -936,6 +937,11 @@ class BeamsMixin(object):
                               dense_spacing=min(values.get('dense_spacing') or pitch, pitch))
         except Exception:
             log_swallowed(_LOG, u'beam fit check')
+        return cover_mm, values
+
+    def _straight_beam_lap_anchorage(self, host, values, errors):
+        """Lap and anchorage lengths (mm) for this beam's bars, with fallback notes."""
+        from nosa_utils import standards
         lap_mm = None
         depth_mm = None
         try:
@@ -961,54 +967,10 @@ class BeamsMixin(object):
             log_swallowed(_LOG, u'beam anchorage length')
             errors.append(u'Beam {}: anchorage length could not be computed — 40Ø used.'.format(
                 get_id_value(host.Id)))
+        return lap_mm, anchorage_mm
 
-        import nib_rebar
-        from nosa_utils import nibs
-        half = nib_rebar.half_joint_params(host)
-        half_frame = None
-        bottom_stop = (span or {}).get('bottom_stop_mm', (None, None))
-        bottom_leg = (False, False)
-        if half:
-            # SMDSC 6.9 / EC2 Annex J: full-depth links only past the hanger links at each notch
-            half_frame = nib_rebar.frame(host)
-            stop = -(half[0] + cover_mm - half_frame['axis_offset'])
-            bottom_stop, bottom_leg = (stop, stop), (True, True)
-            hangers_end = (half[0] + cover_mm + values['stirrup_dia'] / 2.0
-                           + (nibs.HANGER_LINKS - 1) * nibs.HANGER_PITCH_MM - half_frame['axis_offset'])
-            values = dict(values, end_offset=max(values['end_offset'], hangers_end + 50.0))
-        curves = beam_rebar.build_beam_rebar_curves(
-            self.doc, host,
-            cover_mm=cover_mm,
-            bar_diameter_mm=values['bar_dia'],
-            n_top_bars=values['n_top'],
-            n_bottom_bars=values['n_bottom'],
-            stirrup_spacing_mm=values['stirrup_spacing'],
-            stirrup_bar_diameter_mm=values['stirrup_dia'],
-            stirrup_start_offset_mm=values['end_offset'],
-            stirrup_end_offset_mm=values['end_offset'],
-            stock_length_mm=values['stock_length'],
-            lap_length_mm=lap_mm,
-            densify_ends=values.get('densify_ends', False),
-            dense_spacing_mm=values.get('dense_spacing'),
-            confine_length_mm=values.get('confine_length'),
-            anchorage_mm=anchorage_mm,
-            include_interior_ties=values.get('interior_ties', False),
-            link_bend_diameter_mm=self._bend_diameter_mm(bar_types.get(values['stirrup_dia'])),
-            continuous_ends=(span or {}).get('continuous_ends', (False, False)),
-            internal_bottom_ext_mm=(span or {}).get('internal_bottom_ext_mm', (0.0, 0.0)),
-            bottom_stop_mm=bottom_stop,
-            bottom_stop_leg=bottom_leg,
-            include_top=span is None,
-            n_support_bars=values.get('n_support', 0),
-            support_bar_diameter_mm=values.get('support_dia'),
-            n_span_bars=values.get('n_span', 0),
-            span_bar_diameter_mm=values.get('span_dia'),
-            top_drop_mm=values['top_drop'] if 'top_drop' in values else self._top_drop([host], cover_mm, values,
-                                                                                         errors))
-
-        for w in curves.get('warnings', []):
-            errors.append(u'Beam {}: {}'.format(get_id_value(host.Id), w))
-
+    def _create_straight_beam_long_bars(self, host, curves, values, bar_types, wrapper, errors, created_rebars):
+        """Top and bottom main bars (grouped sets or legacy chains); returns the bars created."""
         bar_type_long = bar_types.get(values['bar_dia'])
         first_long = len(created_rebars)
         long_normal = curves.get('long_bar_normal') or DB.XYZ.BasisZ
@@ -1100,7 +1062,10 @@ class BeamsMixin(object):
                         self._stamp_layer(rebar, u'bottom')
                         created_rebars.append(rebar)
 
-        long_rebars = created_rebars[first_long:]
+        return created_rebars[first_long:]
+
+    def _create_straight_beam_extra_bars(self, host, curves, values, bar_types, wrapper, errors, created_rebars):
+        """Support, span, spacer and side bars, then the intermediate-support note."""
         support_type = bar_types.get(values.get('support_dia'))
         if support_type is not None:
             for group in curves.get('support_bar_sets') or []:
@@ -1128,8 +1093,8 @@ class BeamsMixin(object):
                           u'tick "Top support bars" for the hogging bars over them.'.format(
                               get_id_value(host.Id), len(curves['spans_mm']) - 1))
 
-
-        bar_type_st = bar_types.get(values['stirrup_dia'])
+    def _create_straight_beam_stirrups(self, host, curves, bar_type_st, wrapper, errors, created_rebars):
+        """Beam links: zone sets, single links or the legacy flat list."""
         stirrup_sets = curves.get('stirrup_sets') or []
         if bar_type_st is not None and stirrup_sets:
             for sset in stirrup_sets:
@@ -1189,6 +1154,64 @@ class BeamsMixin(object):
                 else:
                     self._stamp_layer(rebar, u'stirrup')
                     created_rebars.append(rebar)
+
+    def _process_straight_beam(self, host, values, wrapper, bar_types, errors, created_rebars, span=None):
+        cover_mm, values = self._straight_beam_cover_checks(host, values, errors)
+        lap_mm, anchorage_mm = self._straight_beam_lap_anchorage(host, values, errors)
+
+        import nib_rebar
+        from nosa_utils import nibs
+        half = nib_rebar.half_joint_params(host)
+        half_frame = None
+        bottom_stop = (span or {}).get('bottom_stop_mm', (None, None))
+        bottom_leg = (False, False)
+        if half:
+            # SMDSC 6.9 / EC2 Annex J: full-depth links only past the hanger links at each notch
+            half_frame = nib_rebar.frame(host)
+            stop = -(half[0] + cover_mm - half_frame['axis_offset'])
+            bottom_stop, bottom_leg = (stop, stop), (True, True)
+            hangers_end = (half[0] + cover_mm + values['stirrup_dia'] / 2.0
+                           + (nibs.HANGER_LINKS - 1) * nibs.HANGER_PITCH_MM - half_frame['axis_offset'])
+            values = dict(values, end_offset=max(values['end_offset'], hangers_end + 50.0))
+        curves = beam_rebar.build_beam_rebar_curves(
+            self.doc, host,
+            cover_mm=cover_mm,
+            bar_diameter_mm=values['bar_dia'],
+            n_top_bars=values['n_top'],
+            n_bottom_bars=values['n_bottom'],
+            stirrup_spacing_mm=values['stirrup_spacing'],
+            stirrup_bar_diameter_mm=values['stirrup_dia'],
+            stirrup_start_offset_mm=values['end_offset'],
+            stirrup_end_offset_mm=values['end_offset'],
+            stock_length_mm=values['stock_length'],
+            lap_length_mm=lap_mm,
+            densify_ends=values.get('densify_ends', False),
+            dense_spacing_mm=values.get('dense_spacing'),
+            confine_length_mm=values.get('confine_length'),
+            anchorage_mm=anchorage_mm,
+            include_interior_ties=values.get('interior_ties', False),
+            link_bend_diameter_mm=self._bend_diameter_mm(bar_types.get(values['stirrup_dia'])),
+            continuous_ends=(span or {}).get('continuous_ends', (False, False)),
+            internal_bottom_ext_mm=(span or {}).get('internal_bottom_ext_mm', (0.0, 0.0)),
+            bottom_stop_mm=bottom_stop,
+            bottom_stop_leg=bottom_leg,
+            include_top=span is None,
+            n_support_bars=values.get('n_support', 0),
+            support_bar_diameter_mm=values.get('support_dia'),
+            n_span_bars=values.get('n_span', 0),
+            span_bar_diameter_mm=values.get('span_dia'),
+            top_drop_mm=values['top_drop'] if 'top_drop' in values else self._top_drop([host], cover_mm, values,
+                                                                                         errors))
+
+        for w in curves.get('warnings', []):
+            errors.append(u'Beam {}: {}'.format(get_id_value(host.Id), w))
+
+        long_rebars = self._create_straight_beam_long_bars(host, curves, values, bar_types, wrapper, errors,
+                                                           created_rebars)
+        self._create_straight_beam_extra_bars(host, curves, values, bar_types, wrapper, errors, created_rebars)
+
+        bar_type_st = bar_types.get(values['stirrup_dia'])
+        self._create_straight_beam_stirrups(host, curves, bar_type_st, wrapper, errors, created_rebars)
 
         if long_rebars and curves.get('bar_inset_mm'):
             # T2.10b: stirrups re-snap the longitudinals; pin them back to the design inset.
