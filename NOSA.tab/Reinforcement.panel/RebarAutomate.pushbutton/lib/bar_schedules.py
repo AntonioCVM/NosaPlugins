@@ -487,6 +487,9 @@ def create(doc, capacity=ROWS_PER_A4):
             import rebar_views
             import drawing_registry
             rebar_views.classify_sheet(doc, sheet)      # also a sheet filed before in 4500's (user 2026-10-24)
+            problem = rebar_views.package_problem(sheet, rebar_views.sheet_package(sheet.SheetNumber))
+            if problem is not None:
+                report['errors'].append(problem)
             drawing_registry.stamp_issue_date(sheet, new)
             revision = _text(sheet, u'NOSA_BBS_Revision')
             if not _text(sheet, u'NOSA_BBS_Status'):

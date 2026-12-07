@@ -9,6 +9,7 @@ that rolls back on a Revit error instead of opening a dialog.
 """
 from __future__ import absolute_import, division, print_function, unicode_literals
 import os
+import re
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1326,12 +1327,14 @@ def _new_sheet(doc, titleblock, number, name):
         sheet.SheetNumber = number
         sheet.Name = name
         classify_sheet(doc, sheet)
+        log_package_problem(sheet)
         drawing_registry.stamp_issue_date(sheet, new=False)
         return sheet
     sheet = DB.ViewSheet.Create(doc, titleblock.Id)
     sheet.SheetNumber = number
     sheet.Name = name
     classify_sheet(doc, sheet)
+    log_package_problem(sheet)
     drawing_registry.stamp_issue_date(sheet, new=True)
     return sheet
 
@@ -1340,12 +1343,39 @@ RC_PACKAGE = u"4500's - RC details"
 PACKAGE_PARAM = u'Package'
 # the sheet browser's grouping, taken from the package's own sheet (4500 RC details) so a new sheet sits with it
 PACKAGE_PARAMS = (PACKAGE_PARAM, u'Functional Breakdown', u'Form', u'Spatial Breakdown', u'Discipline')
+_LAST_FOUR_DIGITS = re.compile(r'(?<!\d)(\d{4})(?!.*\d)')
 
 
 def sheet_package(number):
     """The package a RebarAutomate sheet is filed in by its number: 45xx RC details, 55xx RC schedules (the BBS)."""
     from nosa_utils import protocol_rules
-    return protocol_rules.package(number) or RC_PACKAGE
+    name = protocol_rules.package(number)
+    if name is None and number:
+        match = _LAST_FOUR_DIGITS.search(u'{}'.format(number))
+        if match:
+            name = protocol_rules.package(match.group(1))
+    return name or RC_PACKAGE
+
+
+def package_problem(sheet, package):
+    """None when the sheet's Package now reads package, else a message saying why it was not filed."""
+    number = getattr(sheet, 'SheetNumber', u'') or u''
+    p = sheet.LookupParameter(PACKAGE_PARAM)
+    if p is not None and (p.AsString() or u'') == package:
+        return None
+    if p is None or getattr(p, 'IsReadOnly', False):
+        return (u"Sheet {}: no writable 'Package' parameter — not filed in {}. "
+                u"Add the Package sheet parameter to the project.").format(number, package)
+    return u'Sheet {}: Package could not be set to {}.'.format(number, package)
+
+
+def log_package_problem(sheet, package=None):
+    """Log to telemetry a sheet left out of its package; returns the message or None."""
+    message = package_problem(sheet, package or sheet_package(sheet.SheetNumber))
+    if message:
+        from nosa_utils.telemetry import log_info
+        log_info(u'rebarautomate', message)
+    return message
 
 
 def classify_sheet(doc, sheet, package=None):

@@ -608,6 +608,7 @@ def typical_details(doc, keys, titleblock=None, redraw=False, number=None):
                 drawing_registry.stamp_issue_date(sheet, new=True)
                 import rebar_views
                 rebar_views.classify_sheet(doc, sheet)
+                rebar_views.log_package_problem(sheet)
                 pages.append(sheet)
                 doc.Regenerate()
             except Exception:
