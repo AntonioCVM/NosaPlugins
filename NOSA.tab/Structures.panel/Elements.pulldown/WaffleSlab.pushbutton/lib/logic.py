@@ -29,6 +29,8 @@ _geom = load_module('waffleslab_geometry',
 MM_TO_FEET = _uc10.MM_TO_FT
 FEET_TO_MM = _uc10.FT_TO_MM
 _LOOP_TOL_FT = 1.0 * MM_TO_FEET
+_ARC_TOL_FT = 0.5 * MM_TO_FEET
+_TOUCH_EPS_FT = 0.01 * MM_TO_FEET
 
 CONFIG_PATH = os.path.join(_PLUGIN_DIR, 'config.json')
 
@@ -103,28 +105,27 @@ def _curve_samples_xy(curve):
             pts.append((p0.X, p0.Y))
             pts.append((p1.X, p1.Y))
         elif isinstance(curve, DB.Arc):
-            steps = 12
+            radius = curve.Radius
+            angle = curve.Length / radius if radius > 0 else 0.0
+            steps = _geom.arc_steps(radius, angle, _ARC_TOL_FT)
             for k in range(steps + 1):
                 t = float(k) / steps
                 p = curve.Evaluate(t, True)
                 pts.append((p.X, p.Y))
         else:
-            p0 = curve.GetEndPoint(0)
-            p1 = curve.GetEndPoint(1)
-            pts.append((p0.X, p0.Y))
-            pts.append((p1.X, p1.Y))
+            try:
+                for p in curve.Tessellate():
+                    pts.append((p.X, p.Y))
+            except Exception:
+                log_swallowed(_LOG, u'_curve_samples_xy.Tessellate')
+                pts = []
+            if len(pts) < 2:
+                p0 = curve.GetEndPoint(0)
+                p1 = curve.GetEndPoint(1)
+                pts = [(p0.X, p0.Y), (p1.X, p1.Y)]
     except Exception:
         log_swallowed(_LOG, u'_curve_samples_xy')
     return pts
-
-
-def boundary_polygon_xy(boundary_curves):
-    poly = []
-    for c in boundary_curves:
-        poly.extend(_curve_samples_xy(c))
-    if len(poly) < 3:
-        return None
-    return poly
 
 
 def _append_xy(poly, pts, tol):
@@ -170,6 +171,7 @@ def build_boundary_loops(boundary_curves):
         'holes': [h[0] for h in holes],
         'outer_poly': loops[outer_index][1],
         'hole_polys': [h[1] for h in holes],
+        'has_curves': any(not isinstance(c, DB.Line) for c in boundary_curves),
     }
 
 
@@ -637,6 +639,11 @@ class WaffleSlabBuilder:
         hole_polys = loops['hole_polys']
         # void square plus one rib width of clearance to the boundary and openings
         half = void_dim_ft / 2.0 + self.rib_width * MM_TO_FEET
+        if loops.get('has_curves'):
+            # sampled arcs may sit up to the chord tolerance inside the real curve
+            half += _ARC_TOL_FT + _TOUCH_EPS_FT
+        # a clearance square exactly touching an edge is allowed
+        half -= _TOUCH_EPS_FT
 
         void_y = min_y + grid_spacing_ft / 2.0 + margin
         while void_y < max_y - margin:
@@ -718,16 +725,36 @@ class WaffleSlabBuilder:
         finally:
             t2.Dispose()
 
+    def _check_openings(self, loops):
+        """Report and return False if an opening leaves the boundary or meets another opening."""
+        outer_poly = loops['outer_poly']
+        hole_polys = loops['hole_polys']
+        for i, hole in enumerate(hole_polys):
+            if not _geom.polygon_inside_polygon(hole, outer_poly):
+                self.output.print_md(
+                    u"❌ **Error**: Opening {} is not fully inside the slab boundary.".format(i + 1))
+                return False
+        for i in range(len(hole_polys)):
+            for j in range(i + 1, len(hole_polys)):
+                if _geom.polygons_overlap(hole_polys[i], hole_polys[j]):
+                    self.output.print_md(
+                        u"❌ **Error**: Openings {} and {} overlap or one is inside "
+                        u"the other.".format(i + 1, j + 1))
+                    return False
+        return True
+
     def generate_waffle_slab(self, boundary_curves, level=None):
         try:
-            self._configure_solid_zones(boundary_curves)
-            min_x, max_x, min_y, max_y, elev_base = self._boundary_extents(boundary_curves)
             loops = build_boundary_loops(boundary_curves)
             if loops is None:
                 self.output.print_md(
                     u"❌ **Error**: The selected lines do not form closed loops "
                     u"(check for gaps or overlaps).")
                 return False
+            if not self._check_openings(loops):
+                return False
+            self._configure_solid_zones(boundary_curves)
+            min_x, max_x, min_y, max_y, elev_base = self._boundary_extents(boundary_curves)
             if loops['holes']:
                 self.output.print_md(
                     u"Boundary has {} opening(s); they are kept clear of voids.".format(

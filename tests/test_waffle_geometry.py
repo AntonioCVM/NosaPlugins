@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """waffle_geometry (Block 21b): boundary loop chaining and void-in-region tests."""
 from __future__ import absolute_import, division, print_function, unicode_literals
+import math
 import os
 import sys
 import unittest
@@ -146,6 +147,62 @@ class RectInsideRegionTest(unittest.TestCase):
 
     def test_degenerate_outer(self):
         self.assertFalse(geom.rect_inside_region(1, 1, 2, 2, [], []))
+
+
+class PolygonInsidePolygonTest(unittest.TestCase):
+    OUTER = [(0, 0), (20, 0), (20, 20), (0, 20)]
+
+    def test_inside(self):
+        hole = [(8, 8), (12, 8), (12, 12), (8, 12)]
+        self.assertTrue(geom.polygon_inside_polygon(hole, self.OUTER))
+
+    def test_crossing(self):
+        hole = [(15, 8), (25, 8), (25, 12), (15, 12)]
+        self.assertFalse(geom.polygon_inside_polygon(hole, self.OUTER))
+
+    def test_touching_edge(self):
+        hole = [(16, 8), (20, 8), (20, 12), (16, 12)]
+        self.assertFalse(geom.polygon_inside_polygon(hole, self.OUTER))
+
+    def test_outside(self):
+        hole = [(30, 30), (32, 30), (32, 32), (30, 32)]
+        self.assertFalse(geom.polygon_inside_polygon(hole, self.OUTER))
+
+
+class PolygonsOverlapTest(unittest.TestCase):
+    A = [(0, 0), (4, 0), (4, 4), (0, 4)]
+
+    def test_disjoint(self):
+        b = [(6, 6), (8, 6), (8, 8), (6, 8)]
+        self.assertFalse(geom.polygons_overlap(self.A, b))
+
+    def test_crossing(self):
+        b = [(2, 2), (6, 2), (6, 6), (2, 6)]
+        self.assertTrue(geom.polygons_overlap(self.A, b))
+
+    def test_nested(self):
+        b = [(1, 1), (3, 1), (3, 3), (1, 3)]
+        self.assertTrue(geom.polygons_overlap(self.A, b))
+        self.assertTrue(geom.polygons_overlap(b, self.A))
+
+
+class ArcStepsTest(unittest.TestCase):
+
+    def test_sagitta_within_tolerance(self):
+        radius = 5000.0
+        angle = math.pi / 2.0
+        tol = 0.5
+        steps = geom.arc_steps(radius, angle, tol)
+        sagitta = radius * (1.0 - math.cos(angle / steps / 2.0))
+        self.assertLessEqual(sagitta, tol + 1e-9)
+        self.assertGreaterEqual(steps, 2)
+        self.assertLessEqual(steps, 720)
+
+    def test_tolerance_not_smaller_than_radius(self):
+        self.assertEqual(geom.arc_steps(0.4, math.pi, 0.5), 8)
+
+    def test_minimum_two_steps(self):
+        self.assertEqual(geom.arc_steps(5000.0, 0.001, 0.5), 2)
 
 
 if __name__ == '__main__':

@@ -1,7 +1,22 @@
 # -*- coding: utf-8 -*-
 """Pure-Python 2D helpers for WaffleSlab boundaries (no Revit imports)."""
+import math
 
 _EPS = 1e-9
+_ARC_MIN_STEPS = 8
+_ARC_MAX_STEPS = 720
+
+
+def arc_steps(radius, angle, tol):
+    """Chord count so the sagitta of each chord on the arc stays within tol."""
+    angle = abs(angle)
+    if radius <= 0 or tol >= radius:
+        return _ARC_MIN_STEPS
+    max_angle = 2.0 * math.acos(1.0 - tol / radius)
+    if max_angle <= 0:
+        return _ARC_MAX_STEPS
+    steps = int(math.ceil(angle / max_angle))
+    return max(2, min(_ARC_MAX_STEPS, steps))
 
 
 def _close(p, q, tol):
@@ -161,3 +176,50 @@ def rect_inside_region(xmin, ymin, xmax, ymax, outer, holes):
                 if segments_intersect(a, b, r0, r1):
                     return False
     return True
+
+
+def _edges_intersect(a, b):
+    """True if any edge of polygon a crosses, touches or overlaps any edge of polygon b."""
+    na = len(a)
+    nb = len(b)
+    for i in range(na):
+        p1 = a[i]
+        p2 = a[(i + 1) % na]
+        pxmin = min(p1[0], p2[0]) - _EPS
+        pxmax = max(p1[0], p2[0]) + _EPS
+        pymin = min(p1[1], p2[1]) - _EPS
+        pymax = max(p1[1], p2[1]) + _EPS
+        for j in range(nb):
+            q1 = b[j]
+            q2 = b[(j + 1) % nb]
+            if (max(q1[0], q2[0]) < pxmin or min(q1[0], q2[0]) > pxmax or
+                    max(q1[1], q2[1]) < pymin or min(q1[1], q2[1]) > pymax):
+                continue
+            if segments_intersect(p1, p2, q1, q2):
+                return True
+    return False
+
+
+def polygon_inside_polygon(inner, outer):
+    """True if inner lies strictly inside outer without touching its edges."""
+    if not inner or not outer or len(inner) < 3 or len(outer) < 3:
+        return False
+    for x, y in inner:
+        if not point_in_polygon(x, y, outer):
+            return False
+    return not _edges_intersect(inner, outer)
+
+
+def polygons_overlap(a, b):
+    """True if the polygons cross, touch, or one contains the other."""
+    if not a or not b or len(a) < 3 or len(b) < 3:
+        return False
+    if _edges_intersect(a, b):
+        return True
+    for x, y in a:
+        if point_in_polygon(x, y, b):
+            return True
+    for x, y in b:
+        if point_in_polygon(x, y, a):
+            return True
+    return False
