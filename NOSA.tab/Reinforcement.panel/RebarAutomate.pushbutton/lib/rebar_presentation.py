@@ -662,25 +662,8 @@ def _cut_depth(view):
     return view.Origin.DotProduct(view.ViewDirection)
 
 
-def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, kind=None, sections=()):
-    """
-    SMDSC 4th ed. 6.2.2 / 3.3 in `view` for `rebars` (det: the rebar_detailing module): typical bars, indicator lines
-    with their calling-up outside the member, a mark over every bar a section or elevation cuts and one per set
-    lying in it, in rows outside the member; under a beam elevation its link zones '(n@pitch)' over one total
-    calling-up per mark; 'ALT' / 'STG', 30 degree ends. kind: the view_plan kind of the view.
-    Replaces the rebars' own annotations in the view.
-    Returns {'typical', 'mra', 'marks', 'notes', 'ticks', 'inside'}.
-    """
-    global _WARNINGS
-    report = {'typical': 0, 'mra': 0, 'marks': 0, 'notes': 0, 'ticks': 0, 'inside': 0, 'warnings': []}
-    _WARNINGS = report['warnings']
-    made_ticks = []
-    scale = max(1, int(getattr(view, 'Scale', 50) or 50))
-    gap, outside, row = GAP_PAPER_MM * scale, OUTSIDE_PAPER_MM * scale, ROW_PAPER_MM * scale
-    style = _line_style(doc)
-    total_style = _line_style(doc, TOTAL_STYLE, 1)
-    section_style = _line_style(doc, SECTION_STYLE, SECTION_PEN)
-    _clear(doc, view, (style, total_style, section_style))
+def _apply_visible(doc, view, rebars, hosts):
+    """Hide the other members' bars, drop the drawn bars' own annotations; returns the bars the view draws."""
     # only the bars of the members detailed (user 2026-10-12: a beam elevation showed the column bars)
     _hide_foreign(doc, view, rebars, hosts or ())
     # only the bars the view really draws: inside its crop and depth (a curved beam's 34 loose links all passed
@@ -700,20 +683,11 @@ def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, k
             p.Set(0)                         # calling-up outside the member stays visible
     except Exception:
         log_swallowed(_LOG, u'apply: annotation crop off')
-    members = hosts or [doc.GetElement(r.GetHostId()) for r in visible]
-    box = None
-    if not _is_plan(view) and kind not in ELEVATION_KINDS:
-        # a section: the member as its plane cuts it (2026-10-18, an inclined beam's box ran far past its section)
-        box = _cut_outline(view, [m for m in members if m is not None])
-    box = box or _clip_to_crop(view, _outline(view, [m for m in members if m is not None]))
-    if box is None:
-        return report
-    _concrete_fills(doc, view, [m for m in members if m is not None], kind)
-    clusters = _single_groups(doc, rebars)
-    text_type = doc.GetDefaultElementTypeId(DB.ElementTypeGroup.TextNoteType)
-    tag_types = _tag_types(doc)
-    mra_type = doc.GetElement(mra_type_id) if mra_type_id is not None else None
-    plan = _is_plan(view)
+    return visible
+
+
+def _apply_sort(doc, view, visible, mra_type, plan, kind, hosts, cover_mm, scale, style, made_ticks, report):
+    """Sort the drawn bars into (zones, pointers, cut), drawing the typical bars' and indicators' 30 degree ends."""
     zones, pointers, cut = [], [], []
     for rebar in visible:
         d = describe(view, rebar)
@@ -742,20 +716,12 @@ def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, k
         if d['view_dot'] < 0.5 and hosts is not None:
             report['ticks'] += _ticks(doc, view, d, hosts, cover_mm, scale, style, made_ticks)
         pointers.append(d)
-    if hosts and kind in ELEVATION_KINDS:
-        # another member's bars ending inside these (a base's starter links up a column) are shown, not marked
-        # leg by leg: they are called up on their own drawing (user 2026-10-18, C3)
-        own = set(get_id_value(h.Id) for h in hosts if h is not None)
-        cut = [d for d in cut if get_id_value(d['rebar'].GetHostId()) in own]
-    _notes(doc, visible)
-    elevation = kind in ELEVATION_KINDS
-    # every bar one weight (user 2026-10-18, from the KIHBIT drawings: bars of one size drew thick and thin; this
-    # replaces T9.19's heavy verticals and light horizontals on wall elevations)
-    # heavier on a plan, where the bars are the drawing (user 2026-10-18: pen 3 read as thin as the slab's edge)
-    report['styles'] = bar_weights(view, visible, PLAN_BAR_PEN if plan else BAR_PEN)
-    beam_elevation = not plan and kind in (None, 'elevation') and any(
-        m is not None and m.Category is not None and
-        get_id_value(m.Category.Id) == int(DB.BuiltInCategory.OST_StructuralFraming) for m in members)
+    return zones, pointers, cut
+
+
+def _apply_obstacles(doc, view, sections, box, scale, section_style, text_type, plan, kind, hosts, members,
+                     elevation, report):
+    """What the calling-up keeps clear of, drawn first; returns (placed, the plan's viewer boxes)."""
     placed = []
     if sections:
         # first, so every calling-up keeps clear of them
@@ -772,78 +738,92 @@ def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, k
     if hosts and elevation:
         # the levels first: the calling-up keeps off them (user 2026-10-12)
         report['geometry'] = _geometry(doc, view, hosts, kind, box, placed, scale)
-    # arrows at bar ends on beam elevations and sections only: a wall elevation's trimmers filled it with them
-    ended = [d for d in pointers if (beam_elevation or kind in SIZE_KINDS) and _end_marked(view, d)]
-    joint = None
+    return placed, viewers
+
+
+def _apply_beam_elevation(doc, view, pointers, cut, zones, ended, det, tag_types, mra_type, box, gap, outside, row,
+                          scale, placed, report, total_style, clusters):
+    """A beam elevation's marks, end arrows, curtailment, supports and link zones; returns the zones' boxes."""
+    _marks(doc, view, pointers, cut, det, tag_types, box, gap, outside, placed, report, 'beam', clusters=clusters)
+    _end_marks(doc, view, ended, tag_types, box, gap, scale, placed, report)
+    report['curtailment'] = _curtailment(doc, view, pointers, box, placed, scale, total_style)
+    if not zones:
+        # with links the supports go in their string (user 2026-10-17)
+        report['supports'] = _support_limits(doc, view, box, placed, scale, total_style)
+    return _beam_links(doc, view, zones, mra_type, det, box, gap, outside, row, placed, report, total_style)
+
+
+def _apply_zone_layout(doc, view, rebars, members, hosts, kind, plan, zones, pointers, det, tag_types, mra_type, box,
+                       gap, outside, row, scale, placed, report, total_style, text_type, clusters):
+    """Zones, loose bars and the joint column of texts; returns (made, joint, grids, near, panel, column)."""
     grids = []
-    if beam_elevation:
-        # SMDSC 4th ed. 6.2.3 beam elevation: the main bars' calling-up close to the beam's faces, the arrows to where
-        # each bar stops beyond it (user 2026-10-12), then where they stop dimensioned from the supports (T9.3) and
-        # the link zones under them, each mark's '(n@pitch)' zones over its one total calling-up
-        _marks(doc, view, pointers, cut, det, tag_types, box, gap, outside, placed, report, 'beam', clusters=clusters)
-        _end_marks(doc, view, ended, tag_types, box, gap, scale, placed, report)
-        report['curtailment'] = _curtailment(doc, view, pointers, box, placed, scale, total_style)
-        if not zones:
-            # with links the supports go in their string (user 2026-10-17)
-            report['supports'] = _support_limits(doc, view, box, placed, scale, total_style)
-        made = _beam_links(doc, view, zones, mra_type, det, box, gap, outside, row, placed, report, total_style)
-    else:
-        # a column's bars called up close beside it (user 2026-10-12)
-        near = COLUMN_OUTSIDE_PAPER_MM * scale if kind == 'column_elevation' else outside
-        bars_x = [x for d in pointers for x in _vertical_x(d)] if kind in LEVEL_ZONE_KINDS else []
-        panel = kind == 'elevation' and any(isinstance(m, DB.Wall) for m in members)
-        column = kind == 'column_elevation'
-        joint = {'gap': gap, 'text_type': text_type, 'relations': presentation.relations(zones)} \
-            if (plan or panel or column) else None
-        if column:
-            # a column's calling-ups in one column on its right, clear of the levels on its left (user 2026-10-12),
-            # each on a line leaving its bar or indicator line square (2026-10-18 audit: oblique leaders)
-            joint['side'] = 'right'
-        made = _zones(doc, view, zones, mra_type, det, box, gap, near, row, placed, report,
-                      level=kind in LEVEL_ZONE_KINDS, avoid=bars_x, panel=panel, joint=joint)
-        if plan or panel:
-            # a group of loose bars drawn as a zone is: its middle bar, the one called up, and a line across them
-            # (W2, 2026-10-18: every vertical of a curved wall was drawn, its marks bunched with no telling whose)
-            report['typical_singles'] = _typical_singles(doc, view, rebars, clusters, total_style,
-                                                         ranges=joint.setdefault('ranges', {}),
-                                                         leads=joint.setdefault('leads', {}))
-        if plan or panel or column:
-            _pointers(doc, view, pointers, det, tag_types, box, gap, near if column else outside, placed, report,
-                      clusters=clusters, joint=joint)
-        if joint is not None:
-            # the grid lines drawn: a column of texts stands clear of them (2026-10-18 audit, S1: on grid C)
-            grids = _grid_boxes(view, gap / 2.0)
-            # a stair beside a plan is drawn in it: its column of texts stands clear of it, not on it (2026-10-26
-            # audit, S1's lower right calling-ups) - other members only steer which side it takes
-            stairs = _neighbours(doc, view, hosts or members, categories=('OST_Stairs',)) if plan else []
-            _layout_joint(doc, view, joint, box, gap, outside, placed, report, total_style,
-                          keep_off=list(grids) + stairs,
-                          neighbours=_neighbours(doc, view, hosts or members) if plan else ())
-        if plan:
-            if hosts and kind == 'plan':
-                _plan_dims(doc, view, hosts, zones, box, placed, scale, total_style, report)
-                report['strips'] = _strips(doc, view, hosts, box, placed, scale, total_style, text_type)
-                report['arc'] = _arc_setting_out(doc, view, hosts, box, scale, total_style, text_type, placed)
-                report['piles'] = _pile_table(doc, view, hosts, box, placed, scale, text_type)
-        else:
-            # a section: the bars lying in it are told by the arrows at their ends, not by another mark
-            ends = set(d['id'] for d in ended)
-            items = pointers if elevation else [d for d in pointers if d['id'] not in ends]
-            if panel or column:
-                items = []                           # its loose bars went with its zones (_layout_joint)
-            if panel:
-                cut = []        # bars a wall elevation sees end on are called up on its sections (W2, 2026-10-18)
-            # a column's main bars on its right, clear of the levels on its left (user 2026-10-12)
-            _marks(doc, view, items, cut, det, tag_types, box, gap, near, placed, report, elevation,
-                   per_set=kind in PER_SET_KINDS, clusters=clusters,
-                   side='right' if kind == 'column_elevation' else None)
-            _end_marks(doc, view, ended, tag_types, box, gap, scale, placed, report)
-            if kind == 'column_elevation':
-                report['laps'] = _column_laps(doc, view, pointers + zones, box, placed, scale, total_style)
-                report['confinement'] = _confinement(doc, view, zones, box, placed, scale, total_style)
-                report['kicker'] = _kicker(doc, view, hosts or members, box, placed, scale, total_style)
-            elif kind == 'footing_section':
-                report['starters'] = _starter_dims(doc, view, visible, box, placed, scale, total_style)
+    # a column's bars called up close beside it (user 2026-10-12)
+    near = COLUMN_OUTSIDE_PAPER_MM * scale if kind == 'column_elevation' else outside
+    bars_x = [x for d in pointers for x in _vertical_x(d)] if kind in LEVEL_ZONE_KINDS else []
+    panel = kind == 'elevation' and any(isinstance(m, DB.Wall) for m in members)
+    column = kind == 'column_elevation'
+    joint = {'gap': gap, 'text_type': text_type, 'relations': presentation.relations(zones)} \
+        if (plan or panel or column) else None
+    if column:
+        # a column's calling-ups in one column on its right, clear of the levels on its left (user 2026-10-12),
+        # each on a line leaving its bar or indicator line square (2026-10-18 audit: oblique leaders)
+        joint['side'] = 'right'
+    made = _zones(doc, view, zones, mra_type, det, box, gap, near, row, placed, report,
+                  level=kind in LEVEL_ZONE_KINDS, avoid=bars_x, panel=panel, joint=joint)
+    if plan or panel:
+        # a group of loose bars drawn as a zone is: its middle bar, the one called up, and a line across them
+        # (W2, 2026-10-18: every vertical of a curved wall was drawn, its marks bunched with no telling whose)
+        report['typical_singles'] = _typical_singles(doc, view, rebars, clusters, total_style,
+                                                     ranges=joint.setdefault('ranges', {}),
+                                                     leads=joint.setdefault('leads', {}))
+    if plan or panel or column:
+        _pointers(doc, view, pointers, det, tag_types, box, gap, near if column else outside, placed, report,
+                  clusters=clusters, joint=joint)
+    if joint is not None:
+        # the grid lines drawn: a column of texts stands clear of them (2026-10-18 audit, S1: on grid C)
+        grids = _grid_boxes(view, gap / 2.0)
+        # a stair beside a plan is drawn in it: its column of texts stands clear of it, not on it (2026-10-26
+        # audit, S1's lower right calling-ups) - other members only steer which side it takes
+        stairs = _neighbours(doc, view, hosts or members, categories=('OST_Stairs',)) if plan else []
+        _layout_joint(doc, view, joint, box, gap, outside, placed, report, total_style,
+                      keep_off=list(grids) + stairs,
+                      neighbours=_neighbours(doc, view, hosts or members) if plan else ())
+    return made, joint, grids, near, panel, column
+
+
+def _apply_plan_extras(doc, view, hosts, zones, box, placed, scale, total_style, text_type, report):
+    """A plan's dimensions, strips, arc setting-out and pile table."""
+    _plan_dims(doc, view, hosts, zones, box, placed, scale, total_style, report)
+    report['strips'] = _strips(doc, view, hosts, box, placed, scale, total_style, text_type)
+    report['arc'] = _arc_setting_out(doc, view, hosts, box, scale, total_style, text_type, placed)
+    report['piles'] = _pile_table(doc, view, hosts, box, placed, scale, text_type)
+
+
+def _apply_section_marks(doc, view, visible, members, hosts, kind, elevation, panel, column, near, pointers, zones,
+                         cut, ended, det, tag_types, box, gap, scale, placed, report, total_style, clusters):
+    """A section's or non-beam elevation's marks, end arrows and the column's or base's own dimensions."""
+    # a section: the bars lying in it are told by the arrows at their ends, not by another mark
+    ends = set(d['id'] for d in ended)
+    items = pointers if elevation else [d for d in pointers if d['id'] not in ends]
+    if panel or column:
+        items = []                           # its loose bars went with its zones (_layout_joint)
+    if panel:
+        cut = []        # bars a wall elevation sees end on are called up on its sections (W2, 2026-10-18)
+    # a column's main bars on its right, clear of the levels on its left (user 2026-10-12)
+    _marks(doc, view, items, cut, det, tag_types, box, gap, near, placed, report, elevation,
+           per_set=kind in PER_SET_KINDS, clusters=clusters,
+           side='right' if kind == 'column_elevation' else None)
+    _end_marks(doc, view, ended, tag_types, box, gap, scale, placed, report)
+    if kind == 'column_elevation':
+        report['laps'] = _column_laps(doc, view, pointers + zones, box, placed, scale, total_style)
+        report['confinement'] = _confinement(doc, view, zones, box, placed, scale, total_style)
+        report['kicker'] = _kicker(doc, view, hosts or members, box, placed, scale, total_style)
+    elif kind == 'footing_section':
+        report['starters'] = _starter_dims(doc, view, visible, box, placed, scale, total_style)
+
+
+def _apply_relation_notes(doc, view, zones, made, joint, gap, scale, text_type, report):
+    """The 'ALT' / 'STG' notes under the zones that are not stacked in the joint column."""
     stacked = joint.get('stacked', set()) if joint is not None else set()
     for a, _b, label in presentation.relations(zones):
         bx = made.get(a)
@@ -852,6 +832,82 @@ def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, k
         point = _point(view, ((bx[0] + bx[2]) / 2.0, bx[1] - gap - TEXT_PAPER_MM * scale), made_origin(zones, a))
         if _note(doc, view, point, label, text_type):
             report['notes'] += 1
+
+
+def apply(doc, view, rebars, det, mra_type_id=None, hosts=None, cover_mm=40.0, kind=None, sections=()):
+    """
+    SMDSC 4th ed. 6.2.2 / 3.3 in `view` for `rebars` (det: the rebar_detailing module): typical bars, indicator lines
+    with their calling-up outside the member, a mark over every bar a section or elevation cuts and one per set
+    lying in it, in rows outside the member; under a beam elevation its link zones '(n@pitch)' over one total
+    calling-up per mark; 'ALT' / 'STG', 30 degree ends. kind: the view_plan kind of the view.
+    Replaces the rebars' own annotations in the view.
+    Returns {'typical', 'mra', 'marks', 'notes', 'ticks', 'inside'}.
+    """
+    global _WARNINGS
+    report = {'typical': 0, 'mra': 0, 'marks': 0, 'notes': 0, 'ticks': 0, 'inside': 0, 'warnings': []}
+    _WARNINGS = report['warnings']
+    made_ticks = []
+    scale = max(1, int(getattr(view, 'Scale', 50) or 50))
+    gap, outside, row = GAP_PAPER_MM * scale, OUTSIDE_PAPER_MM * scale, ROW_PAPER_MM * scale
+    style = _line_style(doc)
+    total_style = _line_style(doc, TOTAL_STYLE, 1)
+    section_style = _line_style(doc, SECTION_STYLE, SECTION_PEN)
+    _clear(doc, view, (style, total_style, section_style))
+    visible = _apply_visible(doc, view, rebars, hosts)
+    members = hosts or [doc.GetElement(r.GetHostId()) for r in visible]
+    box = None
+    if not _is_plan(view) and kind not in ELEVATION_KINDS:
+        # a section: the member as its plane cuts it (2026-10-18, an inclined beam's box ran far past its section)
+        box = _cut_outline(view, [m for m in members if m is not None])
+    box = box or _clip_to_crop(view, _outline(view, [m for m in members if m is not None]))
+    if box is None:
+        return report
+    _concrete_fills(doc, view, [m for m in members if m is not None], kind)
+    clusters = _single_groups(doc, rebars)
+    text_type = doc.GetDefaultElementTypeId(DB.ElementTypeGroup.TextNoteType)
+    tag_types = _tag_types(doc)
+    mra_type = doc.GetElement(mra_type_id) if mra_type_id is not None else None
+    plan = _is_plan(view)
+    zones, pointers, cut = _apply_sort(doc, view, visible, mra_type, plan, kind, hosts, cover_mm, scale, style,
+                                       made_ticks, report)
+    if hosts and kind in ELEVATION_KINDS:
+        # another member's bars ending inside these (a base's starter links up a column) are shown, not marked
+        # leg by leg: they are called up on their own drawing (user 2026-10-18, C3)
+        own = set(get_id_value(h.Id) for h in hosts if h is not None)
+        cut = [d for d in cut if get_id_value(d['rebar'].GetHostId()) in own]
+    _notes(doc, visible)
+    elevation = kind in ELEVATION_KINDS
+    # every bar one weight (user 2026-10-18, from the KIHBIT drawings: bars of one size drew thick and thin; this
+    # replaces T9.19's heavy verticals and light horizontals on wall elevations)
+    # heavier on a plan, where the bars are the drawing (user 2026-10-18: pen 3 read as thin as the slab's edge)
+    report['styles'] = bar_weights(view, visible, PLAN_BAR_PEN if plan else BAR_PEN)
+    beam_elevation = not plan and kind in (None, 'elevation') and any(
+        m is not None and m.Category is not None and
+        get_id_value(m.Category.Id) == int(DB.BuiltInCategory.OST_StructuralFraming) for m in members)
+    placed, viewers = _apply_obstacles(doc, view, sections, box, scale, section_style, text_type, plan, kind, hosts,
+                                       members, elevation, report)
+    # arrows at bar ends on beam elevations and sections only: a wall elevation's trimmers filled it with them
+    ended = [d for d in pointers if (beam_elevation or kind in SIZE_KINDS) and _end_marked(view, d)]
+    joint = None
+    grids = []
+    if beam_elevation:
+        # SMDSC 4th ed. 6.2.3 beam elevation: the main bars' calling-up close to the beam's faces, the arrows to where
+        # each bar stops beyond it (user 2026-10-12), then where they stop dimensioned from the supports (T9.3) and
+        # the link zones under them, each mark's '(n@pitch)' zones over its one total calling-up
+        made = _apply_beam_elevation(doc, view, pointers, cut, zones, ended, det, tag_types, mra_type, box, gap,
+                                     outside, row, scale, placed, report, total_style, clusters)
+    else:
+        made, joint, grids, near, panel, column = _apply_zone_layout(
+            doc, view, rebars, members, hosts, kind, plan, zones, pointers, det, tag_types, mra_type, box, gap,
+            outside, row, scale, placed, report, total_style, text_type, clusters)
+        if plan:
+            if hosts and kind == 'plan':
+                _apply_plan_extras(doc, view, hosts, zones, box, placed, scale, total_style, text_type, report)
+        else:
+            _apply_section_marks(doc, view, visible, members, hosts, kind, elevation, panel, column, near, pointers,
+                                 zones, cut, ended, det, tag_types, box, gap, scale, placed, report, total_style,
+                                 clusters)
+    _apply_relation_notes(doc, view, zones, made, joint, gap, scale, text_type, report)
     if hosts and not elevation:
         # SMDSC 4th ed. 3.13 / 3.14.3 (T9.4): the member's size and levels from its own faces, so they follow the model
         report['geometry'] = _geometry(doc, view, hosts, kind, box, placed, scale)
@@ -3657,42 +3713,27 @@ def _cut_bars(view, d, frame):
     return out
 
 
-def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, report, mode, per_set=False,
-           clusters=None, side=None):
-    """
-    Bar marks of a section or elevation (SMDSC 4th ed. 6.2.3, 6.4.4, user 2026-10-10): its own mark over every bar the
-    view cuts ('Mark only - Dot', one per bar, no pointer: it stands just past the face in line with its bar,
-    rows split when the bars are close), one mark per set lying in the view plane (in an elevation its
-    calling-up without centres, 'Full label - Arrow'), all in rows beyond the member's nearest face, their near
-    ends lined up, turned up the sheet when a row is too tight for them side by side, each pointing straight at
-    its bar. mode: 'beam' (beam elevation: rows above and below only, texts always turned), True (another
-    elevation), False (a section).
-    """
+def _marks_cut_lanes(view, cut, box, scale, ahead):
+    """Append to `ahead` the lanes a section's cut bars' marks will take past the faces."""
     from nosa_utils import callout_layout
-    scale = max(1, int(getattr(view, 'Scale', 50) or 50))
-    entries = []
-    base = tag_types.get(ELEVATION_TAG if mode else POINTER_TAG) or det.tag_type_for_view(doc, view)
-    items = merge_singles(doc, items, clusters)
-    fractions = _pointer_fractions(items)
-    bars = {}
-    ahead = list(placed)
-    if not mode and not per_set:
-        # a section's cut bars' marks stand past the faces, placed after the pointers: a pointer run where one of
-        # them goes crossed it (user 2026-10-17, W10 and C2 3-3) - their lanes kept clear when choosing anchors
-        frame0 = _crop_frame(view)
-        half = TEXT_PAPER_MM * scale
-        tall = (box[3] - box[1]) > 3.0 * (box[2] - box[0])
-        for d in cut:
-            for _i, _ref, point in _cut_bars(view, d, frame0):
-                p = _xy(view, point)
-                if tall:
-                    ahead.append((box[0] - 1e6, p[1] - half, box[2] + 1e6, p[1] + half))
-                    continue
-                s = callout_layout.side_of(p, box)
-                ahead.append({'top': (p[0] - 2 * half, p[1], p[0] + 2 * half, box[3] + 1e6),
-                              'bottom': (p[0] - 2 * half, box[1] - 1e6, p[0] + 2 * half, p[1]),
-                              'left': (box[0] - 1e6, p[1] - half, p[0], p[1] + half),
-                              'right': (p[0], p[1] - half, box[2] + 1e6, p[1] + half)}[s])
+    frame0 = _crop_frame(view)
+    half = TEXT_PAPER_MM * scale
+    tall = (box[3] - box[1]) > 3.0 * (box[2] - box[0])
+    for d in cut:
+        for _i, _ref, point in _cut_bars(view, d, frame0):
+            p = _xy(view, point)
+            if tall:
+                ahead.append((box[0] - 1e6, p[1] - half, box[2] + 1e6, p[1] + half))
+                continue
+            s = callout_layout.side_of(p, box)
+            ahead.append({'top': (p[0] - 2 * half, p[1], p[0] + 2 * half, box[3] + 1e6),
+                          'bottom': (p[0] - 2 * half, box[1] - 1e6, p[0] + 2 * half, p[1]),
+                          'left': (box[0] - 1e6, p[1] - half, p[0], p[1] + half),
+                          'right': (p[0], p[1] - half, box[2] + 1e6, p[1] + half)}[s])
+
+
+def _marks_pointer_tags(doc, view, items, det, tag_types, base, mode, fractions, box, ahead, gap, entries, bars):
+    """Tag the bars lying in the view and append their (id, tag, anchor) to `entries`."""
     asked = []
     for d in items:
         index = _shown_bar(view, d['rebar'], d['count'])
@@ -3712,35 +3753,38 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
         if tag is not None and anchor is not None:
             entries.append((d['id'], tag, anchor))
             bars[d['id']] = (d, index)
-    cut_type = tag_types.get(CUT_TAG) or base
-    frame = _crop_frame(view)
-    if mode is True:
-        # an elevation cuts loose links one by one (a circular column's ties): one calling-up with their total
-        # instead of a mark over every cut leg (user 2026-10-11)
-        groups, kept = {}, []
-        for d in cut:
-            if d['count'] == 1 and d.get('mark'):
-                groups.setdefault((d['mark'], get_id_value(d['rebar'].GetTypeId())), []).append(d)
-            else:
-                kept.append(d)
-        for members in groups.values():
-            if len(members) < 3:
-                kept.extend(members)
-                continue
-            members.sort(key=lambda d: (round(d['first'][1], 3), round(d['first'][0], 3)))
-            lead = dict(members[len(members) // 2], total=len(members))
-            cut_list = _cut_bars(view, lead, frame)
-            if not cut_list:
-                continue
-            i, ref, point = cut_list[0]
-            try:
-                tag = DB.IndependentTag.Create(doc, _single_type(doc, lead, tag_types, cut_type), view.Id, ref, True,
-                                               DB.TagOrientation.Horizontal, point)
-                entries.append((lead['id'], tag, point))
-            except Exception:
-                _warn(u'_marks: cut links calling-up',
-                      u'Bar {}: mark could not be placed in view {}'.format(get_id_value(lead['rebar'].Id), view.Name))
-        cut = kept
+
+
+def _marks_cut_link_groups(doc, view, cut, tag_types, cut_type, frame, entries):
+    """One calling-up per group of loose links an elevation cuts; returns the cut bars left to mark."""
+    groups, kept = {}, []
+    for d in cut:
+        if d['count'] == 1 and d.get('mark'):
+            groups.setdefault((d['mark'], get_id_value(d['rebar'].GetTypeId())), []).append(d)
+        else:
+            kept.append(d)
+    for members in groups.values():
+        if len(members) < 3:
+            kept.extend(members)
+            continue
+        members.sort(key=lambda d: (round(d['first'][1], 3), round(d['first'][0], 3)))
+        lead = dict(members[len(members) // 2], total=len(members))
+        cut_list = _cut_bars(view, lead, frame)
+        if not cut_list:
+            continue
+        i, ref, point = cut_list[0]
+        try:
+            tag = DB.IndependentTag.Create(doc, _single_type(doc, lead, tag_types, cut_type), view.Id, ref, True,
+                                           DB.TagOrientation.Horizontal, point)
+            entries.append((lead['id'], tag, point))
+        except Exception:
+            _warn(u'_marks: cut links calling-up',
+                  u'Bar {}: mark could not be placed in view {}'.format(get_id_value(lead['rebar'].Id), view.Name))
+    return kept
+
+
+def _marks_cut_tags(doc, view, cut, per_set, tag_types, cut_type, base, frame, entries):
+    """Mark the bars the view cuts (per bar, per set, spacers) and append them to `entries`."""
     for d in cut:
         cut_list = _cut_bars(view, d, frame)
         if per_set and len(cut_list) > 1:
@@ -3773,15 +3817,12 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                 _warn(u'_marks: spacer calling-up',
                       u'Bar {}: spacer calling-up could not be placed in view {}'.format(
                           get_id_value(d['rebar'].Id), view.Name))
-    if not entries:
-        return
-    doc.Regenerate()
-    member = box
-    if placed:
-        box = (min([box[0]] + [b[0] for b in placed]), min([box[1]] + [b[1] for b in placed]),
-               max([box[2]] + [b[2] for b in placed]), max([box[3]] + [b[3] for b in placed]))
+
+
+def _marks_layout(view, entries, member, mode, forced, scale):
+    """The callout_layout items of the marks: anchor, estimated size and the side of the member each takes."""
+    from nosa_utils import callout_layout
     third = (member[3] - member[1]) / 3.0
-    forced = side
     tall = (member[3] - member[1]) > 3.0 * (member[2] - member[0])
     layout = []
     for key, tag, anchor in entries:
@@ -3800,6 +3841,12 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
             # a cut bar's mark stands next to the member over its bar, no pointer (SMDSC 4th ed. 6.2.3 sections)
             item['free'], item['outside'] = True, CUT_OUTSIDE_PAPER_MM * scale
         layout.append(item)
+    return layout
+
+
+def _marks_turn_crowded(layout, entries, mode, gap):
+    """Turn up the sheet the marks of a top or bottom row too tight for them side by side."""
+    from nosa_utils import callout_layout
     for side in ('top', 'bottom'):
         row = [it for it in layout if it['side'] == side and not it.get('free')]
         if row and mode and callout_layout.crowded([it['anchor'][0] for it in row],
@@ -3812,7 +3859,10 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
                 tag.TagOrientation = DB.TagOrientation.Vertical
             except Exception:
                 it['vertical'] = False
-    doc.Regenerate()
+
+
+def _marks_sizes(view, layout, entries):
+    """Measure the regenerated tags into `layout`; returns {key: head offset}."""
     offsets = {}
     for it, (key, tag, anchor) in zip(layout, entries):
         size = _size(view, tag) if tag.IsValidObject else None
@@ -3820,21 +3870,25 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
         if size is not None:
             w, h, offsets[key] = size
             it['length'], it['height'] = (h, w) if it.get('vertical') else (w, h)
+    return offsets
+
+
+def _marks_forced_edges(layout, placed, member, forced, gap):
+    """The edge a one-sided row starts past: what is drawn level with its texts, or None."""
     edges = None
-    if forced:
-        # one side only (a column's right): its row starts past what is drawn level with the texts, not past the
-        # whole view's (the section marks beside the column pushed the calling-up out, user 2026-10-12)
-        ys = [it['anchor'][1] for it in layout if it['side'] == forced and not it.get('free')]
-        if ys:
-            lo_y, hi_y = min(ys) - 3.0 * gap, max(ys) + 3.0 * gap
-            near = [q for q in placed if q[1] < hi_y and q[3] > lo_y]
-            if forced == 'right':
-                edges = {'right': max([member[2]] + [q[2] for q in near if q[0] >= member[2] - 1.0])}
-            elif forced == 'left':
-                edges = {'left': min([member[0]] + [q[0] for q in near if q[2] <= member[0] + 1.0])}
-    places = callout_layout.place_pointers(layout, box, gap, outside, edges=edges,
-                                           free_gap=FREE_GAP_PAPER_MM * scale, blocks=_grid_blocks(view),
-                                           lines=_seen_bars(view) if any(it.get('free') for it in layout) else None)
+    ys = [it['anchor'][1] for it in layout if it['side'] == forced and not it.get('free')]
+    if ys:
+        lo_y, hi_y = min(ys) - 3.0 * gap, max(ys) + 3.0 * gap
+        near = [q for q in placed if q[1] < hi_y and q[3] > lo_y]
+        if forced == 'right':
+            edges = {'right': max([member[2]] + [q[2] for q in near if q[0] >= member[2] - 1.0])}
+        elif forced == 'left':
+            edges = {'left': min([member[0]] + [q[0] for q in near if q[2] <= member[0] + 1.0])}
+    return edges
+
+
+def _marks_place(doc, view, entries, places, offsets, bars, placed, report):
+    """Move every mark to its place, draw its leader and record its box in `placed`."""
     pending = []
     for key, tag, anchor in entries:
         if key not in places or not tag.IsValidObject:
@@ -3865,6 +3919,60 @@ def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, rep
         placed.append(places[key]['box'])
         report['marks'] += 1
     _line_up(doc, view, pending)
+
+
+def _marks(doc, view, items, cut, det, tag_types, box, gap, outside, placed, report, mode, per_set=False,
+           clusters=None, side=None):
+    """
+    Bar marks of a section or elevation (SMDSC 4th ed. 6.2.3, 6.4.4, user 2026-10-10): its own mark over every bar the
+    view cuts ('Mark only - Dot', one per bar, no pointer: it stands just past the face in line with its bar,
+    rows split when the bars are close), one mark per set lying in the view plane (in an elevation its
+    calling-up without centres, 'Full label - Arrow'), all in rows beyond the member's nearest face, their near
+    ends lined up, turned up the sheet when a row is too tight for them side by side, each pointing straight at
+    its bar. mode: 'beam' (beam elevation: rows above and below only, texts always turned), True (another
+    elevation), False (a section).
+    """
+    from nosa_utils import callout_layout
+    scale = max(1, int(getattr(view, 'Scale', 50) or 50))
+    entries = []
+    base = tag_types.get(ELEVATION_TAG if mode else POINTER_TAG) or det.tag_type_for_view(doc, view)
+    items = merge_singles(doc, items, clusters)
+    fractions = _pointer_fractions(items)
+    bars = {}
+    ahead = list(placed)
+    if not mode and not per_set:
+        # a section's cut bars' marks stand past the faces, placed after the pointers: a pointer run where one of
+        # them goes crossed it (user 2026-10-17, W10 and C2 3-3) - their lanes kept clear when choosing anchors
+        _marks_cut_lanes(view, cut, box, scale, ahead)
+    _marks_pointer_tags(doc, view, items, det, tag_types, base, mode, fractions, box, ahead, gap, entries, bars)
+    cut_type = tag_types.get(CUT_TAG) or base
+    frame = _crop_frame(view)
+    if mode is True:
+        # an elevation cuts loose links one by one (a circular column's ties): one calling-up with their total
+        # instead of a mark over every cut leg (user 2026-10-11)
+        cut = _marks_cut_link_groups(doc, view, cut, tag_types, cut_type, frame, entries)
+    _marks_cut_tags(doc, view, cut, per_set, tag_types, cut_type, base, frame, entries)
+    if not entries:
+        return
+    doc.Regenerate()
+    member = box
+    if placed:
+        box = (min([box[0]] + [b[0] for b in placed]), min([box[1]] + [b[1] for b in placed]),
+               max([box[2]] + [b[2] for b in placed]), max([box[3]] + [b[3] for b in placed]))
+    forced = side
+    layout = _marks_layout(view, entries, member, mode, forced, scale)
+    _marks_turn_crowded(layout, entries, mode, gap)
+    doc.Regenerate()
+    offsets = _marks_sizes(view, layout, entries)
+    edges = None
+    if forced:
+        # one side only (a column's right): its row starts past what is drawn level with the texts, not past the
+        # whole view's (the section marks beside the column pushed the calling-up out, user 2026-10-12)
+        edges = _marks_forced_edges(layout, placed, member, forced, gap)
+    places = callout_layout.place_pointers(layout, box, gap, outside, edges=edges,
+                                           free_gap=FREE_GAP_PAPER_MM * scale, blocks=_grid_blocks(view),
+                                           lines=_seen_bars(view) if any(it.get('free') for it in layout) else None)
+    _marks_place(doc, view, entries, places, offsets, bars, placed, report)
 
 
 def see_drawing(doc, view, rebars, hosts=()):

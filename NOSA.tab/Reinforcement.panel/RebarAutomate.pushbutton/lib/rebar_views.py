@@ -227,209 +227,233 @@ def _clear_cut(solid, centre, right, other, lo, hi, olo, ohi):
     return centre
 
 
-def view_specs(doc, hosts, re_engine, beam_rebar=None, stair_host=None):
-    """The view set of one element (or one line of beam spans), in view_plan's kinds."""
+def _column_specs(doc, host, hosts, re_engine, z_axis, specs):
+    """A column stack's views: a section of each column and one elevation of the whole stack."""
     from Autodesk.Revit import DB  # Lazy import
-    host = hosts[0]
-    kind = host_kind(host)
-    z_axis = DB.XYZ.BasisZ
-    specs = []
-    if kind == 'column':
-        x, y = _local_axes(host)
-        if x.CrossProduct(y).Z < 0:
-            y = y.Negate()
-        boxes = [_box(h, re_engine) for h in hosts]
-        # a stack (user 2026-10-25): a section of each column, its floor's, and one continuous elevation
-        for h, box in zip(hosts, boxes):
-            centre = (box.Min + box.Max).Multiply(0.5)
-            wx = _mm(_extent(box, x)[1] - _extent(box, x)[0])
-            wy = _mm(_extent(box, y)[1] - _extent(box, y)[0])
-            # drawn as a plan cut through the column looking down (SMDSC): Revit leaves a column out of a
-            # horizontal section (user 2026-10-12: no concrete in C1's section)
-            title = u'Section' if len(hosts) == 1 else u'Section {}'.format(host_label(h))
-            spec = _section(title, 'member_section', centre, x, y, wx / 2 + 150, wy / 2 + 150, 0.0, 60.0)
-            spec.update({'as_plan': True, 'level': _level_of(doc, h), 'box': box, 'cut_z': _mm(centre.Z),
-                         'bottom_z': _mm(centre.Z) - 60.0, 'margin': 150.0})
-            specs.append(spec)
-        # one elevation, of the wider face, the whole stack in the view's depth (SMDSC 4th ed. MD C1-C5; user
-        # 2026-10-18: the section already gives the bars round it, a second elevation repeated the first)
-        lo = DB.XYZ(min(b.Min.X for b in boxes), min(b.Min.Y for b in boxes), min(b.Min.Z for b in boxes))
-        hi = DB.XYZ(max(b.Max.X for b in boxes), max(b.Max.Y for b in boxes), max(b.Max.Z for b in boxes))
-        whole = DB.BoundingBoxXYZ()
-        whole.Min, whole.Max = lo, hi
-        centre = (lo + hi).Multiply(0.5)
-        wx = _mm(_extent(whole, x)[1] - _extent(whole, x)[0])
-        wy = _mm(_extent(whole, y)[1] - _extent(whole, y)[0])
-        height = _mm(hi.Z - lo.Z)
-        face, w_face, w_across = (x, wx, wy) if wx >= wy else (y, wy, wx)
-        specs.append(_section(u'Elevation', 'column_elevation', centre, face, z_axis, w_face / 2 + 300,
-                              height / 2 + 700, w_across / 2 + 60, w_across / 2 + 60))
-    elif kind == 'beam' and beam_rebar.get_beam_arc(host) is not None:
-        # T8.58 curved beam: no plane holds it, so a plan of it (its arc bars) and radial sections
-        arc = beam_rebar.get_beam_arc(host)
-        # Revit's own box: the solid's edge ends miss the bulge of the arc (24 of 34 links fell outside the plan)
-        box = host.get_BoundingBox(None) or _box(host, re_engine)
-        z_mid = (box.Min.Z + box.Max.Z) / 2.0
-        depth = _mm(box.Max.Z - box.Min.Z)
-        width = _mm(host.Symbol.LookupParameter(u'b').AsDouble()) if host.Symbol.LookupParameter(u'b') else 300.0
-        top = _mm(box.Max.Z)
-        plan = _plan(u'Plan', 'plan', _level_of(doc, host), _arc_box(arc, width, box), top + 200.0,
-                     _mm(box.Min.Z) - 200.0)
-        plan['medium'] = True      # at Coarse Revit draws a beam in plan as its stick line only (user 2026-10-12)
-        specs.append(plan)
-        links = _link_parameters(arc, host_rebars(host))
-        from nosa_utils import presentation
-        stations = presentation.arc_stations(arc.Length * 304.8)
-        for letter, t in ((u'1', 0.5), (u'2', 0.12)):
-            # halfway between the two chainage stations it falls between, never on one (user 2026-10-18, B2)
-            t = presentation.between_stations(t, stations, arc.Length * 304.8)
-            if links:
-                # through a link, so the section shows one (user 2026-10-12: 5-5 and 6-6 fell between them)
-                t = min(links, key=lambda u: abs(u - t))
-            p = arc.Evaluate(t, True)
-            tangent = arc.ComputeDerivatives(t, True).BasisX.Normalize()
-            across = DB.XYZ(-tangent.Y, tangent.X, 0.0).Normalize()
-            p = p + across.CrossProduct(z_axis).Normalize().Multiply(_ft(LINK_LEAD_MM))
-            spec = _section(u'Section {0}-{0}'.format(letter), 'member_section', DB.XYZ(p.X, p.Y, z_mid), across,
-                            z_axis, width / 2 + 150, depth / 2 + 150, 0.0, 60.0)
-            spec['letter'] = letter              # its mark, named, on the plan
-            specs.append(spec)
-    elif kind == 'beam':
-        axes = [beam_rebar._clamp_axis_to_bbox(beam_rebar.get_beam_axis(h), h) for h in hosts]
-        d = axes[0].Direction.Normalize()
-        w = z_axis.CrossProduct(d).Normalize()
-        origin = axes[0].GetEndPoint(0)
-        params = [(a.GetEndPoint(i) - origin).DotProduct(d) for a in axes for i in (0, 1)]
-        boxes = [_box(h, re_engine) for h in hosts]
-        z0 = min(b.Min.Z for b in boxes)
-        z1 = max(b.Max.Z for b in boxes)
-        lo, hi = min(params), max(params)
-        width = _mm(_extent(boxes[0], w)[1] - _extent(boxes[0], w)[0])
-        mid = origin + d.Multiply((lo + hi) / 2.0)
-        mid = DB.XYZ(mid.X, mid.Y, (z0 + z1) / 2.0)
-        depth = _mm(z1 - z0)
-        specs.append(_section(u'Elevation', 'elevation', mid, d, z_axis, _mm(hi - lo) / 2 + 600,
-                              depth / 2 + 300, 1.0, width / 2 + 60))
-        # an inclined beam's sections square to it (2026-10-18, B1: vertical cuts missed its links, which stand
-        # square to the beam) and centred on it where they cut it, not at the middle of its box
-        up = d.CrossProduct(w).Normalize() if abs(d.Z) > 1e-3 else z_axis
-        if up.Z < 0:
-            up = up.Negate()
-        beam_h = _beam_depth(hosts[0]) or depth
-        for n, axis in enumerate(axes):
-            label = u'' if len(axes) == 1 else u' span {}'.format(n + 1)
-            lift = (z0 + z1) / 2.0 - axis.Evaluate(0.5, True).Z
-            centre = axis.Evaluate(0.5, True)
-            centre = DB.XYZ(centre.X, centre.Y, centre.Z + lift)
-            specs.append(_section(u'Section mid{}'.format(label), 'member_section', centre, w, up,
-                                  width / 2 + 150, beam_h / 2 + 150, 0.0, 60.0))
-            near = min(_ft(500.0), axis.Length / 4.0)
-            at_support = axis.GetEndPoint(0) + axis.Direction.Multiply(near)
-            at_support = DB.XYZ(at_support.X, at_support.Y, at_support.Z + lift)
-            specs.append(_section(u'Section support{}'.format(label), 'member_section', at_support, w,
-                                  up, width / 2 + 150, beam_h / 2 + 150, 0.0, 60.0))
-        # T9.8 (SMDSC 4th ed. 4.2.1): where the bars congest a section, a section of its own at 1:10
-        from nosa_utils import rebar_qa
-        taken = [sp['origin'] for sp in specs if not sp['plan']]
-        for h in hosts:
-            for (x, y, _z), issues in rebar_qa.congested_stations(doc, h):
-                at = DB.XYZ(x, y, (z0 + z1) / 2.0)
-                if any(_mm(DB.XYZ(at.X - o.X, at.Y - o.Y, 0.0).GetLength()) < CONGESTED_CLEAR_MM for o in taken):
-                    continue
-                spec = _section(u'Section congested', 'member_section', at, w, z_axis, width / 2 + 150,
-                                depth / 2 + 150, 0.0, 60.0)
-                spec['scale'], spec['congested'] = CONGESTED_SCALE, issues
-                specs.append(spec)
-                taken.append(at)
-    elif kind in ('foundation', 'floor'):
-        box = _box(host, re_engine)
-        x, y = _local_axes(host) if kind == 'foundation' else (DB.XYZ.BasisX, DB.XYZ.BasisY)
+    x, y = _local_axes(host)
+    if x.CrossProduct(y).Z < 0:
+        y = y.Negate()
+    boxes = [_box(h, re_engine) for h in hosts]
+    # a stack (user 2026-10-25): a section of each column, its floor's, and one continuous elevation
+    for h, box in zip(hosts, boxes):
         centre = (box.Min + box.Max).Multiply(0.5)
-        level = _level_of(doc, host)
-        section_kind = 'footing_section' if kind == 'foundation' else 'slab_section'
-        faces = set(rebar_face(r, box) for r in host_rebars(host)) if kind == 'floor' else set()
-        if len(faces) > 1:
-            # a slab with bars in both faces: one plan each (SMDSC 4th ed. 6.2.4, user 2026-10-10: one plan of both
-            # mats is hard to read)
-            for face, title in ((u'bottom', u'Bottom reinforcement'), (u'top', u'Top reinforcement')):
-                spec = _plan(title, 'plan', level, box, _mm(box.Max.Z) + 200.0, _mm(box.Min.Z) - 200.0)
-                spec['face'] = face
-                specs.append(spec)
-        else:
-            specs.append(_plan(u'Plan', 'plan', level, box, _mm(box.Max.Z) + 200.0, _mm(box.Min.Z) - 200.0))
-        thick = _mm(box.Max.Z - box.Min.Z)
-        solid = None
-        try:
-            solid = re_engine.get_host_solid(host)
-        except Exception:
-            solid = None
-        # their marks look up the plan and to its left (user 2026-10-12)
-        for letter, right, other in ((u'A', x.Negate(), y), (u'B', y.Negate(), x)):
-            # user 2026-10-11: two real sections (60 mm deep, SMDSC 4th ed. 3.17), not views of the whole slab, through
-            # it clear of openings, their marks named A / B on the plans
-            lo, hi = _extent(box, right)
-            olo, ohi = _extent(box, other)
-            origin = _clear_cut(solid, centre, right, other, lo, hi, olo, ohi)
-            far = 60.0
-            if kind == 'foundation':
-                # deep enough for the far row of starters and their links: 60 mm left them all out, the calling-up
-                # naming bars the section did not draw (user 2026-10-17, F10)
-                far = max(far, _starters_depth(host, origin, right.CrossProduct(z_axis).Normalize()) + 60.0)
-            spec = _section(u'Section {0}-{0}'.format(letter), section_kind, origin, right, z_axis,
-                            _mm(hi - lo) / 2 + 300, thick / 2 + 300, 0.0, far)
-            spec['letter'] = letter
+        wx = _mm(_extent(box, x)[1] - _extent(box, x)[0])
+        wy = _mm(_extent(box, y)[1] - _extent(box, y)[0])
+        # drawn as a plan cut through the column looking down (SMDSC): Revit leaves a column out of a
+        # horizontal section (user 2026-10-12: no concrete in C1's section)
+        title = u'Section' if len(hosts) == 1 else u'Section {}'.format(host_label(h))
+        spec = _section(title, 'member_section', centre, x, y, wx / 2 + 150, wy / 2 + 150, 0.0, 60.0)
+        spec.update({'as_plan': True, 'level': _level_of(doc, h), 'box': box, 'cut_z': _mm(centre.Z),
+                     'bottom_z': _mm(centre.Z) - 60.0, 'margin': 150.0})
+        specs.append(spec)
+    # one elevation, of the wider face, the whole stack in the view's depth (SMDSC 4th ed. MD C1-C5; user
+    # 2026-10-18: the section already gives the bars round it, a second elevation repeated the first)
+    lo = DB.XYZ(min(b.Min.X for b in boxes), min(b.Min.Y for b in boxes), min(b.Min.Z for b in boxes))
+    hi = DB.XYZ(max(b.Max.X for b in boxes), max(b.Max.Y for b in boxes), max(b.Max.Z for b in boxes))
+    whole = DB.BoundingBoxXYZ()
+    whole.Min, whole.Max = lo, hi
+    centre = (lo + hi).Multiply(0.5)
+    wx = _mm(_extent(whole, x)[1] - _extent(whole, x)[0])
+    wy = _mm(_extent(whole, y)[1] - _extent(whole, y)[0])
+    height = _mm(hi.Z - lo.Z)
+    face, w_face, w_across = (x, wx, wy) if wx >= wy else (y, wy, wx)
+    specs.append(_section(u'Elevation', 'column_elevation', centre, face, z_axis, w_face / 2 + 300,
+                          height / 2 + 700, w_across / 2 + 60, w_across / 2 + 60))
+
+
+def _curved_beam_specs(doc, host, re_engine, beam_rebar, z_axis, specs):
+    """A curved beam's views: a plan of its arc bars and two radial sections through links."""
+    from Autodesk.Revit import DB  # Lazy import
+    # T8.58 curved beam: no plane holds it, so a plan of it (its arc bars) and radial sections
+    arc = beam_rebar.get_beam_arc(host)
+    # Revit's own box: the solid's edge ends miss the bulge of the arc (24 of 34 links fell outside the plan)
+    box = host.get_BoundingBox(None) or _box(host, re_engine)
+    z_mid = (box.Min.Z + box.Max.Z) / 2.0
+    depth = _mm(box.Max.Z - box.Min.Z)
+    width = _mm(host.Symbol.LookupParameter(u'b').AsDouble()) if host.Symbol.LookupParameter(u'b') else 300.0
+    top = _mm(box.Max.Z)
+    plan = _plan(u'Plan', 'plan', _level_of(doc, host), _arc_box(arc, width, box), top + 200.0,
+                 _mm(box.Min.Z) - 200.0)
+    plan['medium'] = True      # at Coarse Revit draws a beam in plan as its stick line only (user 2026-10-12)
+    specs.append(plan)
+    links = _link_parameters(arc, host_rebars(host))
+    from nosa_utils import presentation
+    stations = presentation.arc_stations(arc.Length * 304.8)
+    for letter, t in ((u'1', 0.5), (u'2', 0.12)):
+        # halfway between the two chainage stations it falls between, never on one (user 2026-10-18, B2)
+        t = presentation.between_stations(t, stations, arc.Length * 304.8)
+        if links:
+            # through a link, so the section shows one (user 2026-10-12: 5-5 and 6-6 fell between them)
+            t = min(links, key=lambda u: abs(u - t))
+        p = arc.Evaluate(t, True)
+        tangent = arc.ComputeDerivatives(t, True).BasisX.Normalize()
+        across = DB.XYZ(-tangent.Y, tangent.X, 0.0).Normalize()
+        p = p + across.CrossProduct(z_axis).Normalize().Multiply(_ft(LINK_LEAD_MM))
+        spec = _section(u'Section {0}-{0}'.format(letter), 'member_section', DB.XYZ(p.X, p.Y, z_mid), across,
+                        z_axis, width / 2 + 150, depth / 2 + 150, 0.0, 60.0)
+        spec['letter'] = letter              # its mark, named, on the plan
+        specs.append(spec)
+
+
+def _congested_specs(doc, hosts, specs, w, z_axis, z0, z1, width, depth):
+    """A 1:10 section at each congested station of a beam line not already shown by a section."""
+    from Autodesk.Revit import DB  # Lazy import
+    # T9.8 (SMDSC 4th ed. 4.2.1): where the bars congest a section, a section of its own at 1:10
+    from nosa_utils import rebar_qa
+    taken = [sp['origin'] for sp in specs if not sp['plan']]
+    for h in hosts:
+        for (x, y, _z), issues in rebar_qa.congested_stations(doc, h):
+            at = DB.XYZ(x, y, (z0 + z1) / 2.0)
+            if any(_mm(DB.XYZ(at.X - o.X, at.Y - o.Y, 0.0).GetLength()) < CONGESTED_CLEAR_MM for o in taken):
+                continue
+            spec = _section(u'Section congested', 'member_section', at, w, z_axis, width / 2 + 150,
+                            depth / 2 + 150, 0.0, 60.0)
+            spec['scale'], spec['congested'] = CONGESTED_SCALE, issues
             specs.append(spec)
-    elif kind == 'wall':
-        box = _box(host, re_engine)
-        line = host.Location.Curve
-        a0, a1 = line.GetEndPoint(0), line.GetEndPoint(1)
-        chord = DB.XYZ(a1.X - a0.X, a1.Y - a0.Y, 0.0)
-        # a curved wall seen square to its chord, deep enough for the whole bow (2026-10-18, Revit 2026: an Arc has
-        # no Direction and the drawings stopped there)
-        d = chord.Normalize()
-        n = z_axis.CrossProduct(d).Normalize()
-        centre = line.Evaluate(0.5, True)
-        centre = DB.XYZ(centre.X, centre.Y, (box.Min.Z + box.Max.Z) / 2.0)
-        height = _mm(box.Max.Z - box.Min.Z)
-        thick = _mm(host.Width)
-        if isinstance(line, DB.Line):
-            specs.append(_section(u'Elevation', 'elevation', centre, d, z_axis, _mm(line.Length) / 2 + 300,
-                                  height / 2 + 700, 1.0, thick / 2 + 60))
-        else:
-            mid = DB.XYZ((a0.X + a1.X) / 2.0, (a0.Y + a1.Y) / 2.0, centre.Z)
-            offsets = [(p - mid).DotProduct(n) for p in line.Tessellate()]
-            # the view's depth runs from its origin towards +n (box Z = d x z = -n, far clip at -Z)
-            front = mid + n.Multiply(min(offsets) - _ft(thick / 2.0 + 30.0))
-            specs.append(_section(u'Elevation', 'elevation', front, d, z_axis, _mm(chord.GetLength()) / 2 + 300 +
-                                  thick, height / 2 + 700, 1.0, _mm(max(offsets) - min(offsets)) + thick + 90))
+            taken.append(at)
+
+
+def _beam_specs(doc, hosts, re_engine, beam_rebar, z_axis, specs):
+    """A straight beam line's views: one elevation, mid and support sections per span, and congested sections."""
+    from Autodesk.Revit import DB  # Lazy import
+    axes = [beam_rebar._clamp_axis_to_bbox(beam_rebar.get_beam_axis(h), h) for h in hosts]
+    d = axes[0].Direction.Normalize()
+    w = z_axis.CrossProduct(d).Normalize()
+    origin = axes[0].GetEndPoint(0)
+    params = [(a.GetEndPoint(i) - origin).DotProduct(d) for a in axes for i in (0, 1)]
+    boxes = [_box(h, re_engine) for h in hosts]
+    z0 = min(b.Min.Z for b in boxes)
+    z1 = max(b.Max.Z for b in boxes)
+    lo, hi = min(params), max(params)
+    width = _mm(_extent(boxes[0], w)[1] - _extent(boxes[0], w)[0])
+    mid = origin + d.Multiply((lo + hi) / 2.0)
+    mid = DB.XYZ(mid.X, mid.Y, (z0 + z1) / 2.0)
+    depth = _mm(z1 - z0)
+    specs.append(_section(u'Elevation', 'elevation', mid, d, z_axis, _mm(hi - lo) / 2 + 600,
+                          depth / 2 + 300, 1.0, width / 2 + 60))
+    # an inclined beam's sections square to it (2026-10-18, B1: vertical cuts missed its links, which stand
+    # square to the beam) and centred on it where they cut it, not at the middle of its box
+    up = d.CrossProduct(w).Normalize() if abs(d.Z) > 1e-3 else z_axis
+    if up.Z < 0:
+        up = up.Negate()
+    beam_h = _beam_depth(hosts[0]) or depth
+    for n, axis in enumerate(axes):
+        label = u'' if len(axes) == 1 else u' span {}'.format(n + 1)
+        lift = (z0 + z1) / 2.0 - axis.Evaluate(0.5, True).Z
+        centre = axis.Evaluate(0.5, True)
+        centre = DB.XYZ(centre.X, centre.Y, centre.Z + lift)
+        specs.append(_section(u'Section mid{}'.format(label), 'member_section', centre, w, up,
+                              width / 2 + 150, beam_h / 2 + 150, 0.0, 60.0))
+        near = min(_ft(500.0), axis.Length / 4.0)
+        at_support = axis.GetEndPoint(0) + axis.Direction.Multiply(near)
+        at_support = DB.XYZ(at_support.X, at_support.Y, at_support.Z + lift)
+        specs.append(_section(u'Section support{}'.format(label), 'member_section', at_support, w,
+                              up, width / 2 + 150, beam_h / 2 + 150, 0.0, 60.0))
+    _congested_specs(doc, hosts, specs, w, z_axis, z0, z1, width, depth)
+
+
+def _slab_specs(doc, host, kind, re_engine, z_axis, specs):
+    """A footing's or slab's views: its plan (one per bar face) and sections A-A and B-B clear of openings."""
+    from Autodesk.Revit import DB  # Lazy import
+    box = _box(host, re_engine)
+    x, y = _local_axes(host) if kind == 'foundation' else (DB.XYZ.BasisX, DB.XYZ.BasisY)
+    centre = (box.Min + box.Max).Multiply(0.5)
+    level = _level_of(doc, host)
+    section_kind = 'footing_section' if kind == 'foundation' else 'slab_section'
+    faces = set(rebar_face(r, box) for r in host_rebars(host)) if kind == 'floor' else set()
+    if len(faces) > 1:
+        # a slab with bars in both faces: one plan each (SMDSC 4th ed. 6.2.4, user 2026-10-10: one plan of both
+        # mats is hard to read)
+        for face, title in ((u'bottom', u'Bottom reinforcement'), (u'top', u'Top reinforcement')):
+            spec = _plan(title, 'plan', level, box, _mm(box.Max.Z) + 200.0, _mm(box.Min.Z) - 200.0)
+            spec['face'] = face
+            specs.append(spec)
+    else:
+        specs.append(_plan(u'Plan', 'plan', level, box, _mm(box.Max.Z) + 200.0, _mm(box.Min.Z) - 200.0))
+    thick = _mm(box.Max.Z - box.Min.Z)
+    solid = None
+    try:
+        solid = re_engine.get_host_solid(host)
+    except Exception:
         solid = None
-        try:
-            solid = re_engine.get_host_solid(host)
-        except Exception:
-            solid = None
-        # through the wall clear of its openings (user 2026-10-11: the section fell in the opening)
-        dlo, dhi = _extent(box, d)
-        cut = _clear_cut(solid, centre, z_axis, d, box.Min.Z, box.Max.Z, dlo, dhi)
-        specs.append(_section(u'Section', 'wall_section', DB.XYZ(cut.X, cut.Y, centre.Z), n, z_axis,
-                              thick / 2 + 300, height / 2 + 700, 0.0, 60.0))
-    elif kind == 'stairs':
-        data = stair_host.read_stairs(doc, host)
-        box = _box(host, re_engine) if host.get_BoundingBox(None) is not None else None
-        for i, run in enumerate(data['runs']):
-            frame = run['frame']
-            s_lo = run['lower']['s_far'] if run['lower']['kind'] == 'landing' else 0.0
-            s_hi = run['upper']['s_far'] if run['upper']['kind'] == 'landing' else run['length']
-            v_mid = (run['v_min'] + run['v_max']) / 2.0
-            z_lo = run['lower']['bottom'] - 300.0
-            z_hi = run['upper']['top']
-            origin = frame.xyz((s_lo + s_hi) / 2.0, v_mid, (z_lo + z_hi) / 2.0)
-            right = frame.u
-            specs.append(_section(u'Flight {} section'.format(i + 1), 'stair_section', origin, right,
-                                  z_axis, (s_hi - s_lo) / 2 + 400, (z_hi - z_lo) / 2 + 400, 1.0,
-                                  (run['v_max'] - run['v_min']) / 2 + 60))
-        if box is not None:
-            specs.append(_plan(u'Plan', 'stair_plan', _level_of(doc, host), box,
-                               _mm(box.Max.Z) + 200.0, _mm(box.Min.Z) - 200.0, margin=400.0))
+    # their marks look up the plan and to its left (user 2026-10-12)
+    for letter, right, other in ((u'A', x.Negate(), y), (u'B', y.Negate(), x)):
+        # user 2026-10-11: two real sections (60 mm deep, SMDSC 4th ed. 3.17), not views of the whole slab, through
+        # it clear of openings, their marks named A / B on the plans
+        lo, hi = _extent(box, right)
+        olo, ohi = _extent(box, other)
+        origin = _clear_cut(solid, centre, right, other, lo, hi, olo, ohi)
+        far = 60.0
+        if kind == 'foundation':
+            # deep enough for the far row of starters and their links: 60 mm left them all out, the calling-up
+            # naming bars the section did not draw (user 2026-10-17, F10)
+            far = max(far, _starters_depth(host, origin, right.CrossProduct(z_axis).Normalize()) + 60.0)
+        spec = _section(u'Section {0}-{0}'.format(letter), section_kind, origin, right, z_axis,
+                        _mm(hi - lo) / 2 + 300, thick / 2 + 300, 0.0, far)
+        spec['letter'] = letter
+        specs.append(spec)
+
+
+def _wall_specs(host, re_engine, z_axis, specs):
+    """A wall's views: an elevation square to its chord and a section clear of its openings."""
+    from Autodesk.Revit import DB  # Lazy import
+    box = _box(host, re_engine)
+    line = host.Location.Curve
+    a0, a1 = line.GetEndPoint(0), line.GetEndPoint(1)
+    chord = DB.XYZ(a1.X - a0.X, a1.Y - a0.Y, 0.0)
+    # a curved wall seen square to its chord, deep enough for the whole bow (2026-10-18, Revit 2026: an Arc has
+    # no Direction and the drawings stopped there)
+    d = chord.Normalize()
+    n = z_axis.CrossProduct(d).Normalize()
+    centre = line.Evaluate(0.5, True)
+    centre = DB.XYZ(centre.X, centre.Y, (box.Min.Z + box.Max.Z) / 2.0)
+    height = _mm(box.Max.Z - box.Min.Z)
+    thick = _mm(host.Width)
+    if isinstance(line, DB.Line):
+        specs.append(_section(u'Elevation', 'elevation', centre, d, z_axis, _mm(line.Length) / 2 + 300,
+                              height / 2 + 700, 1.0, thick / 2 + 60))
+    else:
+        mid = DB.XYZ((a0.X + a1.X) / 2.0, (a0.Y + a1.Y) / 2.0, centre.Z)
+        offsets = [(p - mid).DotProduct(n) for p in line.Tessellate()]
+        # the view's depth runs from its origin towards +n (box Z = d x z = -n, far clip at -Z)
+        front = mid + n.Multiply(min(offsets) - _ft(thick / 2.0 + 30.0))
+        specs.append(_section(u'Elevation', 'elevation', front, d, z_axis, _mm(chord.GetLength()) / 2 + 300 +
+                              thick, height / 2 + 700, 1.0, _mm(max(offsets) - min(offsets)) + thick + 90))
+    solid = None
+    try:
+        solid = re_engine.get_host_solid(host)
+    except Exception:
+        solid = None
+    # through the wall clear of its openings (user 2026-10-11: the section fell in the opening)
+    dlo, dhi = _extent(box, d)
+    cut = _clear_cut(solid, centre, z_axis, d, box.Min.Z, box.Max.Z, dlo, dhi)
+    specs.append(_section(u'Section', 'wall_section', DB.XYZ(cut.X, cut.Y, centre.Z), n, z_axis,
+                          thick / 2 + 300, height / 2 + 700, 0.0, 60.0))
+
+
+def _stair_specs(doc, host, re_engine, stair_host, z_axis, specs):
+    """A stair's views: a section along each flight and, when Revit gives it a box, a plan."""
+    data = stair_host.read_stairs(doc, host)
+    box = _box(host, re_engine) if host.get_BoundingBox(None) is not None else None
+    for i, run in enumerate(data['runs']):
+        frame = run['frame']
+        s_lo = run['lower']['s_far'] if run['lower']['kind'] == 'landing' else 0.0
+        s_hi = run['upper']['s_far'] if run['upper']['kind'] == 'landing' else run['length']
+        v_mid = (run['v_min'] + run['v_max']) / 2.0
+        z_lo = run['lower']['bottom'] - 300.0
+        z_hi = run['upper']['top']
+        origin = frame.xyz((s_lo + s_hi) / 2.0, v_mid, (z_lo + z_hi) / 2.0)
+        right = frame.u
+        specs.append(_section(u'Flight {} section'.format(i + 1), 'stair_section', origin, right,
+                              z_axis, (s_hi - s_lo) / 2 + 400, (z_hi - z_lo) / 2 + 400, 1.0,
+                              (run['v_max'] - run['v_min']) / 2 + 60))
+    if box is not None:
+        specs.append(_plan(u'Plan', 'stair_plan', _level_of(doc, host), box,
+                           _mm(box.Max.Z) + 200.0, _mm(box.Min.Z) - 200.0, margin=400.0))
+
+
+def _number_sections(specs):
+    """Number the unlettered member and wall sections 1-1, 2-2 ... in spec order."""
     number = 1
     for spec in specs:
         # SMDSC 4th ed. 3.18 / 4th ed. Fig. 6.24 (user 2026-10-11): member sections numbered 1-1, 2-2 ... on the drawing,
@@ -438,6 +462,28 @@ def view_specs(doc, hosts, re_engine, beam_rebar=None, stair_host=None):
             spec['letter'] = u'{}'.format(number)
             spec['title'] = u'Section {0}-{0}'.format(number)
             number += 1
+
+
+def view_specs(doc, hosts, re_engine, beam_rebar=None, stair_host=None):
+    """The view set of one element (or one line of beam spans), in view_plan's kinds."""
+    from Autodesk.Revit import DB  # Lazy import
+    host = hosts[0]
+    kind = host_kind(host)
+    z_axis = DB.XYZ.BasisZ
+    specs = []
+    if kind == 'column':
+        _column_specs(doc, host, hosts, re_engine, z_axis, specs)
+    elif kind == 'beam' and beam_rebar.get_beam_arc(host) is not None:
+        _curved_beam_specs(doc, host, re_engine, beam_rebar, z_axis, specs)
+    elif kind == 'beam':
+        _beam_specs(doc, hosts, re_engine, beam_rebar, z_axis, specs)
+    elif kind in ('foundation', 'floor'):
+        _slab_specs(doc, host, kind, re_engine, z_axis, specs)
+    elif kind == 'wall':
+        _wall_specs(host, re_engine, z_axis, specs)
+    elif kind == 'stairs':
+        _stair_specs(doc, host, re_engine, stair_host, z_axis, specs)
+    _number_sections(specs)
     return specs
 
 
@@ -1568,21 +1614,10 @@ def _place_on_sheets(doc, created, titleblock, sheet_numbers, view_plan, name, r
     return [s.SheetNumber for s in sheets]
 
 
-def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet_numbers,
-                        beam_rebar=None, stair_host=None, place_on_sheets=True, tag=True, sheet_group=None):
-    """
-    Views (and sheets) of one element / beam line. sheet_numbers: a list the next numbers are
-    popped from. Returns {'views': [names], 'sheets': [numbers], 'tags': n, 'errors': [...]}.
-    """
+def _view_setup(doc):
+    """The view family types, view templates and title block an element's views are made with."""
     from Autodesk.Revit import DB  # Lazy import
-    from nosa_utils.revit_helpers import element_name, get_id_value
-    kind = host_kind(hosts[0])
-    label = view_plan.stack_label([host_label(h) for h in hosts])
-    report = {'views': [], 'sheets': [], 'tags': 0, 'errors': []}
-    specs = view_specs(doc, hosts, re_engine, beam_rebar, stair_host)
-    if not specs:
-        report['errors'].append(u'{} {}: nothing to draw.'.format(_TITLES.get(kind, u'Element'), label))
-        return report
+    from nosa_utils.revit_helpers import element_name
     detail_vft = _view_family_type(doc, DB.ViewFamily.Detail)
     # a lettered section shows its mark, named on the sheet, in the plans (user 2026-10-11)
     section_vft = _view_family_type(doc, DB.ViewFamily.Section) or detail_vft
@@ -1597,6 +1632,192 @@ def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet
             titleblock = symbol
             if element_name(symbol) == TITLEBLOCK:
                 break
+    return detail_vft, section_vft, plan_vft, section_template, plan_template, titleblock
+
+
+def _views_transaction(doc, kind, label):
+    """The (unstarted) views transaction of one element, with its rollback-on-error failure guard."""
+    from Autodesk.Revit import DB  # Lazy import
+    guard = _rollback_on_error()
+    t = DB.Transaction(doc, u'NOSA — Create Views {} {}'.format(_TITLES.get(kind, u''), label))
+    options = t.GetFailureHandlingOptions()
+    options.SetFailuresPreprocessor(guard)
+    options.SetClearAfterRollback(True)
+    options.SetForcedModalHandling(False)
+    t.SetFailureHandlingOptions(options)
+    return guard, t
+
+
+def _create_views(doc, specs, scales, kind, label, rebars, hosts, report, created,
+                  plan_vft, plan_template, detail_vft, section_vft, section_template):
+    """Create each spec's plan or section view, named and titled, appending (view, spec, scale) to created."""
+    from Autodesk.Revit import DB  # Lazy import
+    for spec, scale in zip(specs, scales):
+        spec['member'] = label
+        if spec['plan'] or spec.get('as_plan'):
+            if plan_vft is None or spec['level'] is None:
+                report['errors'].append(u'{}: no plan view type or level.'.format(spec['title']))
+                continue
+            view = _create_plan(doc, plan_vft, spec)
+            _apply_template_and_scale(view, plan_template, scale)
+            if spec.get('medium'):
+                _detach_template(view, plan_template)
+                view.DetailLevel = DB.ViewDetailLevel.Medium
+                _show_framing(doc, view)
+            if spec.get('as_plan'):
+                _hide_datums(doc, view)
+            if spec.get('face'):
+                _show_face(doc, view, rebars, hosts, spec['face'])
+        else:
+            if detail_vft is None:
+                report['errors'].append(u'No detail view type in this project.')
+                break
+            view = _create_section(doc, section_vft if spec.get('letter') else detail_vft, spec)
+            _apply_template_and_scale(view, section_template, scale)
+            hide_section_marks(view)
+            if spec['kind'] in ('member_section', 'wall_section'):
+                _hide_datums(doc, view)
+        view.Name = _unique_view_name(doc, u'{} {} - {}'.format(_TITLES.get(kind, u''), label,
+                                                                 spec['title']))
+        try:
+            # the drawing names the member: each view's title on it is just its own (user 2026-10-11)
+            view.get_Parameter(DB.BuiltInParameter.VIEW_DESCRIPTION).Set(spec['title'])
+        except Exception:
+            from nosa_utils.telemetry import log_swallowed
+            log_swallowed(u'rebarautomate', u'title on sheet')
+        for rebar in rebars:
+            try:
+                rebar.SetUnobscuredInView(view, True)
+            except Exception:
+                continue
+        created.append((view, spec, scale))
+
+
+def _finish_views(doc, created, kind, label, rebars, place_on_sheets, sheet_group, report):
+    """Hide viewers, number the sections and renumber the marks of the new views; returns the reordered created."""
+    doc.Regenerate()
+    for view, spec, _scale in created:
+        if spec.get('as_plan'):
+            _hide_viewers(doc, view)
+    created = _number_in_reading_order(doc, created, kind, label)
+    if sheet_group is not None:
+        _continue_labels(doc, created, sheet_group, kind, label)
+    if UPDATE is not None:
+        for view, _spec, _scale in created:
+            UPDATE.view_made(view)       # T12.9: the user's crop and scale, before the calling-up
+    if rebars and place_on_sheets and sheet_group is None:
+        # SMDSC 4th ed. 4.5.1: these members make one new drawing, so their marks run 01 upwards across it —
+        # before the calling-up, whose callout texts carry the marks
+        import rebar_marking
+        report['marks'] = rebar_marking.renumber_drawing(doc, [r.Id for r in rebars]).get('total_positions', 0)
+    doc.Regenerate()
+    return created
+
+
+def _tag_views(doc, created, rebars, rebar_detailing, hosts, tag, report):
+    """Lay out each new view's calling-up, sections first; returns the multi-rebar annotation type id or None."""
+    from Autodesk.Revit import DB  # Lazy import
+    if tag and rebars:
+        # T8.27, SMDSC 4th ed. 6.2.2 / 3.3: typical bars, indicator lines and marks laid out outside the members,
+        # before the sheets so each viewport takes its calling-up in
+        import rebar_presentation
+        from nosa_utils import tag_engine
+        mra_type_id = tag_engine.mra_type_id(doc)
+        # the sections first: fitting their crop moves their marks on the plans and elevations, whose
+        # calling-ups keep off those marks (2026-10-18 audit: texts laid out round where the heads had been)
+        for view, spec, _scale in sorted(created, key=lambda c: c[0].ViewType != DB.ViewType.Section):
+            shown = rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
+                                             kind=spec['kind'], sections=section_refs(created, view, spec))
+            report['errors'].extend(shown.get('warnings', []))
+        return mra_type_id
+    return None
+
+
+def _defer_to_sheet_group(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, sheet_group):
+    """Hand the new views, their hosts and bars (and their re-tagging) to the drawing of their kind."""
+    from nosa_utils.revit_helpers import get_id_value
+    if sheet_group is not None and tag and rebars:
+        import rebar_presentation
+        # T9.7: the views wait for the drawing of their kind; their calling-up is redone there at a coarser
+        # scale when the sheet needs it
+        def regroup(view, created=created, rebars=rebars, hosts=hosts, mra_type_id=mra_type_id):
+            sp = dict((get_id_value(v.Id), x) for v, x, _s in created).get(get_id_value(view.Id)) or \
+                {'plan': False, 'kind': None}
+            return rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
+                                            kind=sp.get('kind'), sections=section_refs(created, view, sp))
+        for v, _sp, _sc in created:
+            sheet_group['retag'][get_id_value(v.Id)] = regroup
+    if sheet_group is not None:
+        sheet_group['pending'].extend(created)
+        for v, _sp, _sc in created:
+            sheet_group.setdefault('view_hosts', {})[get_id_value(v.Id)] = list(hosts)
+        sheet_group['hosts'].extend(hosts)
+        sheet_group['rebars'].extend(rebars)
+
+
+def _sheet_views(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, titleblock, sheet_numbers,
+                 view_plan, kind, label, report):
+    """Place the new views on their own sheets with legends, bar schedules and drawing notes."""
+    from Autodesk.Revit import DB  # Lazy import
+    from nosa_utils.revit_helpers import get_id_value
+    import rc_legends
+    legends = rc_legends.ensure(doc)
+    retag = None
+    if tag and rebars:
+        import rebar_presentation
+        specs_of = dict((get_id_value(v.Id), sp) for v, sp, _sc in created)
+
+        def retag(view):
+            # a view taken to a coarser scale to fit the sheet: its calling-up laid out again at it
+            sp = specs_of.get(get_id_value(view.Id)) or {'plan': False, 'kind': None}
+            shown = rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
+                                             kind=sp.get('kind'), sections=section_refs(created, view, sp))
+            report['errors'].extend(shown.get('warnings', []))
+    details, typical = _typical(doc, hosts, rebars)
+    report['sheets'] = _place_on_sheets(doc, created + details, titleblock, sheet_numbers, view_plan,
+                                        u'{} {} reinforcement'.format(_TITLES.get(kind, u''), label),
+                                        retag=retag, legends=legends)
+    if report['sheets']:
+        _untitle_typical(doc, report['sheets'], details)
+        # SMDSC 4th ed. 4.5.1: the member's bar schedules belong to the drawing it is detailed on
+        import bar_schedules
+        bar_schedules.stamp_drawing(doc, rebars, report['sheets'][0])
+        # SMDSC 4th ed. 3.7 (T9.6): each drawing's notes from what is on it
+        for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet):
+            if sheet.SheetNumber in report['sheets']:
+                report['errors'].extend(rc_legends.sheet_notes(doc, sheet, hosts, rebars, typical=typical,
+                                                               typical_drawing=u', '.join(report['sheets'])))
+
+
+def _tag_foreign_bars(doc, created, rebars, hosts, view_plan, report):
+    """Show the bars detailed on another drawing in the new views, then keep the calling-up inside the sheets."""
+    from nosa_utils.revit_helpers import get_id_value
+    import rebar_presentation
+    # T8.27, SMDSC 4th ed. 6.2.2: bars detailed on another drawing, once the views are on their sheets
+    own = set(get_id_value(r.Id) for r in rebars)
+    for view, _spec, _scale in created:
+        rebar_presentation.foreign_bars(doc, view, own, hosts)
+    if report['sheets']:
+        doc.Regenerate()
+        _keep_inside(doc, report['sheets'], view_plan)
+
+
+def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet_numbers,
+                        beam_rebar=None, stair_host=None, place_on_sheets=True, tag=True, sheet_group=None):
+    """
+    Views (and sheets) of one element / beam line. sheet_numbers: a list the next numbers are
+    popped from. Returns {'views': [names], 'sheets': [numbers], 'tags': n, 'errors': [...]}.
+    """
+    from Autodesk.Revit import DB  # Lazy import
+    from nosa_utils.revit_helpers import element_name
+    kind = host_kind(hosts[0])
+    label = view_plan.stack_label([host_label(h) for h in hosts])
+    report = {'views': [], 'sheets': [], 'tags': 0, 'errors': []}
+    specs = view_specs(doc, hosts, re_engine, beam_rebar, stair_host)
+    if not specs:
+        report['errors'].append(u'{} {}: nothing to draw.'.format(_TITLES.get(kind, u'Element'), label))
+        return report
+    detail_vft, section_vft, plan_vft, section_template, plan_template, titleblock = _view_setup(doc)
     rebars = [r for h in hosts for r in host_rebars(h)]
 
     if tag and rebars:
@@ -1605,13 +1826,7 @@ def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet
             rebar_presentation.bind(doc)       # the one-calling-up-per-mark parameters (SMDSC 4th ed. 4.2.1)
         except Exception as e:
             report['errors'].append(u'presentation parameters not bound: {}'.format(e))
-    guard = _rollback_on_error()
-    t = DB.Transaction(doc, u'NOSA — Create Views {} {}'.format(_TITLES.get(kind, u''), label))
-    options = t.GetFailureHandlingOptions()
-    options.SetFailuresPreprocessor(guard)
-    options.SetClearAfterRollback(True)
-    options.SetForcedModalHandling(False)
-    t.SetFailureHandlingOptions(options)
+    guard, t = _views_transaction(doc, kind, label)
     scales = [spec.get('scale') or view_plan.choose_scale('footing_section' if kind == 'foundation' else spec['kind'],
                                                           spec['size'][0], spec['size'][1]) for spec in specs]
     if kind == 'foundation':
@@ -1619,124 +1834,16 @@ def build_element_views(doc, hosts, re_engine, rebar_detailing, view_plan, sheet
     t.Start()
     created = []
     try:
-        for spec, scale in zip(specs, scales):
-            spec['member'] = label
-            if spec['plan'] or spec.get('as_plan'):
-                if plan_vft is None or spec['level'] is None:
-                    report['errors'].append(u'{}: no plan view type or level.'.format(spec['title']))
-                    continue
-                view = _create_plan(doc, plan_vft, spec)
-                _apply_template_and_scale(view, plan_template, scale)
-                if spec.get('medium'):
-                    _detach_template(view, plan_template)
-                    view.DetailLevel = DB.ViewDetailLevel.Medium
-                    _show_framing(doc, view)
-                if spec.get('as_plan'):
-                    _hide_datums(doc, view)
-                if spec.get('face'):
-                    _show_face(doc, view, rebars, hosts, spec['face'])
-            else:
-                if detail_vft is None:
-                    report['errors'].append(u'No detail view type in this project.')
-                    break
-                view = _create_section(doc, section_vft if spec.get('letter') else detail_vft, spec)
-                _apply_template_and_scale(view, section_template, scale)
-                hide_section_marks(view)
-                if spec['kind'] in ('member_section', 'wall_section'):
-                    _hide_datums(doc, view)
-            view.Name = _unique_view_name(doc, u'{} {} - {}'.format(_TITLES.get(kind, u''), label,
-                                                                     spec['title']))
-            try:
-                # the drawing names the member: each view's title on it is just its own (user 2026-10-11)
-                view.get_Parameter(DB.BuiltInParameter.VIEW_DESCRIPTION).Set(spec['title'])
-            except Exception:
-                from nosa_utils.telemetry import log_swallowed
-                log_swallowed(u'rebarautomate', u'title on sheet')
-            for rebar in rebars:
-                try:
-                    rebar.SetUnobscuredInView(view, True)
-                except Exception:
-                    continue
-            created.append((view, spec, scale))
-        doc.Regenerate()
-        for view, spec, _scale in created:
-            if spec.get('as_plan'):
-                _hide_viewers(doc, view)
-        created = _number_in_reading_order(doc, created, kind, label)
-        if sheet_group is not None:
-            _continue_labels(doc, created, sheet_group, kind, label)
-        if UPDATE is not None:
-            for view, _spec, _scale in created:
-                UPDATE.view_made(view)       # T12.9: the user's crop and scale, before the calling-up
-        if rebars and place_on_sheets and sheet_group is None:
-            # SMDSC 4th ed. 4.5.1: these members make one new drawing, so their marks run 01 upwards across it —
-            # before the calling-up, whose callout texts carry the marks
-            import rebar_marking
-            report['marks'] = rebar_marking.renumber_drawing(doc, [r.Id for r in rebars]).get('total_positions', 0)
-        doc.Regenerate()
-        if tag and rebars:
-            # T8.27, SMDSC 4th ed. 6.2.2 / 3.3: typical bars, indicator lines and marks laid out outside the members,
-            # before the sheets so each viewport takes its calling-up in
-            import rebar_presentation
-            from nosa_utils import tag_engine
-            mra_type_id = tag_engine.mra_type_id(doc)
-            # the sections first: fitting their crop moves their marks on the plans and elevations, whose
-            # calling-ups keep off those marks (2026-10-18 audit: texts laid out round where the heads had been)
-            for view, spec, _scale in sorted(created, key=lambda c: c[0].ViewType != DB.ViewType.Section):
-                shown = rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
-                                                 kind=spec['kind'], sections=section_refs(created, view, spec))
-                report['errors'].extend(shown.get('warnings', []))
-        if sheet_group is not None and tag and rebars:
-            # T9.7: the views wait for the drawing of their kind; their calling-up is redone there at a coarser
-            # scale when the sheet needs it
-            def regroup(view, created=created, rebars=rebars, hosts=hosts, mra_type_id=mra_type_id):
-                sp = dict((get_id_value(v.Id), x) for v, x, _s in created).get(get_id_value(view.Id)) or \
-                    {'plan': False, 'kind': None}
-                return rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
-                                                kind=sp.get('kind'), sections=section_refs(created, view, sp))
-            for v, _sp, _sc in created:
-                sheet_group['retag'][get_id_value(v.Id)] = regroup
-        if sheet_group is not None:
-            sheet_group['pending'].extend(created)
-            for v, _sp, _sc in created:
-                sheet_group.setdefault('view_hosts', {})[get_id_value(v.Id)] = list(hosts)
-            sheet_group['hosts'].extend(hosts)
-            sheet_group['rebars'].extend(rebars)
+        _create_views(doc, specs, scales, kind, label, rebars, hosts, report, created,
+                      plan_vft, plan_template, detail_vft, section_vft, section_template)
+        created = _finish_views(doc, created, kind, label, rebars, place_on_sheets, sheet_group, report)
+        mra_type_id = _tag_views(doc, created, rebars, rebar_detailing, hosts, tag, report)
+        _defer_to_sheet_group(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, sheet_group)
         if place_on_sheets and created and titleblock is not None and sheet_group is None:
-            import rc_legends
-            legends = rc_legends.ensure(doc)
-            retag = None
-            if tag and rebars:
-                specs_of = dict((get_id_value(v.Id), sp) for v, sp, _sc in created)
-
-                def retag(view):
-                    # a view taken to a coarser scale to fit the sheet: its calling-up laid out again at it
-                    sp = specs_of.get(get_id_value(view.Id)) or {'plan': False, 'kind': None}
-                    shown = rebar_presentation.apply(doc, view, rebars, rebar_detailing, mra_type_id, hosts=hosts,
-                                                     kind=sp.get('kind'), sections=section_refs(created, view, sp))
-                    report['errors'].extend(shown.get('warnings', []))
-            details, typical = _typical(doc, hosts, rebars)
-            report['sheets'] = _place_on_sheets(doc, created + details, titleblock, sheet_numbers, view_plan,
-                                                u'{} {} reinforcement'.format(_TITLES.get(kind, u''), label),
-                                                retag=retag, legends=legends)
-            if report['sheets']:
-                _untitle_typical(doc, report['sheets'], details)
-                # SMDSC 4th ed. 4.5.1: the member's bar schedules belong to the drawing it is detailed on
-                import bar_schedules
-                bar_schedules.stamp_drawing(doc, rebars, report['sheets'][0])
-                # SMDSC 4th ed. 3.7 (T9.6): each drawing's notes from what is on it
-                for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet):
-                    if sheet.SheetNumber in report['sheets']:
-                        report['errors'].extend(rc_legends.sheet_notes(doc, sheet, hosts, rebars, typical=typical,
-                                                                       typical_drawing=u', '.join(report['sheets'])))
+            _sheet_views(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, titleblock,
+                         sheet_numbers, view_plan, kind, label, report)
         if tag and rebars and sheet_group is None:
-            # T8.27, SMDSC 4th ed. 6.2.2: bars detailed on another drawing, once the views are on their sheets
-            own = set(get_id_value(r.Id) for r in rebars)
-            for view, _spec, _scale in created:
-                rebar_presentation.foreign_bars(doc, view, own, hosts)
-            if report['sheets']:
-                doc.Regenerate()
-                _keep_inside(doc, report['sheets'], view_plan)
+            _tag_foreign_bars(doc, created, rebars, hosts, view_plan, report)
     except Exception as e:
         t.RollBack()
         report['errors'].append(u'{} {}: {}'.format(_TITLES.get(kind, u''), label, e))
