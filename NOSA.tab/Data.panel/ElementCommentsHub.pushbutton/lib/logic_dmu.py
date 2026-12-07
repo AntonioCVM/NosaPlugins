@@ -26,7 +26,6 @@ Execute() call so UI toggles take effect immediately, matching the Pile
 Live Coordinates DMU pattern (logic_dmu.py under PileMaster).
 """
 import os
-import sys
 
 import System
 from Autodesk.Revit import DB
@@ -70,6 +69,16 @@ _TARGET_BICS = {
 
 _registered_updater = None
 _IMPORT_WARNED = False
+_LOGIC_MODULE = None
+
+
+def _comments_logic():
+    """This button's logic.py under a unique name: a bare `import logic` could load another button's."""
+    global _LOGIC_MODULE
+    if _LOGIC_MODULE is None:
+        from nosa_utils.bootstrap import load_module
+        _LOGIC_MODULE = load_module('nosa_elc_logic', os.path.join(_LIB_DIR, 'logic.py'))
+    return _LOGIC_MODULE
 
 # ---------------------------------------------------------------------------
 # Per-element "last known Type" tracking (Extensible Storage)
@@ -201,10 +210,8 @@ class ElementCommentUpdater(DB.IUpdater):
         # Lazy-import to avoid stale IronPython/CPython types after reload
         # (same pattern as PileMaster's logic_dmu.py).
         global _IMPORT_WARNED
-        if _LIB_DIR not in sys.path:
-            sys.path.insert(0, _LIB_DIR)
         try:
-            import logic as _elc_logic
+            _elc_logic = _comments_logic()
         except Exception as e:
             if not _IMPORT_WARNED:
                 _IMPORT_WARNED = True

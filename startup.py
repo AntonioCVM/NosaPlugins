@@ -8,7 +8,6 @@ never blocks the other.
 """
 import os
 import sys
-import imp
 
 _EXT_ROOT = os.path.dirname(__file__)
 _EXT_LIB = os.path.join(_EXT_ROOT, 'lib')
@@ -19,9 +18,10 @@ _ELC_LIB = os.path.join(
     _EXT_ROOT, 'NOSA.tab', 'Data.panel', 'ElementCommentsHub.pushbutton', 'lib'
 )
 
-for _p in (_EXT_LIB, _PILE_LIB, _ELC_LIB):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+# Only the shared lib goes on sys.path: each DMU loads its own button's modules
+# by absolute path, so a bare `import logic` cannot pick another button's file.
+if _EXT_LIB not in sys.path:
+    sys.path.insert(0, _EXT_LIB)
 
 
 def _load_fresh(module_name, path):
@@ -31,7 +31,8 @@ def _load_fresh(module_name, path):
             del sys.modules[module_name]
         except Exception:
             pass
-    return imp.load_source(module_name, path)
+    from nosa_utils.bootstrap import load_module
+    return load_module(module_name, path)
 
 
 def _register(module_name, path, app, dmu_unregister, label):
