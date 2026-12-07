@@ -2712,9 +2712,11 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             skip_reason = None
             try:
                 if view is None or view.IsTemplate or view.ViewType in (
-                        DB.ViewType.DrawingSheet, DB.ViewType.Schedule, DB.ViewType.Legend):
+                        DB.ViewType.DrawingSheet, DB.ViewType.Schedule, DB.ViewType.Legend,
+                        DB.ViewType.ProjectBrowser, DB.ViewType.SystemBrowser):
                     # no view to tag in (the model not the active document, a sheet or schedule open): one clear
-                    # line, not a failed tag per bar (pyRevit log, 2026-10-17)
+                    # line, not a failed tag per bar (pyRevit log, 2026-10-17); the Project Browser can be the
+                    # active view too (2026-12-07)
                     skip_reason = (u'no model view is active in "{}" - open a plan, section or elevation and '
                                    u'tag the bars from Detailing & Tools.').format(self.doc.Title)
                 elif isinstance(view, DB.View3D) and not view.IsLocked:
