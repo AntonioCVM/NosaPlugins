@@ -84,7 +84,11 @@ class ExportManager:
         try:
             # Limpiar caché al inicio para asegurar datos frescos
             Utils.clear_cache()
-            
+
+            folder_error = self._ensure_output_folder(progress_callback)
+            if folder_error:
+                return False, folder_error
+
             start_time = time.time()
             total_elements = len(self.elements)
             
@@ -126,6 +130,17 @@ class ExportManager:
 
         except Exception as e:
             return False, "Error: {}".format(str(e))
+
+    def _ensure_output_folder(self, progress_callback):
+        """Creates the output folder if missing; returns None or an error message."""
+        if not os.path.isdir(self.output_folder):
+            try:
+                os.makedirs(self.output_folder)
+            except (IOError, OSError) as e:
+                return "Error: could not create output folder '{}': {}".format(self.output_folder, e)
+            if progress_callback:
+                progress_callback("Output folder created: {}".format(self.output_folder))
+        return None
 
     def _export_element(self, element, global_idx, total_elements, progress_callback):
         """Exports one element in every selected format and updates the counters."""
@@ -488,7 +503,9 @@ class ExportManager:
                 ))
                 if self.progress_callback:
                     self.progress_callback("     ❌ Error renaming PDF: {}".format(str(rename_err)))
-            
+                self._remove_orphan_pdf(old_path, new_path)
+                return False
+
             return True
             
         except Exception as e:
@@ -525,6 +542,15 @@ class ExportManager:
         except Exception as e:
             logger.warning("Error finding the most recent PDF", e)
             return None
+
+    def _remove_orphan_pdf(self, old_path, new_path):
+        """Deletes Revit's temporary PDF left behind when the rename failed."""
+        if old_path == new_path or not os.path.exists(old_path):
+            return
+        try:
+            os.remove(old_path)
+        except (IOError, OSError) as e:
+            logger.warning("Could not remove temporary PDF {} ({})".format(old_path, e))
 
     def _snapshot_folder(self):
         """Set of every filename currently in the output folder."""
@@ -628,7 +654,9 @@ class ExportManager:
                     new_pdf, new_path, str(rename_err)
                 ))
                 debug_print("      - **ERROR Renaming PDF**: {}".format(str(rename_err)))
-            
+                self._remove_orphan_pdf(old_path, new_path)
+                return False
+
             return True
             
         except Exception as e:
