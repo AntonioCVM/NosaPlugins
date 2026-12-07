@@ -21,9 +21,14 @@ from nosa_utils.json_io import read_json, write_json
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 from nosa_utils.revit_helpers import element_name
+from nosa_utils.bootstrap import load_module
+
+_geom = load_module('waffleslab_geometry',
+                    os.path.join(os.path.dirname(__file__), 'waffle_geometry.py'))
 
 MM_TO_FEET = _uc10.MM_TO_FT
 FEET_TO_MM = _uc10.FT_TO_MM
+_LOOP_TOL_FT = 1.0 * MM_TO_FEET
 
 CONFIG_PATH = os.path.join(_PLUGIN_DIR, 'config.json')
 
@@ -120,6 +125,52 @@ def boundary_polygon_xy(boundary_curves):
     if len(poly) < 3:
         return None
     return poly
+
+
+def _append_xy(poly, pts, tol):
+    for p in pts:
+        if poly and abs(poly[-1][0] - p[0]) <= tol and abs(poly[-1][1] - p[1]) <= tol:
+            continue
+        poly.append(p)
+
+
+def build_boundary_loops(boundary_curves):
+    """Chain the picked curves into an outer loop and openings; None if they do not close."""
+    segments = []
+    for c in boundary_curves:
+        p0 = c.GetEndPoint(0)
+        p1 = c.GetEndPoint(1)
+        segments.append(((p0.X, p0.Y), (p1.X, p1.Y)))
+    chained = _geom.chain_loops(segments, _LOOP_TOL_FT)
+    if not chained:
+        return None
+
+    loops = []
+    for chain in chained:
+        curves = []
+        poly = []
+        for idx, is_reversed in chain:
+            curve = boundary_curves[idx]
+            if is_reversed:
+                curve = curve.CreateReversed()
+            curves.append(curve)
+            _append_xy(poly, _curve_samples_xy(curve), _LOOP_TOL_FT)
+        if (len(poly) > 1 and abs(poly[0][0] - poly[-1][0]) <= _LOOP_TOL_FT and
+                abs(poly[0][1] - poly[-1][1]) <= _LOOP_TOL_FT):
+            poly.pop()
+        if len(poly) < 3:
+            return None
+        loops.append((curves, poly))
+
+    outer_index = max(range(len(loops)),
+                      key=lambda k: abs(_geom.polygon_area(loops[k][1])))
+    holes = [loops[k] for k in range(len(loops)) if k != outer_index]
+    return {
+        'outer': loops[outer_index][0],
+        'holes': [h[0] for h in holes],
+        'outer_poly': loops[outer_index][1],
+        'hole_polys': [h[1] for h in holes],
+    }
 
 
 def point_in_polygon_xy(x, y, poly):
@@ -343,7 +394,28 @@ class WaffleSlabBuilder:
                 return True
         return False
 
-    def create_slab_with_recesses(self, boundary_curves, void_positions, level, base_elevation):
+    def _boundary_curve_loops(self, loops):
+        """Return a CurveLoop list: the outer boundary first, then one per opening."""
+        curve_loops = List[DB.CurveLoop]()
+
+        boundary_loop = DB.CurveLoop()
+        for curve in loops['outer']:
+            boundary_loop.Append(curve)
+        if boundary_loop.IsOpen() or not boundary_loop.HasPlane():
+            raise Exception("Boundary curves do not form a valid planar loop")
+        curve_loops.Add(boundary_loop)
+
+        for n, hole_curves in enumerate(loops['holes']):
+            hole_loop = DB.CurveLoop()
+            for curve in hole_curves:
+                hole_loop.Append(curve)
+            if hole_loop.IsOpen() or not hole_loop.HasPlane():
+                raise Exception(
+                    u"Opening {} curves do not form a valid planar loop".format(n + 1))
+            curve_loops.Add(hole_loop)
+        return curve_loops
+
+    def create_slab_with_recesses(self, loops, void_positions, level, base_elevation):
         try:
             rib_height_mm = self.total_depth - self.topping_thickness
             floor_type = create_floor_type_with_thickness(
@@ -352,15 +424,7 @@ class WaffleSlabBuilder:
             if not floor_type:
                 raise Exception("No valid floor type found")
 
-            boundary_loop = DB.CurveLoop()
-            for curve in boundary_curves:
-                boundary_loop.Append(curve)
-
-            if not boundary_loop.HasPlane():
-                raise Exception("Boundary curves do not form a valid planar loop")
-
-            curve_loops = List[DB.CurveLoop]()
-            curve_loops.Add(boundary_loop)
+            curve_loops = self._boundary_curve_loops(loops)
 
             self.output.print_md("Adding {} void loops to floor sketch...".format(len(void_positions)))
 
@@ -379,7 +443,7 @@ class WaffleSlabBuilder:
                 else:
                     self.openings_failed += 1
 
-            self.output.print_md("Successfully added {} voids to floor sketch".format(voids_added))
+            self.output.print_md(u"Prepared {} void loops for the floor sketch".format(voids_added))
 
             if level is None:
                 raise Exception("No host level for the floor")
@@ -415,7 +479,7 @@ class WaffleSlabBuilder:
             self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
             return None
 
-    def create_topping_slab(self, boundary_curves, level, base_elevation):
+    def create_topping_slab(self, loops, level, base_elevation):
         try:
             floor_type_name = u"Compression Slab {}mm".format(self.topping_thickness)
             floor_type = create_floor_type_with_thickness(self.doc, self.topping_thickness, floor_type_name, self.output)
@@ -423,15 +487,7 @@ class WaffleSlabBuilder:
             if not floor_type:
                 raise Exception("Could not create floor type for compression slab")
 
-            boundary_loop = DB.CurveLoop()
-            for curve in boundary_curves:
-                boundary_loop.Append(curve)
-
-            if not boundary_loop.HasPlane():
-                raise Exception("Boundary curves do not form a valid planar loop")
-
-            curve_loops = List[DB.CurveLoop]()
-            curve_loops.Add(boundary_loop)
+            curve_loops = self._boundary_curve_loops(loops)
 
             if level is None:
                 raise Exception("No host level for the floor")
@@ -566,7 +622,7 @@ class WaffleSlabBuilder:
                         element_name(level)))
         return level
 
-    def _void_positions(self, boundary_curves, min_x, max_x, min_y, max_y, elev_base):
+    def _void_positions(self, loops, min_x, max_x, min_y, max_y, elev_base):
         """Return the void centres inside the boundary and outside solid zones."""
         self.output.print_md("Calculating waffle void positions...")
 
@@ -577,9 +633,10 @@ class WaffleSlabBuilder:
         margin = (self.rib_width * MM_TO_FEET) + (void_dim_ft / 2.0)
 
         void_positions = []
-        poly_xy = boundary_polygon_xy(boundary_curves)
-        if poly_xy is None:
-            self.output.print_md("⚠ Could not tessellate boundary; voids use axis-aligned bounds only.")
+        outer_poly = loops['outer_poly']
+        hole_polys = loops['hole_polys']
+        # void square plus one rib width of clearance to the boundary and openings
+        half = void_dim_ft / 2.0 + self.rib_width * MM_TO_FEET
 
         void_y = min_y + grid_spacing_ft / 2.0 + margin
         while void_y < max_y - margin:
@@ -587,7 +644,9 @@ class WaffleSlabBuilder:
             while void_x < max_x - margin:
                 centre = DB.XYZ(void_x, void_y, elev_base)
 
-                if poly_xy is not None and not point_in_polygon_xy(centre.X, centre.Y, poly_xy):
+                if not _geom.rect_inside_region(void_x - half, void_y - half,
+                                                void_x + half, void_y + half,
+                                                outer_poly, hole_polys):
                     void_x += grid_spacing_ft
                     continue
 
@@ -604,14 +663,14 @@ class WaffleSlabBuilder:
         self.output.print_md("Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
         return void_positions
 
-    def _create_main_slab(self, boundary_curves, void_positions, level, elev_base):
+    def _create_main_slab(self, loops, void_positions, level, elev_base):
         """Create the main waffle floor in its own transaction; False on failure."""
         self.output.print_md("Creating waffle slab floor with voids...")
         t1 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Waffle main slab"))
         t1.Start()
         try:
             self.main_slab = self.create_slab_with_recesses(
-                boundary_curves,
+                loops,
                 void_positions,
                 level,
                 elev_base
@@ -629,13 +688,13 @@ class WaffleSlabBuilder:
             t1.Dispose()
         return True
 
-    def _create_compression_slab(self, boundary_curves, level, elev_base):
+    def _create_compression_slab(self, loops, level, elev_base):
         """Create the compression slab and join it to the main slab."""
         self.output.print_md("Creating compression slab ({} mm)...".format(self.topping_thickness))
         t2 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Compression slab"))
         t2.Start()
         try:
-            self.topping_slab = self.create_topping_slab(boundary_curves, level, elev_base)
+            self.topping_slab = self.create_topping_slab(loops, level, elev_base)
             if self.topping_slab and self.main_slab:
                 try:
                     self.doc.Regenerate()
@@ -663,14 +722,24 @@ class WaffleSlabBuilder:
         try:
             self._configure_solid_zones(boundary_curves)
             min_x, max_x, min_y, max_y, elev_base = self._boundary_extents(boundary_curves)
+            loops = build_boundary_loops(boundary_curves)
+            if loops is None:
+                self.output.print_md(
+                    u"❌ **Error**: The selected lines do not form closed loops "
+                    u"(check for gaps or overlaps).")
+                return False
+            if loops['holes']:
+                self.output.print_md(
+                    u"Boundary has {} opening(s); they are kept clear of voids.".format(
+                        len(loops['holes'])))
             level = self._resolve_host_level(level, elev_base)
             if level is None:
                 return False
             void_positions = self._void_positions(
-                boundary_curves, min_x, max_x, min_y, max_y, elev_base)
-            if not self._create_main_slab(boundary_curves, void_positions, level, elev_base):
+                loops, min_x, max_x, min_y, max_y, elev_base)
+            if not self._create_main_slab(loops, void_positions, level, elev_base):
                 return False
-            self._create_compression_slab(boundary_curves, level, elev_base)
+            self._create_compression_slab(loops, level, elev_base)
             return True
 
         except Exception as e:
