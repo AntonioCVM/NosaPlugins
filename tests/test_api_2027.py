@@ -2,8 +2,7 @@
 """Members that left the API (2025-2027): both the old and the new branch."""
 import os
 import sys
-
-import pytest
+import unittest
 
 _ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(_ROOT, 'lib'))
@@ -24,6 +23,7 @@ shape_images = _load('api2027_shape_images', _REBAR_LIB, 'shape_images.py')
 rebar_batch = _load('api2027_rebar_batch', _REBAR_LIB, 'rebar_batch.py')
 
 _METHOD = Namespace(NumberBarsIndividually=0, AssignUniqueNumberPerSet=1, MatchSetsWithIdenticalBars=2)
+_MISSING = object()
 
 
 class _Shape2027(object):
@@ -36,49 +36,62 @@ class _Shape2025(object):
         return (90, 180)[end]
 
 
-def test_hook_angle_reads_terminations_data_from_2026():
-    assert [shape_images._hook_angle(_Shape2027(), end) for end in (0, 1)] == [135, 0]
-
-
-def test_hook_angle_falls_back_before_2026():
-    assert [shape_images._hook_angle(_Shape2025(), end) for end in (0, 1)] == [90, 180]
-
-
-def _use_settings(monkeypatch, settings):
+def _use_settings(test, settings):
     dbs = Namespace(ReinforcementNumberingMethod=_METHOD,
                     ReinforcementSettings=Namespace(GetReinforcementSettings=lambda doc: settings))
     db = revit_stubs.stub_module('Autodesk.Revit.DB', {'Structure': dbs})
-    monkeypatch.setitem(sys.modules, 'Autodesk', revit_stubs.stub_module('Autodesk'))
-    monkeypatch.setitem(sys.modules, 'Autodesk.Revit', revit_stubs.stub_module('Autodesk.Revit', {'DB': db}))
-    monkeypatch.setitem(sys.modules, 'Autodesk.Revit.DB', db)
+    test._patch_item(sys.modules, 'Autodesk', revit_stubs.stub_module('Autodesk'))
+    test._patch_item(sys.modules, 'Autodesk.Revit', revit_stubs.stub_module('Autodesk.Revit', {'DB': db}))
+    test._patch_item(sys.modules, 'Autodesk.Revit.DB', db)
 
 
-@pytest.mark.parametrize('before, after, changed', [(0, 1, True), (1, 1, False), (2, 2, False)])
-def test_numbering_method_from_2026(monkeypatch, before, after, changed):
-    settings = Namespace(NumberingMethod=before, RebarVaryingLengthNumberSuffix=rebar_batch.SUBMARK_SUFFIX)
-    _use_settings(monkeypatch, settings)
-    assert rebar_batch.ensure_varying_submarks(None) is changed
-    assert settings.NumberingMethod == after
-    assert not hasattr(settings, 'NumberVaryingLengthRebarsIndividually')
+class Api2027Test(unittest.TestCase):
+
+    def _patch_item(self, mapping, key, value):
+        old = mapping.get(key, _MISSING)
+        if old is _MISSING:
+            self.addCleanup(mapping.pop, key, None)
+        else:
+            self.addCleanup(mapping.__setitem__, key, old)
+        mapping[key] = value
+
+    def test_hook_angle_reads_terminations_data_from_2026(self):
+        self.assertEqual([shape_images._hook_angle(_Shape2027(), end) for end in (0, 1)], [135, 0])
+
+    def test_hook_angle_falls_back_before_2026(self):
+        self.assertEqual([shape_images._hook_angle(_Shape2025(), end) for end in (0, 1)], [90, 180])
+
+    def test_numbering_method_from_2026(self):
+        for before, after, changed in [(0, 1, True), (1, 1, False), (2, 2, False)]:
+            with self.subTest(before=before, after=after, changed=changed):
+                settings = Namespace(NumberingMethod=before,
+                                     RebarVaryingLengthNumberSuffix=rebar_batch.SUBMARK_SUFFIX)
+                _use_settings(self, settings)
+                self.assertIs(rebar_batch.ensure_varying_submarks(None), changed)
+                self.assertEqual(settings.NumberingMethod, after)
+                self.assertFalse(hasattr(settings, 'NumberVaryingLengthRebarsIndividually'))
+
+    def test_numbering_switch_before_2026(self):
+        for individually, changed in [(True, True), (False, False)]:
+            with self.subTest(individually=individually, changed=changed):
+                settings = Namespace(NumberVaryingLengthRebarsIndividually=individually,
+                                     RebarVaryingLengthNumberSuffix=rebar_batch.SUBMARK_SUFFIX)
+                _use_settings(self, settings)
+                self.assertIs(rebar_batch.ensure_varying_submarks(None), changed)
+                self.assertIs(settings.NumberVaryingLengthRebarsIndividually, False)
+                self.assertFalse(hasattr(settings, 'NumberingMethod'))
+
+    def test_parameter_group_label(self):
+        with revit_stubs.permissive_imports():
+            inspector = _load('api2027_param_inspector', _PARAM_LIB, 'logic_param_inspector.py')
+        inspector.DB = Namespace(LabelUtils=Namespace(GetLabelForGroup=lambda group: u'Identity Data'))
+
+        def definition(empty):
+            return Namespace(GetGroupTypeId=lambda: Namespace(Empty=lambda: empty))
+
+        self.assertEqual(inspector._group_label(definition(False)), u'Identity Data')
+        self.assertEqual(inspector._group_label(definition(True)), u'Other')
 
 
-@pytest.mark.parametrize('individually, changed', [(True, True), (False, False)])
-def test_numbering_switch_before_2026(monkeypatch, individually, changed):
-    settings = Namespace(NumberVaryingLengthRebarsIndividually=individually,
-                         RebarVaryingLengthNumberSuffix=rebar_batch.SUBMARK_SUFFIX)
-    _use_settings(monkeypatch, settings)
-    assert rebar_batch.ensure_varying_submarks(None) is changed
-    assert settings.NumberVaryingLengthRebarsIndividually is False
-    assert not hasattr(settings, 'NumberingMethod')
-
-
-def test_parameter_group_label():
-    with revit_stubs.permissive_imports():
-        inspector = _load('api2027_param_inspector', _PARAM_LIB, 'logic_param_inspector.py')
-    inspector.DB = Namespace(LabelUtils=Namespace(GetLabelForGroup=lambda group: u'Identity Data'))
-
-    def definition(empty):
-        return Namespace(GetGroupTypeId=lambda: Namespace(Empty=lambda: empty))
-
-    assert inspector._group_label(definition(False)) == u'Identity Data'
-    assert inspector._group_label(definition(True)) == u'Other'
+if __name__ == '__main__':
+    unittest.main()

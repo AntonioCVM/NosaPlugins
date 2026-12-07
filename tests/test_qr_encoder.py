@@ -8,8 +8,7 @@ package, with no differences.
 import hashlib
 import os
 import sys
-
-import pytest
+import unittest
 
 _LIB = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'lib'))
 if _LIB not in sys.path:
@@ -29,28 +28,33 @@ _GOLDEN = [
 ]
 
 
-@pytest.mark.parametrize('text,ecc,size,digest', _GOLDEN)
-def test_symbol_matches_the_verified_reference(text, ecc, size, digest):
-    modules = qr_encoder.encode(text, ecc)
-    assert len(modules) == size and all(len(row) == size for row in modules)
-    flat = u''.join(u''.join(u'1' if dark else u'0' for dark in row) for row in modules)
-    assert hashlib.sha256(flat.encode('ascii')).hexdigest() == digest
+class QREncoderTest(unittest.TestCase):
+
+    def test_symbol_matches_the_verified_reference(self):
+        for text, ecc, size, digest in _GOLDEN:
+            with self.subTest(text=text[:20], ecc=ecc, size=size):
+                modules = qr_encoder.encode(text, ecc)
+                self.assertEqual(len(modules), size)
+                self.assertTrue(all(len(row) == size for row in modules))
+                flat = u''.join(u''.join(u'1' if dark else u'0' for dark in row) for row in modules)
+                self.assertEqual(hashlib.sha256(flat.encode('ascii')).hexdigest(), digest)
+
+    def test_data_capacity_matches_the_standard(self):
+        self.assertEqual(qr_encoder.num_data_codewords(1, u'M'), 16)
+        self.assertEqual(qr_encoder.num_data_codewords(40, u'L'), 2956)
+        self.assertEqual(qr_encoder.num_data_codewords(40, u'H'), 1276)
+
+    def test_text_that_does_not_fit_is_reported(self):
+        self.assertEqual(len(qr_encoder.encode(u'a' * 2953, u'L', mask=0)), 177)
+        with self.assertRaises(qr_encoder.QRDataTooLong):
+            qr_encoder.encode(u'a' * 2954, u'L', mask=0)
+
+    def test_empty_text_and_unknown_level_are_rejected(self):
+        with self.assertRaises(ValueError):
+            qr_encoder.encode(u'', u'M')
+        with self.assertRaises(ValueError):
+            qr_encoder.encode(u'a', u'X')
 
 
-def test_data_capacity_matches_the_standard():
-    assert qr_encoder.num_data_codewords(1, u'M') == 16
-    assert qr_encoder.num_data_codewords(40, u'L') == 2956
-    assert qr_encoder.num_data_codewords(40, u'H') == 1276
-
-
-def test_text_that_does_not_fit_is_reported():
-    assert len(qr_encoder.encode(u'a' * 2953, u'L', mask=0)) == 177
-    with pytest.raises(qr_encoder.QRDataTooLong):
-        qr_encoder.encode(u'a' * 2954, u'L', mask=0)
-
-
-def test_empty_text_and_unknown_level_are_rejected():
-    with pytest.raises(ValueError):
-        qr_encoder.encode(u'', u'M')
-    with pytest.raises(ValueError):
-        qr_encoder.encode(u'a', u'X')
+if __name__ == '__main__':
+    unittest.main()

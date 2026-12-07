@@ -3,8 +3,7 @@
 import os
 import sys
 import types
-
-import pytest
+import unittest
 
 _EXT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 _LIB = os.path.join(_EXT, 'lib')
@@ -20,21 +19,15 @@ _TB_LOGIC = os.path.join(
 with revit_stubs.permissive_imports():
     tb = revit_stubs.load_module('qr_tb_logic_under_test', _TB_LOGIC)
 
-
-@pytest.mark.parametrize('name', [
+_QR_NAMES = [
     u'NOSA_QR.png', u'QR.png', u'qrchimpX1024.png', u'NOSA Img QR', u'NOSA Titleblock A1 QR',
     u'NosaQR.png', u'qr-code.jpg',
-])
-def test_names_that_mark_a_qr_code(name):
-    assert tb.is_qr_name(name)
+]
 
-
-@pytest.mark.parametrize('name', [
+_NOT_QR_NAMES = [
     u'nosa orange grey.png', u'nosa.pdf', u'NOSA Img A4 Header', u'NOSA Img Teams background',
     u'Anno_Symbol_NOSA_logo', u'SQR.png', u'sqr_logo.png', u'', None,
-])
-def test_logos_and_other_images_are_never_a_qr_code(name):
-    assert not tb.is_qr_name(name)
+]
 
 
 class _Document(object):
@@ -52,30 +45,6 @@ class _Document(object):
 
 def _id(value):
     return types.SimpleNamespace(Value=value)
-
-
-def _found(placed, monkeypatch, dedicated=False):
-    document = _Document(placed)
-    monkeypatch.setattr(tb, '_elements', lambda doc, _class: doc.images)
-    return sorted(image_type.Name for image_type, _images in tb._qr_images(document, dedicated))
-
-
-def test_only_the_image_named_qr_is_chosen(monkeypatch):
-    placed = [(1, u'nosa orange grey.png'), (2, u'qrchimpX1024.png'), (3, u'nosa.pdf')]
-    assert _found(placed, monkeypatch) == [u'qrchimpX1024.png']
-
-
-def test_a_titleblock_with_a_single_unnamed_image_is_left_alone(monkeypatch):
-    assert _found([(1, u'nosa orange grey.png')], monkeypatch) == []
-
-
-def test_a_dedicated_qr_family_may_hold_one_unnamed_image(monkeypatch):
-    assert _found([(1, u'download.png')], monkeypatch, dedicated=True) == [u'download.png']
-
-
-def test_a_dedicated_qr_family_with_several_unnamed_images_is_left_alone(monkeypatch):
-    placed = [(1, u'download.png'), (2, u'logo.png')]
-    assert _found(placed, monkeypatch, dedicated=True) == []
 
 
 class _OpenFamily(object):
@@ -99,37 +68,77 @@ class _OpenFamily(object):
         return self.nested
 
 
-def test_a_nested_qr_family_is_loaded_back_and_then_the_titleblock(monkeypatch):
-    nested = _OpenFamily()
-    titleblock = _OpenFamily(nested)
-    project = types.SimpleNamespace(EditFamily=lambda _family: titleblock)
-    loaded, closed = [], []
+class QRTitleblocksTest(unittest.TestCase):
 
-    def _load_back(source, _target, name):
-        loaded.append(name)
-        source.closed = True
+    def _patch(self, obj, name, value):
+        self.addCleanup(setattr, obj, name, getattr(obj, name))
+        setattr(obj, name, value)
 
-    def _images(document, dedicated=False):
-        return [(types.SimpleNamespace(Name=u'QR.png'), [])] if document is nested else []
+    def _found(self, placed, dedicated=False):
+        document = _Document(placed)
+        self._patch(tb, '_elements', lambda doc, _class: doc.images)
+        return sorted(image_type.Name for image_type, _images in tb._qr_images(document, dedicated))
 
-    monkeypatch.setattr(tb, 'element_name', lambda item: item.Name)
-    monkeypatch.setattr(tb, '_qr_images', _images)
-    monkeypatch.setattr(tb, '_nested_qr_families',
-                        lambda _document: [types.SimpleNamespace(Name=u'NOSA Img QR')])
-    monkeypatch.setattr(tb, '_reload_images', lambda *_args: None)
-    monkeypatch.setattr(tb, '_load_back', _load_back)
-    monkeypatch.setattr(tb, '_close', closed.append)
-    monkeypatch.setattr(tb, 'log_error', lambda *_args: None)
-    project.Application = types.SimpleNamespace(VersionNumber=u'2027')
+    def test_names_that_mark_a_qr_code(self):
+        for name in _QR_NAMES:
+            with self.subTest(name=name):
+                self.assertTrue(tb.is_qr_name(name))
 
-    family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock')
-    assert tb._update_family(project, family, u'x.png') == (
-        'ok', u'QR replaced: NOSA Img QR')
-    assert loaded == [u'NOSA Img QR', u'NOSA Titleblock'] and not closed
+    def test_logos_and_other_images_are_never_a_qr_code(self):
+        for name in _NOT_QR_NAMES:
+            with self.subTest(name=name):
+                self.assertFalse(tb.is_qr_name(name))
+
+    def test_only_the_image_named_qr_is_chosen(self):
+        placed = [(1, u'nosa orange grey.png'), (2, u'qrchimpX1024.png'), (3, u'nosa.pdf')]
+        self.assertEqual(self._found(placed), [u'qrchimpX1024.png'])
+
+    def test_a_titleblock_with_a_single_unnamed_image_is_left_alone(self):
+        self.assertEqual(self._found([(1, u'nosa orange grey.png')]), [])
+
+    def test_a_dedicated_qr_family_may_hold_one_unnamed_image(self):
+        self.assertEqual(self._found([(1, u'download.png')], dedicated=True), [u'download.png'])
+
+    def test_a_dedicated_qr_family_with_several_unnamed_images_is_left_alone(self):
+        placed = [(1, u'download.png'), (2, u'logo.png')]
+        self.assertEqual(self._found(placed, dedicated=True), [])
+
+    def test_a_nested_qr_family_is_loaded_back_and_then_the_titleblock(self):
+        nested = _OpenFamily()
+        titleblock = _OpenFamily(nested)
+        project = types.SimpleNamespace(EditFamily=lambda _family: titleblock)
+        loaded, closed = [], []
+
+        def _load_back(source, _target, name):
+            loaded.append(name)
+            source.closed = True
+
+        def _images(document, dedicated=False):
+            return [(types.SimpleNamespace(Name=u'QR.png'), [])] if document is nested else []
+
+        self._patch(tb, 'element_name', lambda item: item.Name)
+        self._patch(tb, '_qr_images', _images)
+        self._patch(tb, '_nested_qr_families',
+                    lambda _document: [types.SimpleNamespace(Name=u'NOSA Img QR')])
+        self._patch(tb, '_reload_images', lambda *_args: None)
+        self._patch(tb, '_load_back', _load_back)
+        self._patch(tb, '_close', closed.append)
+        self._patch(tb, 'log_error', lambda *_args: None)
+        project.Application = types.SimpleNamespace(VersionNumber=u'2027')
+
+        family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock')
+        self.assertEqual(tb._update_family(project, family, u'x.png'), (
+            'ok', u'QR replaced: NOSA Img QR'))
+        self.assertEqual(loaded, [u'NOSA Img QR', u'NOSA Titleblock'])
+        self.assertFalse(closed)
+
+    def test_every_copy_of_the_qr_image_is_grouped_with_its_type(self):
+        document = _Document([(2, u'QR.png'), (2, u'QR.png')])
+        self._patch(tb, '_elements', lambda doc, _class: doc.images)
+        ((image_type, images),) = tb._qr_images(document)
+        self.assertEqual(image_type.Name, u'QR.png')
+        self.assertEqual(len(images), 2)
 
 
-def test_every_copy_of_the_qr_image_is_grouped_with_its_type(monkeypatch):
-    document = _Document([(2, u'QR.png'), (2, u'QR.png')])
-    monkeypatch.setattr(tb, '_elements', lambda doc, _class: doc.images)
-    ((image_type, images),) = tb._qr_images(document)
-    assert image_type.Name == u'QR.png' and len(images) == 2
+if __name__ == '__main__':
+    unittest.main()
