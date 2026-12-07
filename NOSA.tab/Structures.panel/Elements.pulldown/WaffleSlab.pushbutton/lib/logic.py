@@ -499,152 +499,178 @@ class WaffleSlabBuilder:
                 self.output.print_md("⚠ Void loop error: {}".format(str(e)))
             return None
 
+    def _configure_solid_zones(self, boundary_curves):
+        """Detect columns and ask the user how to build their solid zones."""
+        from pyrevit import forms
+
+        num_cols = self.detect_columns(boundary_curves)
+
+        zone_mode = 'auto'
+        global_radius = None
+
+        if num_cols > 0:
+            zone_config = forms.CommandSwitchWindow.show(
+                ['Automatic (from column size)', 'Custom global radius', 'Skip solid zones'],
+                message='Configure solid zones around {} columns:'.format(num_cols)
+            )
+
+            if zone_config == 'Custom global radius':
+                radius_str = forms.ask_for_string(
+                    prompt='Enter solid zone radius in mm\n(distance from column center):',
+                    default=str(int(self.grid_spacing * 1.5)),
+                    title='Solid Zone Radius'
+                )
+                if radius_str:
+                    try:
+                        global_radius = int(radius_str)
+                        zone_mode = 'global'
+                    except ValueError:
+                        self.output.print_md("⚠ Invalid radius, using automatic mode")
+            elif zone_config == 'Skip solid zones':
+                zone_mode = 'skip'
+
+        if zone_mode != 'skip':
+            self.compute_solid_zones(mode=zone_mode, global_radius=global_radius)
+            self.output.print_md("**Detected {} columns with solid zones ({})**".format(
+                num_cols,
+                "{}mm radius".format(global_radius) if zone_mode == 'global' else "automatic"
+            ))
+        else:
+            self.output.print_md("**Detected {} columns (no solid zones)**".format(num_cols))
+
+    def _boundary_extents(self, boundary_curves):
+        """Return (min_x, max_x, min_y, max_y, elev_base) of the boundary end points."""
+        points = []
+        for c in boundary_curves:
+            points.append(c.GetEndPoint(0))
+            points.append(c.GetEndPoint(1))
+
+        min_x = min(p.X for p in points)
+        max_x = max(p.X for p in points)
+        min_y = min(p.Y for p in points)
+        max_y = max(p.Y for p in points)
+        elev_base = min(p.Z for p in points)
+        return min_x, max_x, min_y, max_y, elev_base
+
+    def _resolve_host_level(self, level, elev_base):
+        """Return the host level, or None after reporting that no level exists."""
+        if not level:
+            level = resolve_slab_level(self.doc, elev_base)
+            if level is None:
+                self.output.print_md(
+                    u"❌ **Error**: No level found in the model to host the waffle slab.")
+                return None
+            if getattr(self.doc.ActiveView, 'GenLevel', None) is None:
+                self.output.print_md(
+                    u"Active view has no associated level — using level **{}**.".format(
+                        element_name(level)))
+        return level
+
+    def _void_positions(self, boundary_curves, min_x, max_x, min_y, max_y, elev_base):
+        """Return the void centres inside the boundary and outside solid zones."""
+        self.output.print_md("Calculating waffle void positions...")
+
+        grid_spacing_ft = self.grid_spacing * MM_TO_FEET
+        void_dim = self.grid_spacing - self.rib_width
+
+        void_dim_ft = void_dim * MM_TO_FEET
+        margin = (self.rib_width * MM_TO_FEET) + (void_dim_ft / 2.0)
+
+        void_positions = []
+        poly_xy = boundary_polygon_xy(boundary_curves)
+        if poly_xy is None:
+            self.output.print_md("⚠ Could not tessellate boundary; voids use axis-aligned bounds only.")
+
+        void_y = min_y + grid_spacing_ft / 2.0 + margin
+        while void_y < max_y - margin:
+            void_x = min_x + grid_spacing_ft / 2.0 + margin
+            while void_x < max_x - margin:
+                centre = DB.XYZ(void_x, void_y, elev_base)
+
+                if poly_xy is not None and not point_in_polygon_xy(centre.X, centre.Y, poly_xy):
+                    void_x += grid_spacing_ft
+                    continue
+
+                if not self.point_in_solid_zone(centre):
+                    void_positions.append({
+                        'centro': centre,
+                        'dim_x': void_dim,
+                        'dim_y': void_dim
+                    })
+
+                void_x += grid_spacing_ft
+            void_y += grid_spacing_ft
+
+        self.output.print_md("Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
+        return void_positions
+
+    def _create_main_slab(self, boundary_curves, void_positions, level, elev_base):
+        """Create the main waffle floor in its own transaction; False on failure."""
+        self.output.print_md("Creating waffle slab floor with voids...")
+        t1 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Waffle main slab"))
+        t1.Start()
+        try:
+            self.main_slab = self.create_slab_with_recesses(
+                boundary_curves,
+                void_positions,
+                level,
+                elev_base
+            )
+            if not self.main_slab:
+                raise Exception("Failed to create waffle slab floor")
+            t1.Commit()
+        except Exception as e:
+            if t1.HasStarted() and not t1.HasEnded():
+                t1.RollBack()
+            self.output.print_md("❌ **Error**: {}".format(str(e)))
+            self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
+            return False
+        finally:
+            t1.Dispose()
+        return True
+
+    def _create_compression_slab(self, boundary_curves, level, elev_base):
+        """Create the compression slab and join it to the main slab."""
+        self.output.print_md("Creating compression slab ({} mm)...".format(self.topping_thickness))
+        t2 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Compression slab"))
+        t2.Start()
+        try:
+            self.topping_slab = self.create_topping_slab(boundary_curves, level, elev_base)
+            if self.topping_slab and self.main_slab:
+                try:
+                    self.doc.Regenerate()
+                    DB.JoinGeometryUtils.JoinGeometry(
+                        self.doc, self.main_slab, self.topping_slab)
+                except Exception as e:
+                    # Cosmetic only — both floors still exist and work
+                    # independently even if the seam between them stays
+                    # visible.
+                    self.output.print_md(
+                        "⚠ Could not join main slab and compression slab "
+                        "(both created, seam may remain visible): {}".format(str(e)))
+            t2.Commit()
+        except Exception as e:
+            if t2.HasStarted() and not t2.HasEnded():
+                t2.RollBack()
+            self.output.print_md("⚠ Compression slab failed (main waffle slab kept): {}".format(str(e)))
+        else:
+            if not self.topping_slab:
+                self.output.print_md("⚠ Warning: Compression slab was not created")
+        finally:
+            t2.Dispose()
+
     def generate_waffle_slab(self, boundary_curves, level=None):
         try:
-            from pyrevit import forms
-
-            num_cols = self.detect_columns(boundary_curves)
-
-            zone_mode = 'auto'
-            global_radius = None
-
-            if num_cols > 0:
-                zone_config = forms.CommandSwitchWindow.show(
-                    ['Automatic (from column size)', 'Custom global radius', 'Skip solid zones'],
-                    message='Configure solid zones around {} columns:'.format(num_cols)
-                )
-
-                if zone_config == 'Custom global radius':
-                    radius_str = forms.ask_for_string(
-                        prompt='Enter solid zone radius in mm\n(distance from column center):',
-                        default=str(int(self.grid_spacing * 1.5)),
-                        title='Solid Zone Radius'
-                    )
-                    if radius_str:
-                        try:
-                            global_radius = int(radius_str)
-                            zone_mode = 'global'
-                        except ValueError:
-                            self.output.print_md("⚠ Invalid radius, using automatic mode")
-                elif zone_config == 'Skip solid zones':
-                    zone_mode = 'skip'
-
-            if zone_mode != 'skip':
-                self.compute_solid_zones(mode=zone_mode, global_radius=global_radius)
-                self.output.print_md("**Detected {} columns with solid zones ({})**".format(
-                    num_cols,
-                    "{}mm radius".format(global_radius) if zone_mode == 'global' else "automatic"
-                ))
-            else:
-                self.output.print_md("**Detected {} columns (no solid zones)**".format(num_cols))
-
-            points = []
-            for c in boundary_curves:
-                points.append(c.GetEndPoint(0))
-                points.append(c.GetEndPoint(1))
-
-            min_x = min(p.X for p in points)
-            max_x = max(p.X for p in points)
-            min_y = min(p.Y for p in points)
-            max_y = max(p.Y for p in points)
-            elev_base = min(p.Z for p in points)
-
-            if not level:
-                level = resolve_slab_level(self.doc, elev_base)
-                if level is None:
-                    self.output.print_md(
-                        u"❌ **Error**: No level found in the model to host the waffle slab.")
-                    return False
-                if getattr(self.doc.ActiveView, 'GenLevel', None) is None:
-                    self.output.print_md(
-                        u"Active view has no associated level — using level **{}**.".format(
-                            element_name(level)))
-
-            self.output.print_md("Calculating waffle void positions...")
-
-            grid_spacing_ft = self.grid_spacing * MM_TO_FEET
-            void_dim = self.grid_spacing - self.rib_width
-
-            void_dim_ft = void_dim * MM_TO_FEET
-            margin = (self.rib_width * MM_TO_FEET) + (void_dim_ft / 2.0)
-
-            void_positions = []
-            poly_xy = boundary_polygon_xy(boundary_curves)
-            if poly_xy is None:
-                self.output.print_md("⚠ Could not tessellate boundary; voids use axis-aligned bounds only.")
-
-            void_y = min_y + grid_spacing_ft / 2.0 + margin
-            while void_y < max_y - margin:
-                void_x = min_x + grid_spacing_ft / 2.0 + margin
-                while void_x < max_x - margin:
-                    centre = DB.XYZ(void_x, void_y, elev_base)
-
-                    if poly_xy is not None and not point_in_polygon_xy(centre.X, centre.Y, poly_xy):
-                        void_x += grid_spacing_ft
-                        continue
-
-                    if not self.point_in_solid_zone(centre):
-                        void_positions.append({
-                            'centro': centre,
-                            'dim_x': void_dim,
-                            'dim_y': void_dim
-                        })
-
-                    void_x += grid_spacing_ft
-                void_y += grid_spacing_ft
-
-            self.output.print_md("Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
-
-            self.output.print_md("Creating waffle slab floor with voids...")
-            t1 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Waffle main slab"))
-            t1.Start()
-            try:
-                self.main_slab = self.create_slab_with_recesses(
-                    boundary_curves,
-                    void_positions,
-                    level,
-                    elev_base
-                )
-                if not self.main_slab:
-                    raise Exception("Failed to create waffle slab floor")
-                t1.Commit()
-            except Exception as e:
-                if t1.HasStarted() and not t1.HasEnded():
-                    t1.RollBack()
-                self.output.print_md("❌ **Error**: {}".format(str(e)))
-                self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
+            self._configure_solid_zones(boundary_curves)
+            min_x, max_x, min_y, max_y, elev_base = self._boundary_extents(boundary_curves)
+            level = self._resolve_host_level(level, elev_base)
+            if level is None:
                 return False
-            finally:
-                t1.Dispose()
-
-            self.output.print_md("Creating compression slab ({} mm)...".format(self.topping_thickness))
-            t2 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Compression slab"))
-            t2.Start()
-            try:
-                self.topping_slab = self.create_topping_slab(boundary_curves, level, elev_base)
-                if self.topping_slab and self.main_slab:
-                    try:
-                        self.doc.Regenerate()
-                        DB.JoinGeometryUtils.JoinGeometry(
-                            self.doc, self.main_slab, self.topping_slab)
-                    except Exception as e:
-                        # Cosmetic only — both floors still exist and work
-                        # independently even if the seam between them stays
-                        # visible.
-                        self.output.print_md(
-                            "⚠ Could not join main slab and compression slab "
-                            "(both created, seam may remain visible): {}".format(str(e)))
-                t2.Commit()
-            except Exception as e:
-                if t2.HasStarted() and not t2.HasEnded():
-                    t2.RollBack()
-                self.output.print_md("⚠ Compression slab failed (main waffle slab kept): {}".format(str(e)))
-            else:
-                if not self.topping_slab:
-                    self.output.print_md("⚠ Warning: Compression slab was not created")
-            finally:
-                t2.Dispose()
-
+            void_positions = self._void_positions(
+                boundary_curves, min_x, max_x, min_y, max_y, elev_base)
+            if not self._create_main_slab(boundary_curves, void_positions, level, elev_base):
+                return False
+            self._create_compression_slab(boundary_curves, level, elev_base)
             return True
 
         except Exception as e:
