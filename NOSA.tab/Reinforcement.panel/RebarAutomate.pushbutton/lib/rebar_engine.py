@@ -2324,7 +2324,8 @@ class RebarWrapper(object):
                                        u'{:.0f} mm off)'.format(error))
                     return None
                 if end_margin_mm > 0.0 and not inset_bar_ends(self.doc, rebar, end_margin_mm):
-                    log_swallowed(_LOG, u'create_varying_set: ends not inset')
+                    # not inside an except: log_swallowed would record an unrelated, older exception
+                    _log_info(_LOG, u'create_varying_set: bar ends of a varying set could not be inset')
                 chain = list(curve_chains[0])
                 if len(chain) == 1 and isinstance(chain[0], DB.Line):
                     round_straight_like_total(rebar)
