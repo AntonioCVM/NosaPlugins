@@ -815,22 +815,8 @@ def read_current_for_sheet(doc, sheet_dict, config):
     }
 
 
-def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
-    """
-    Suggest NOSA v2.2 fields for a sheet.
-    Returns dict with f1-f9, sources, current_fields, new_number, status, status_label, message.
-    """
-    sheet, _, current, name = _resolve_sheet(doc, sheet_dict)
-    parsed = parse_nosa_number(current)
-    params = _sp.read_nosa_fields_from_sheet(doc, sheet) if sheet else {}
-    row_params = _sheet_row_params(sheet_dict)
-    package = _read_package(sheet_dict, sheet)
-    building_key = building_key_from_name(name)
-
-    current_fields = _current_field_values(parsed, params, row_params, config)
-    current_fields[u'f9'] = name
-    sources = {}
-
+def _suggest_f1(doc, sheet, parsed, params, row_params, config, sources):
+    """Pick F1 (project number) and record its source."""
     raw_f1 = _first_nonempty(
         (parsed or {}).get(u'f1'),
         params.get(u'f1'),
@@ -845,7 +831,11 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
             _sp.read_project_number(doc, sheet) if sheet else u'')),
         (u'Config default', _normalise_f1(config.get(u'f1', u''))),
     ])
+    return f1
 
+
+def _suggest_f3(doc, sheet, name, parsed, params, row_params, sources):
+    """Pick F3 (functional breakdown) and record its source."""
     f3, sources[u'f3'] = _pick_with_source([
         (u'Sheet name keyword', suggest_f3_strong_from_name(name)),
         (u'Sheet name keyword', suggest_f3_from_name(name)),
@@ -862,7 +852,11 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
         # the row will show as needing review instead of a wrong F3.
         f3 = u''
         sources[u'f3'] = u'Unresolved — set manually'
+    return f3
 
+
+def _suggest_f4(doc, sheet, name, parsed, params, row_params, config, sources):
+    """Pick F4 (spatial breakdown) and record its source."""
     f4 = suggest_f4_from_sheet_name(name)
     if f4:
         sources[u'f4'] = u'Sheet name (level)'
@@ -879,7 +873,11 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
         if not f4:
             f4 = config.get(u'f4', u'XXX')
             sources[u'f4'] = u'Config default'
+    return f4
 
+
+def _suggest_f5_f6(parsed, params, row_params, config, sources):
+    """Pick F5 (form) and F6 (discipline) and record their sources."""
     f5, sources[u'f5'] = _pick_with_source([
         (u'Existing NOSA number', (parsed or {}).get(u'f5')),
         (u'Sheet / title block parameter', params.get(u'f5')),
@@ -893,7 +891,11 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
         (u'Drawing index data', row_params.get(u'Discipline')),
         (u'Config default', config.get(u'f6', u'S')),
     ])
+    return f5, f6
 
+
+def _suggest_f7(name, current, f3, parsed, params, row_params, sources):
+    """Pick F7 (document number) and record its source."""
     f7, sources[u'f7'] = _pick_with_source([
         (u'Existing NOSA number', (parsed or {}).get(u'f7')),
         (u'Sheet / title block parameter', params.get(u'f7')),
@@ -912,7 +914,11 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
                 sources[u'f7'] = u'Functional breakdown hint'
             else:
                 sources[u'f7'] = u'Unresolved — set manually'
+    return f7
 
+
+def _suggest_f8(parsed, params, row_params, sources):
+    """Pick F8 (revision) and record its source."""
     f8, sources[u'f8'] = _pick_with_source([
         (u'Existing NOSA number', (parsed or {}).get(u'f8')),
         (u'Sheet / title block parameter', params.get(u'f8')),
@@ -920,23 +926,12 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
     ])
     if not f8:
         sources[u'f8'] = u'(empty — set when issuing)'
+    return f8
 
-    f2 = _sp.NOSA_ORIGINATOR
-    sources[u'f2'] = u'NOSA protocol (fixed)'
-    f9 = name
-    sources[u'f9'] = u'Current sheet title'
 
-    errors = validate_fields(f1, f3, f4, f5, f6, f7, f8)
-    try:
-        new_number = _sp.build_nosa_number(f1, f3, f4, f5, f6, f7, f8)
-    except Exception:
-        new_number = u''
-
-    current_display = _build_display_number(current_fields)
-    if not current_display and sheet:
-        current_display = _sp.build_nosa_display_from_sheet(doc, sheet)
-    current_f7 = current_fields.get(u'f7') or (parsed or {}).get(u'f7') or current
-
+def _suggest_status(errors, new_number, current_display, parsed,
+                    existing_numbers, f7, current_f7):
+    """Return (status, status_label, message) for a suggested sheet number."""
     status = u'ok'
     status_label = u'OK'
     message = u'Compliant with NOSA v2.2.'
@@ -958,7 +953,13 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
         status = u'error'
         status_label = u'Error'
         message = u'Duplicate: another sheet already uses this document number.'
+    return status, status_label, message
 
+
+def _suggest_result(f1, f2, f3, f4, f5, f6, f7, f8, f9, package, name,
+                    building_key, current_fields, sources, new_number,
+                    status, status_label, message):
+    """Build the result dict returned by suggest_bulk_for_sheet."""
     suggested_fields = {
         u'f1': f1, u'f2': f2, u'f3': f3, u'f4': f4, u'f5': f5,
         u'f6': f6, u'f7': f7, u'f8': f8, u'f9': f9,
@@ -977,6 +978,54 @@ def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
         u'status_label': status_label,
         u'message': message,
     }
+
+
+def suggest_bulk_for_sheet(doc, sheet_dict, config, existing_numbers=None):
+    """
+    Suggest NOSA v2.2 fields for a sheet.
+    Returns dict with f1-f9, sources, current_fields, new_number, status, status_label, message.
+    """
+    sheet, _, current, name = _resolve_sheet(doc, sheet_dict)
+    parsed = parse_nosa_number(current)
+    params = _sp.read_nosa_fields_from_sheet(doc, sheet) if sheet else {}
+    row_params = _sheet_row_params(sheet_dict)
+    package = _read_package(sheet_dict, sheet)
+    building_key = building_key_from_name(name)
+
+    current_fields = _current_field_values(parsed, params, row_params, config)
+    current_fields[u'f9'] = name
+    sources = {}
+
+    f1 = _suggest_f1(doc, sheet, parsed, params, row_params, config, sources)
+    f3 = _suggest_f3(doc, sheet, name, parsed, params, row_params, sources)
+    f4 = _suggest_f4(doc, sheet, name, parsed, params, row_params, config, sources)
+    f5, f6 = _suggest_f5_f6(parsed, params, row_params, config, sources)
+    f7 = _suggest_f7(name, current, f3, parsed, params, row_params, sources)
+    f8 = _suggest_f8(parsed, params, row_params, sources)
+
+    f2 = _sp.NOSA_ORIGINATOR
+    sources[u'f2'] = u'NOSA protocol (fixed)'
+    f9 = name
+    sources[u'f9'] = u'Current sheet title'
+
+    errors = validate_fields(f1, f3, f4, f5, f6, f7, f8)
+    try:
+        new_number = _sp.build_nosa_number(f1, f3, f4, f5, f6, f7, f8)
+    except Exception:
+        new_number = u''
+
+    current_display = _build_display_number(current_fields)
+    if not current_display and sheet:
+        current_display = _sp.build_nosa_display_from_sheet(doc, sheet)
+    current_f7 = current_fields.get(u'f7') or (parsed or {}).get(u'f7') or current
+
+    status, status_label, message = _suggest_status(
+        errors, new_number, current_display, parsed,
+        existing_numbers, f7, current_f7)
+
+    return _suggest_result(f1, f2, f3, f4, f5, f6, f7, f8, f9, package, name,
+                           building_key, current_fields, sources, new_number,
+                           status, status_label, message)
 
 
 def apply_sheet_number(doc, sheet_id, new_number, new_name=None,
