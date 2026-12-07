@@ -10,6 +10,7 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value, element_id_from_int
+from nosa_utils.collectors import solid_fill_pattern
 
 _PALETTE = [
     (220, 60,  60),  (255, 130,  0),  (255, 200,  0),  (50,  180, 80),
@@ -123,17 +124,8 @@ def apply_overrides(doc, view, value_map, color_assignments):
 
 
 def _get_solid_fill_pattern_id(doc):
-    try:
-        fps = DB.FilteredElementCollector(doc) \
-                .OfClass(DB.FillPatternElement) \
-                .ToElements()
-        for fp in fps:
-            pat = fp.GetFillPattern()
-            if pat.IsSolidFill:
-                return fp.Id
-    except Exception:
-        log_swallowed(_LOG, u'_get_solid_fill_pattern_id')
-    return None
+    fp = solid_fill_pattern(doc, log_key=_LOG, log_where=u'_get_solid_fill_pattern_id')
+    return fp.Id if fp is not None else None
 
 
 def clear_overrides(doc, view, value_map):

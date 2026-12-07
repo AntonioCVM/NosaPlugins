@@ -9,6 +9,7 @@ import math, io, csv
 from collections import defaultdict
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, level_id_of
+from nosa_utils.collectors import collect_levels
 from nosa_utils.rebar_read import read_rebar
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarhub.schedule'
@@ -56,9 +57,7 @@ HOST_FILTER_NAMES = None  # populated lazily via get_host_filter_names()
 
 
 def get_levels(doc):
-    levels = sorted(
-        DB.FilteredElementCollector(doc).OfClass(DB.Level).ToElements(),
-        key=lambda lv: lv.Elevation)
+    levels = collect_levels(doc)
     return [(lv.Name, get_id_value(lv.Id)) for lv in levels]
 
 

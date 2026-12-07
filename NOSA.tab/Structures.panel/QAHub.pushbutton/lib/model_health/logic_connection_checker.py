@@ -5,7 +5,7 @@ for structural beams and columns.
 """
 from Autodesk.Revit import DB
 from System.Collections.Generic import List
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'ModelHealthHub/connection_checker'
 
@@ -15,13 +15,7 @@ def _collect(doc, bic):
                   .WhereElementIsNotElementType().ToElements())
 
 def _level_name(doc, el):
-    try:
-        lid = el.LevelId
-        if lid and lid != DB.ElementId.InvalidElementId:
-            lv = doc.GetElement(lid)
-            if lv: return lv.Name
-    except Exception: log_swallowed(_LOG, u'_level_name')
-    return '—'
+    return level_name(doc, el, use_level_id=True, default='—', log_key=_LOG, log_where=u'_level_name')
 
 # ── Analytical model check ────────────────────────────────────────────────────
 

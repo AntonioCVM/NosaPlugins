@@ -212,21 +212,8 @@ def set_curves(frame, bar_set):
 
 def _rollback_on_error():
     """A failures preprocessor that rolls the transaction back on any error (never a dialog)."""
-    from Autodesk.Revit import DB  # Lazy import
-
-    class RollbackOnError(DB.IFailuresPreprocessor):
-        def __init__(self):
-            self.errors = []
-
-        def PreprocessFailures(self, accessor):
-            accessor.DeleteAllWarnings()
-            errors = [f for f in accessor.GetFailureMessages()
-                      if f.GetSeverity() != DB.FailureSeverity.Warning]
-            if not errors:
-                return DB.FailureProcessingResult.Continue
-            self.errors.extend(f.GetDescriptionText() for f in errors)
-            return DB.FailureProcessingResult.ProceedWithRollBack
-    return RollbackOnError()
+    from nosa_utils.transactions import rollback_on_error  # Lazy import (Revit API)
+    return rollback_on_error()
 
 
 def create_set(wrapper, host, frame, bar_set, bar_type):

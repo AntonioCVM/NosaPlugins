@@ -141,7 +141,7 @@ pruebas de humo por versión (Parte 15).
   los `imp.load_source` dispersos.
 - **`nosa_utils/revit_helpers.py`** — `get_id_value` / `element_id_from_int` / `coerce_element_id`
   ya cubren el corte 2024→2025 de `ElementId`. `collect_by_*`, `get/set_parameter_value`,
-  `safe_transaction`.
+  `level_name`. Transactions: `nosa_utils/transactions.py`.
 - **`nosa_utils/param_element_ops.py`** — Lectura/escritura genérica de parámetros,
   `apply_param_batch`, `discover_param_specs`. Reutilizable para el writer de shared params.
 - **`nosa_utils/base_window.py`** — `NOSAWindow` + `LoadConfig`/`SaveConfig` (JSON por plugin

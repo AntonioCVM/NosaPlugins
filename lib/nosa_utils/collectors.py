@@ -119,6 +119,17 @@ def collect_levels(doc):
     return sorted(levels, key=lambda lv: lv.Elevation)
 
 
+def solid_fill_pattern(doc, log_key=None, log_where=u'solid_fill_pattern'):
+    """First FillPatternElement whose pattern is solid fill, in collector order; None if none."""
+    try:
+        for fp in DB.FilteredElementCollector(doc).OfClass(DB.FillPatternElement).ToElements():
+            if fp.GetFillPattern().IsSolidFill:
+                return fp
+    except Exception:
+        log_swallowed(log_key or _LOG, log_where)
+    return None
+
+
 def collect_families(doc, category=None):
     """Family elements, optionally filtered by BuiltInCategory."""
     col = DB.FilteredElementCollector(doc).OfClass(DB.Family)

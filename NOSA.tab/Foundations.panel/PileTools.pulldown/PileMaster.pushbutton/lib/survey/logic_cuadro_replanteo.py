@@ -7,7 +7,8 @@ and returns their survey coordinates (X, Y, Z) with descriptive attributes.
 """
 import math, io, csv
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value, element_name
+from nosa_utils.revit_helpers import get_id_value, element_name, level_name
+from nosa_utils.collectors import collect_levels
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'surveyexport'
@@ -160,18 +161,8 @@ def _is_pilecap(el, doc):
 
 
 def _level_name(el, doc):
-    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                DB.BuiltInParameter.LEVEL_PARAM,
-                DB.BuiltInParameter.SCHEDULE_LEVEL_PARAM]:
-        try:
-            p = el.get_Parameter(bip)
-            if p and p.HasValue:
-                lv = doc.GetElement(p.AsElementId())
-                if lv:
-                    return lv.Name or u''
-        except Exception:
-            log_swallowed(_LOG, u'_level_name')
-    return u''
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'SCHEDULE_LEVEL_PARAM'),
+                      default=u'', log_key=_LOG, log_where=u'_level_name')
 
 
 def _material_name(el, doc):
@@ -366,9 +357,7 @@ def collect_survey(doc, options):
 # ── levels ────────────────────────────────────────────────────────────────────
 
 def get_levels(doc):
-    levels = sorted(
-        DB.FilteredElementCollector(doc).OfClass(DB.Level).ToElements(),
-        key=lambda lv: lv.Elevation)
+    levels = collect_levels(doc)
     return [(lv.Name, get_id_value(lv.Id)) for lv in levels]
 
 

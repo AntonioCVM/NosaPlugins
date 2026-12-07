@@ -10,7 +10,7 @@ Checks:
   5. Beam/column end connectivity (using analytical member API where available)
 """
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils import analytical as _analytical
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
@@ -58,18 +58,8 @@ def _mark(el):
 
 
 def _level_name(el, doc):
-    for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                DB.BuiltInParameter.LEVEL_PARAM,
-                DB.BuiltInParameter.SCHEDULE_LEVEL_PARAM]:
-        try:
-            p = el.get_Parameter(bip)
-            if p and p.HasValue:
-                lv = doc.GetElement(p.AsElementId())
-                if lv:
-                    return lv.Name or ''
-        except Exception:
-            log_swallowed(_LOG, u'_level_name')
-    return ''
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'SCHEDULE_LEVEL_PARAM'),
+                      default='', log_key=_LOG, log_where=u'_level_name')
 
 
 def _type_label(el):

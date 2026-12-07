@@ -11,6 +11,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.collectors import collect_levels, solid_fill_pattern
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 _POUR_PARAM_NAMES = ('Pour Phase', 'NOSA_POUR_PHASE', 'Comments')
@@ -31,8 +32,7 @@ def _concrete_categories():
 
 
 def get_levels(doc):
-    levels = list(DB.FilteredElementCollector(doc).OfClass(DB.Level).ToElements())
-    return sorted(levels, key=lambda l: l.Elevation)
+    return collect_levels(doc)
 
 
 def _find_pour_param(el):
@@ -99,13 +99,8 @@ def assign_pour_phase(doc, level_id, phase_name, zone_filter=None):
 
 
 def _solid_pattern_id(doc):
-    try:
-        for pat in DB.FilteredElementCollector(doc).OfClass(DB.FillPatternElement).ToElements():
-            if pat.GetFillPattern().IsSolidFill:
-                return pat.Id
-    except Exception:
-        log_swallowed(_LOG, u'_solid_pattern_id')
-    return DB.ElementId.InvalidElementId
+    pat = solid_fill_pattern(doc, log_key=_LOG, log_where=u'_solid_pattern_id')
+    return pat.Id if pat is not None else DB.ElementId.InvalidElementId
 
 
 def apply_phase_colours(doc, view, phase_names):

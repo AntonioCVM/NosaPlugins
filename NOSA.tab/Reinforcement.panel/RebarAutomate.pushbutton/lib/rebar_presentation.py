@@ -893,10 +893,8 @@ CONCRETE_CATEGORIES = ('OST_Floors', 'OST_StructuralFoundation', 'OST_Structural
 
 
 def _solid_fill(doc):
-    for fp in DB.FilteredElementCollector(doc).OfClass(DB.FillPatternElement):
-        if fp.GetFillPattern().IsSolidFill:
-            return fp
-    return None
+    from nosa_utils.collectors import solid_fill_pattern
+    return solid_fill_pattern(doc, log_key=_LOG, log_where=u'_solid_fill')
 
 
 def _concrete_fills(doc, view, members, kind):

@@ -33,7 +33,7 @@ User interface utilities:
 
 ### 🔧 revit_helpers.py
 Safe Revit API wrappers:
-- `safe_transaction()` - Auto-rollback on error
+- `level_name()` - Level name from LevelId / level parameters (caller-chosen order and default)
 - `get_parameter_value()` / `set_parameter_value()` - Null-safe parameters
 - `collect_by_category()` - Element collection
 - `is_element_valid()` - Element validation

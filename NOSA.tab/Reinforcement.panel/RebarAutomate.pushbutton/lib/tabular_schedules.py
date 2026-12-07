@@ -11,7 +11,7 @@ from Autodesk.Revit import DB
 from Autodesk.Revit.DB.Structure import RebarHostData, Rebar
 
 from nosa_utils import tabular
-from nosa_utils.revit_helpers import element_name, get_id_value
+from nosa_utils.revit_helpers import element_name, get_id_value, level_name
 
 _MM_PER_FT = 304.8
 COLUMN_SCHEDULE = u'NOSA Column Schedule'
@@ -79,9 +79,7 @@ def _reference(el):
 
 
 def _level_name(doc, el, bip):
-    p = el.get_Parameter(bip)
-    lvl = doc.GetElement(p.AsElementId()) if p is not None else None
-    return element_name(lvl) if lvl is not None else u''
+    return level_name(doc, el, (bip,), default=u'', log_where=u'_level_name', use_element_name=True)
 
 
 def update(doc):

@@ -3,6 +3,7 @@ import time
 from Autodesk.Revit import DB
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import get_id_value
 from utils import Utils
 _LOG = u'SheetExportHub/view_collector'
 
@@ -63,7 +64,7 @@ class ViewCollector:
             if hasattr(view, 'SheetId') and view.SheetId:
                 sheet_id = view.SheetId
                 try:
-                    return Utils._get_element_id_value(sheet_id) > 0
+                    return get_id_value(sheet_id) > 0
                 except Exception:
                     return False
         except Exception:

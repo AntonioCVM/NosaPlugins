@@ -327,21 +327,8 @@ def _tagged_id(tag):
 
 
 def _rollback_on_error():
-    from Autodesk.Revit import DB  # Lazy import
-
-    class RollbackOnError(DB.IFailuresPreprocessor):
-        def __init__(self):
-            self.errors = []
-
-        def PreprocessFailures(self, accessor):
-            accessor.DeleteAllWarnings()
-            errors = [f for f in accessor.GetFailureMessages()
-                      if f.GetSeverity() != DB.FailureSeverity.Warning]
-            if not errors:
-                return DB.FailureProcessingResult.Continue
-            self.errors.extend(f.GetDescriptionText() for f in errors)
-            return DB.FailureProcessingResult.ProceedWithRollBack
-    return RollbackOnError()
+    from nosa_utils.transactions import rollback_on_error  # Lazy import (Revit API)
+    return rollback_on_error()
 
 
 def tag_view(doc, view, keys, type_ids=None, rearrange=True, gap_paper_mm=1.5, leader_after=1.5):

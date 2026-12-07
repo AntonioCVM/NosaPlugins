@@ -8,6 +8,7 @@ from Autodesk.Revit import DB
 from config import Config
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import get_id_value
 _LOG = u'SheetExportHub/utils'
 
 logger = Logger()
@@ -21,26 +22,9 @@ class Utils:
     CACHE_TIMEOUT = 300  # 5 minutos
     
     @staticmethod
-    def _get_element_id_value(element_id):
-        """Obtiene el valor entero de un ElementId de forma compatible con todas las versiones"""
-        try:
-            # Intentar IntegerValue (versiones antiguas)
-            if hasattr(element_id, 'IntegerValue'):
-                return element_id.IntegerValue
-            # Intentar Value (versiones nuevas)
-            elif hasattr(element_id, 'Value'):
-                return element_id.Value
-            # Conversión directa
-            else:
-                return int(element_id)
-        except Exception:
-            # Fallback: convertir a string y luego a int
-            return int(str(element_id))
-    
-    @staticmethod
     def _get_cache_key(element_id, is_view=False):
         """Genera clave de caché"""
-        id_value = Utils._get_element_id_value(element_id)
+        id_value = get_id_value(element_id)
         return "{}_{}".format(id_value, "view" if is_view else "sheet")
     
     @staticmethod

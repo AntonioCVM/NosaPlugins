@@ -23,6 +23,7 @@ from pyrevit import forms
 
 from nosa_utils.base_window import NOSAWindow
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.logging import Logger
 from nosa_utils import sheet_protocol as _sp
 _LOG = u'SheetExportHub/ui'
@@ -566,11 +567,11 @@ class SheetExportHubWindow(NOSAWindow):
         if not ids:
             MessageBox.Show("Could not load set '{}'. It may be empty or missing.".format(name))
             return
-        id_values = set(Utils._get_element_id_value(eid) for eid in ids)
+        id_values = set(get_id_value(eid) for eid in ids)
         self._suspend_status_update = True
         try:
             for item in self.sheet_items:
-                item.IsChecked = Utils._get_element_id_value(item.Id) in id_values
+                item.IsChecked = get_id_value(item.Id) in id_values
             self.GridSheets.Items.Refresh()
         finally:
             self._suspend_status_update = False

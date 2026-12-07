@@ -7,7 +7,7 @@ from utils import Utils
 from nosa_utils.json_io import read_json, write_json, rename_json
 from nosa_utils.logging import Logger
 from nosa_utils.telemetry import log_swallowed
-from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.revit_helpers import element_id_from_int, get_id_value
 _LOG = u'SheetExportHub/managers'
 
 logger = Logger()
@@ -33,7 +33,7 @@ class ViewSetManager:
             filepath = os.path.join(Config.VIEWSETS_DIR, "{}.json".format(name))
             data = {
                 'name': name,
-                'sheet_ids': [str(Utils._get_element_id_value(sid)) for sid in sheet_ids],
+                'sheet_ids': [str(get_id_value(sid)) for sid in sheet_ids],
                 'created': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             }
             write_json(filepath, data)

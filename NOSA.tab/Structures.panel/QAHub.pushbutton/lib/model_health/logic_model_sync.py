@@ -12,7 +12,7 @@ Returns a list of result dicts with status:
 """
 import io, csv, math
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'ModelHealthHub/model_sync'
@@ -24,16 +24,8 @@ LENGTH_TOL_M = 0.10   # ±100 mm tolerance on length comparison
 
 
 def _level_name(doc, el):
-    try:
-        for bip in [DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                    DB.BuiltInParameter.LEVEL_PARAM,
-                    DB.BuiltInParameter.WALL_BASE_CONSTRAINT]:
-            p = el.get_Parameter(bip)
-            if p and p.HasValue:
-                lv = doc.GetElement(p.AsElementId())
-                if lv: return lv.Name
-    except Exception: log_swallowed(_LOG, u'_level_name')
-    return ''
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'LEVEL_PARAM', 'WALL_BASE_CONSTRAINT'),
+                      default='', log_key=_LOG, log_where=u'_level_name')
 
 def _length_m(el):
     try:

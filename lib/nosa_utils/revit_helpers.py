@@ -4,6 +4,7 @@ Revit API Helper Utilities
 Provides safer wrappers and common Revit API operations.
 """
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.compat import string_types
 _LOG = u'nosa_utils.revit_helpers'
 
 # Revit API imports are local to each function so the module imports outside Revit (unit tests).
@@ -103,42 +104,36 @@ def element_name(element):
     return u''
 
 
-# =============================================================================
-# TRANSACTION HELPERS
-# =============================================================================
+def _resolve_bip(bip):
+    """BuiltInParameter from its name (resolved lazily); non-strings are returned unchanged."""
+    if isinstance(bip, string_types):
+        from Autodesk.Revit.DB import BuiltInParameter
+        return getattr(BuiltInParameter, bip)
+    return bip
 
-def safe_transaction(doc, name, func, *args, **kwargs):
-    """
-    Execute a function within a safe transaction with automatic rollback on error.
-    
-    Args:
-        doc: Revit document
-        name (str): Transaction name
-        func: Function to execute
-        *args: Arguments for function
-        **kwargs: Keyword arguments for function
-        
-    Returns:
-        tuple: (success: bool, result or error_message)
-        
-    Example:
-        >>> def modify_element(elem, new_value):
-        >>>     param = elem.LookupParameter("MyParam")
-        >>>     param.Set(new_value)
-        >>>     return "Success"
-        >>> success, result = safe_transaction(doc, "Modify", modify_element, element, 42)
-    """
-    from Autodesk.Revit.DB import Transaction
-    t = Transaction(doc, name)
-    try:
-        t.Start()
-        result = func(*args, **kwargs)
-        t.Commit()
-        return True, result
-    except Exception as e:
-        if t.HasStarted():
-            t.RollBack()
-        return False, str(e)
+
+def level_name(doc, el, bips=(), use_level_id=False, default=u'', log_key=None,
+               log_where=u'level_name', use_element_name=False):
+    """Name of el's level: el.LevelId first if use_level_id, then each bip in order; else default."""
+    if use_level_id:
+        try:
+            level_id = el.LevelId
+            if level_id is not None and get_id_value(level_id) != -1:
+                level = doc.GetElement(level_id)
+                if level:
+                    return element_name(level) if use_element_name else level.Name
+        except Exception:
+            log_swallowed(log_key or _LOG, log_where)
+    for bip in bips or ():
+        try:
+            param = el.get_Parameter(_resolve_bip(bip))
+            if param is not None and param.HasValue:
+                level = doc.GetElement(param.AsElementId())
+                if level:
+                    return element_name(level) if use_element_name else level.Name
+        except Exception:
+            log_swallowed(log_key or _LOG, log_where)
+    return default
 
 
 # =============================================================================

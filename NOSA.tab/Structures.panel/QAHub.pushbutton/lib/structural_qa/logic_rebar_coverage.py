@@ -4,7 +4,7 @@ RebarCoverage Logic — Detect structural elements with no rebar assigned.
 Groups results by category and level.
 """
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'StructuralQA/rebar_coverage'
 _STRUCTURAL_BICS = None
@@ -33,21 +33,8 @@ def _collect(doc, bic):
 
 
 def _level_name(doc, el):
-    try:
-        lid = el.LevelId
-        if lid and lid != DB.ElementId.InvalidElementId:
-            lv = doc.GetElement(lid)
-            if lv: return lv.Name
-    except Exception:
-        log_swallowed(_LOG, u'_level_name')
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.FAMILY_LEVEL_PARAM)
-        if p:
-            lv = doc.GetElement(p.AsElementId())
-            if lv: return lv.Name
-    except Exception:
-        log_swallowed(_LOG, u'_level_name#2')
-    return 'No Level'
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM',), use_level_id=True, default='No Level',
+                      log_key=_LOG, log_where=u'_level_name')
 
 
 def _build_rebar_host_index(doc):

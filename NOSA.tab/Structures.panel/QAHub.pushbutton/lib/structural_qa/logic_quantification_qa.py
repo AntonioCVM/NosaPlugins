@@ -6,7 +6,7 @@ Detects missing materials, volume outliers, zero-volume elements.
 """
 import math
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'StructuralQA/quantification_qa'
@@ -59,24 +59,9 @@ def _collect(doc, bic):
 
 
 def _level_name(doc, el):
-    try:
-        lid = el.LevelId
-        if lid and lid != DB.ElementId.InvalidElementId:
-            lv = doc.GetElement(lid)
-            if lv: return lv.Name
-    except Exception:
-        log_swallowed(_LOG, u'_level_name')
     # Beams/braces have no LevelId: they carry a reference level instead
-    for bip in (DB.BuiltInParameter.FAMILY_LEVEL_PARAM,
-                DB.BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM):
-        try:
-            p = el.get_Parameter(bip)
-            if p and p.AsElementId() != DB.ElementId.InvalidElementId:
-                lv = doc.GetElement(p.AsElementId())
-                if lv: return lv.Name
-        except Exception:
-            log_swallowed(_LOG, u'_level_name#2')
-    return 'No Level'
+    return level_name(doc, el, ('FAMILY_LEVEL_PARAM', 'INSTANCE_REFERENCE_LEVEL_PARAM'),
+                      use_level_id=True, default='No Level', log_key=_LOG, log_where=u'_level_name')
 
 
 def _rebar_level_name(doc, el):

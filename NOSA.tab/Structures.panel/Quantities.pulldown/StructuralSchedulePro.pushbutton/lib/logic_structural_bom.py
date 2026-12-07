@@ -9,6 +9,7 @@ import math, io, csv
 from collections import defaultdict
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, element_name, level_id_of
+from nosa_utils.collectors import collect_levels
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'structuralschedulepro'
@@ -106,8 +107,7 @@ def _is_steel(el, doc):
 # ── level & material helpers ───────────────────────────────────────────────────
 
 def get_levels(doc):
-    levels = list(DB.FilteredElementCollector(doc).OfClass(DB.Level).ToElements())
-    levels.sort(key=lambda lv: lv.Elevation)
+    levels = collect_levels(doc)
     return [(lv.Name, lv.Id) for lv in levels]
 
 

@@ -84,6 +84,23 @@ def FailureCollector():
     return _COLLECTOR_CLASS[0]()
 
 
+def rollback_on_error():
+    """A failures preprocessor that deletes warnings and rolls back on any error (kept in `.errors`)."""
+    class RollbackOnError(DB.IFailuresPreprocessor):
+        def __init__(self):
+            self.errors = []
+
+        def PreprocessFailures(self, accessor):
+            accessor.DeleteAllWarnings()
+            errors = [f for f in accessor.GetFailureMessages()
+                      if f.GetSeverity() != DB.FailureSeverity.Warning]
+            if not errors:
+                return DB.FailureProcessingResult.Continue
+            self.errors.extend(f.GetDescriptionText() for f in errors)
+            return DB.FailureProcessingResult.ProceedWithRollBack
+    return RollbackOnError()
+
+
 def report(name, collector):
     """List the warnings Revit raised; tell the user when Revit undid the change."""
     if collector is None or not (collector.warnings or collector.errors):
