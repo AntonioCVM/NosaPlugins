@@ -284,125 +284,14 @@ class RebarBatch(object):
             doc, u'NOSA RebarAutomate — {}'.format(self.ctx['batch_id']))
         transaction_group.Start()
         try:
-            engine = sys.modules.get('re_engine')
-            if engine is not None and hasattr(engine, 'LOOPS'):
-                engine.LOOPS[:] = []
-            created_rebars, summary = generate_fn()
-            if engine is not None and hasattr(engine, 'refit_loops') and engine.LOOPS:
-                # the links back on their lines once every bar of the members is made (Revit re-seats them)
-                with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Links Back On Their Lines'):
-                    engine.refit_loops(doc)
+            created_rebars, summary = self._run_generate(doc, generate_fn)
 
             if created_rebars:
-                with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Stamp Provenance'):
-                    ensure_varying_submarks(doc)
-                    for elem in created_rebars:
-                        results = shared_params.stamp_provenance(elem, self.ctx)
-                        layer = self.layers.get(get_id_value(elem.Id))
-                        if layer:
-                            results['NOSA_Rebar_Layer'] = shared_params.write(
-                                elem, u'NOSA_Rebar_Layer', layer)
-                            results['Comments'] = stamp_location(
-                                elem, layer, self.locations.get(get_id_value(elem.Id)))
-                            from nosa_utils import rule_flags
-                            rule = rule_flags.flag_text(layer)
-                            if rule:
-                                # T9.15: a bar added by a detailing rule, not the design (user 2026-10-11)
-                                results[rule_flags.PARAM] = shared_params.write(elem, rule_flags.PARAM, rule)
-                        results['Number of Members'] = default_members(elem)
-                        results['NOSA_Rebar_Show_In_Schedule'] = default_schedule_flag(elem)
-                        failed_fields = [name for name, ok in results.items() if not ok]
-                        if failed_fields:
-                            stamp_errors.append(
-                                u'Element {}: failed to stamp {}'.format(
-                                    get_id_value(elem.Id), u', '.join(sorted(failed_fields))))
-
-                # F4: Clasificación de formas
-                with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Shape Classification'):
-                    try:
-                        from nosa_utils.bootstrap import load_module
-                        rebar_shape_classifier = load_module('rebar_shape_classifier',
-                            os.path.join(os.path.dirname(__file__), 'rebar_shape_classifier.py'))
-                        all_created_ids = [e.Id for e in created_rebars]
-                        # The shape catalogue is named by the standard profile ("EHE-08" ->
-                        # en_iso_3766); looking it up by the standard's own code found no
-                        # catalogue for EHE-08 and stamped every bar as shape 99.
-                        standard = self.ctx.get('standard') or {}
-                        standard_code = standard.get('shape_catalog') or self.ctx.get('standard_code', 'en_iso_3766')
-                        shape_summary = rebar_shape_classifier.batch_classify(doc, all_created_ids, standard_code)
-                        _log_info(u'rebarautomate', u'[RebarBatch] Shape classification: {} classified, {} failed'.format(
-                            shape_summary['classified'], shape_summary['failed']))
-                        if shape_summary['shapes']:
-                            shapes_str = u', '.join(u'{}×{}'.format(code, count) 
-                                                    for code, count in sorted(shape_summary['shapes'].items()))
-                            _log_info(u'rebarautomate', u'  Shapes: {}'.format(shapes_str))
-                        # BS 8666 shape 00: A is the cut length, rounded like it (25 mm up)
-                        import rebar_engine
-                        for elem in created_rebars:
-                            if shared_params.read(elem, u'NOSA_Rebar_Shape_Code', u'') == u'00':
-                                rebar_engine.round_straight_like_total(elem)
-                            else:
-                                size = bent_bar_size_mm(elem)
-                                leg = short_end_leg_mm(elem)
-                                try:
-                                    from Autodesk.Revit.DB.Structure import RebarStyle
-                                    dia = doc.GetElement(elem.GetTypeId()).BarModelDiameter * 304.8
-                                    shape = doc.GetElement(elem.GetShapeId())
-                                    link = shape is not None and shape.RebarStyle == RebarStyle.StirrupTie
-                                except Exception:
-                                    dia, link = None, False
-                                if leg is not None and dia and not link and \
-                                        leg < standards.min_end_projection_mm(dia) - 1.0:
-                                    stamp_errors.append(
-                                        u'Element {}: straight end of {:.0f} mm past a bend, under the 5d = {:.0f} mm '
-                                        u'P of SMDSC Table B1 / BS 8666.'.format(
-                                            get_id_value(elem.Id), leg, standards.min_end_projection_mm(dia)))
-                                if size and not standards.transportable(*size):
-                                    stamp_errors.append(
-                                        u'Element {}: bent bar {:.0f} x {:.0f} mm does not travel (shorter side '
-                                        u'over 2.75 m, SMDSC 4th ed. 5.1.7): split it with a lap or a coupler.'.format(
-                                            get_id_value(elem.Id), size[0], size[1]))
-                    except Exception as shape_err:
-                        stamp_errors.append(u'Shape classification failed: {}'.format(shape_err))
-
-                # F3: Numeración y marcado
-                with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Marking {}'.format(self.ctx['batch_id'])):
-                    try:
-                        rebar_marking = load_module('rebar_marking',
-                            os.path.join(os.path.dirname(__file__), 'rebar_marking.py'))
-                        all_created_ids = [e.Id for e in created_rebars]
-                        mark_summary = rebar_marking.deduplicate_and_mark(doc, all_created_ids, self.ctx)
-                        rebar_marking.assign_layers_and_lengths(doc, all_created_ids, self.ctx)
-                        _log_info(u'rebarautomate', u'[RebarBatch] Marking: {} positions, {} bars'.format(
-                            mark_summary['total_positions'], mark_summary['total_bars']))
-                    except Exception as mark_err:
-                        stamp_errors.append(u'Marking failed: {}'.format(mark_err))
-
-                # T7.5: BS 8666 sketch of each bar's shape for the BBS 'Shape' column
-                try:
-                    shape_images = load_module('shape_images',
-                        os.path.join(os.path.dirname(__file__), 'shape_images.py'))
-                    shapes = shape_images.shapes_of(doc, created_rebars)
-                    paths = shape_images.render_shapes(doc, shapes)
-                    with nosa_tx.revit_transaction(u'NOSA RebarAutomate — BS 8666 Sketches'):
-                        shape_images.stamp_bars(doc, created_rebars,
-                                                shape_images.image_types(doc, shapes, paths))
-                except Exception as sketch_err:
-                    stamp_errors.append(u'BS 8666 sketches not stamped: {}'.format(sketch_err))
-
-                # BBS members without a manual step (2026-10-05): every reinforced host gets its
-                # partition, identical hosts share one ("No. of Mbrs" = N on one of them, the others
-                # left out of the BBS) and each partition is renumbered 01 upwards.
-                try:
-                    rebar_partitions = load_module('rebar_partitions',
-                        os.path.join(os.path.dirname(__file__), 'rebar_partitions.py'))
-                    hosts = rebar_partitions.collect_hosts(doc)
-                    with nosa_tx.revit_transaction(u'NOSA RebarAutomate — BBS Members'):
-                        members = rebar_partitions.apply(
-                            doc, hosts, rebar_partitions.keep_names(hosts, rebar_partitions.plan(hosts)), self.ctx)
-                    summary['members'] = members
-                except Exception as member_err:
-                    stamp_errors.append(u'BBS members not assigned: {}'.format(member_err))
+                self._run_stamp_provenance(doc, created_rebars, stamp_errors)
+                self._run_classify_shapes(doc, created_rebars, stamp_errors)
+                self._run_mark(doc, created_rebars, stamp_errors)
+                self._run_sketches(doc, created_rebars, stamp_errors)
+                self._run_members(doc, summary, stamp_errors)
 
             transaction_group.Assimilate()
         except Exception as e:
@@ -421,6 +310,145 @@ class RebarBatch(object):
             skipped=[],
             errors=all_errors,
             summary=summary)
+
+    def _run_generate(self, doc, generate_fn):
+        """Run the caller's generator, then put the links back on their lines; (created_rebars, summary)."""
+        engine = sys.modules.get('re_engine')
+        if engine is not None and hasattr(engine, 'LOOPS'):
+            engine.LOOPS[:] = []
+        created_rebars, summary = generate_fn()
+        if engine is not None and hasattr(engine, 'refit_loops') and engine.LOOPS:
+            # the links back on their lines once every bar of the members is made (Revit re-seats them)
+            with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Links Back On Their Lines'):
+                engine.refit_loops(doc)
+        return created_rebars, summary
+
+    def _run_stamp_provenance(self, doc, created_rebars, stamp_errors):
+        """Provenance, layer, location and schedule defaults on every bar, in one transaction."""
+        with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Stamp Provenance'):
+            ensure_varying_submarks(doc)
+            for elem in created_rebars:
+                results = shared_params.stamp_provenance(elem, self.ctx)
+                layer = self.layers.get(get_id_value(elem.Id))
+                if layer:
+                    results['NOSA_Rebar_Layer'] = shared_params.write(
+                        elem, u'NOSA_Rebar_Layer', layer)
+                    results['Comments'] = stamp_location(
+                        elem, layer, self.locations.get(get_id_value(elem.Id)))
+                    from nosa_utils import rule_flags
+                    rule = rule_flags.flag_text(layer)
+                    if rule:
+                        # T9.15: a bar added by a detailing rule, not the design (user 2026-10-11)
+                        results[rule_flags.PARAM] = shared_params.write(elem, rule_flags.PARAM, rule)
+                results['Number of Members'] = default_members(elem)
+                results['NOSA_Rebar_Show_In_Schedule'] = default_schedule_flag(elem)
+                failed_fields = [name for name, ok in results.items() if not ok]
+                if failed_fields:
+                    stamp_errors.append(
+                        u'Element {}: failed to stamp {}'.format(
+                            get_id_value(elem.Id), u', '.join(sorted(failed_fields))))
+
+    def _run_classify_shapes(self, doc, created_rebars, stamp_errors):
+        """F4: shape code of every bar, then the straight-bar rounding and bent-bar checks."""
+        # F4: Clasificación de formas
+        with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Shape Classification'):
+            try:
+                from nosa_utils.bootstrap import load_module
+                rebar_shape_classifier = load_module('rebar_shape_classifier',
+                    os.path.join(os.path.dirname(__file__), 'rebar_shape_classifier.py'))
+                all_created_ids = [e.Id for e in created_rebars]
+                # The shape catalogue is named by the standard profile ("EHE-08" ->
+                # en_iso_3766); looking it up by the standard's own code found no
+                # catalogue for EHE-08 and stamped every bar as shape 99.
+                standard = self.ctx.get('standard') or {}
+                standard_code = standard.get('shape_catalog') or self.ctx.get('standard_code', 'en_iso_3766')
+                shape_summary = rebar_shape_classifier.batch_classify(doc, all_created_ids, standard_code)
+                _log_info(u'rebarautomate', u'[RebarBatch] Shape classification: {} classified, {} failed'.format(
+                    shape_summary['classified'], shape_summary['failed']))
+                if shape_summary['shapes']:
+                    shapes_str = u', '.join(u'{}×{}'.format(code, count)
+                                            for code, count in sorted(shape_summary['shapes'].items()))
+                    _log_info(u'rebarautomate', u'  Shapes: {}'.format(shapes_str))
+                self._run_round_and_check_bars(doc, created_rebars, stamp_errors)
+            except Exception as shape_err:
+                stamp_errors.append(u'Shape classification failed: {}'.format(shape_err))
+
+    def _run_round_and_check_bars(self, doc, created_rebars, stamp_errors):
+        """Round shape 00 bars like their total; report short end projections and bars that do not travel."""
+        # BS 8666 shape 00: A is the cut length, rounded like it (25 mm up)
+        import rebar_engine
+        for elem in created_rebars:
+            if shared_params.read(elem, u'NOSA_Rebar_Shape_Code', u'') == u'00':
+                rebar_engine.round_straight_like_total(elem)
+            else:
+                size = bent_bar_size_mm(elem)
+                leg = short_end_leg_mm(elem)
+                try:
+                    from Autodesk.Revit.DB.Structure import RebarStyle
+                    dia = doc.GetElement(elem.GetTypeId()).BarModelDiameter * 304.8
+                    shape = doc.GetElement(elem.GetShapeId())
+                    link = shape is not None and shape.RebarStyle == RebarStyle.StirrupTie
+                except Exception:
+                    dia, link = None, False
+                if leg is not None and dia and not link and \
+                        leg < standards.min_end_projection_mm(dia) - 1.0:
+                    stamp_errors.append(
+                        u'Element {}: straight end of {:.0f} mm past a bend, under the 5d = {:.0f} mm '
+                        u'P of SMDSC Table B1 / BS 8666.'.format(
+                            get_id_value(elem.Id), leg, standards.min_end_projection_mm(dia)))
+                if size and not standards.transportable(*size):
+                    stamp_errors.append(
+                        u'Element {}: bent bar {:.0f} x {:.0f} mm does not travel (shorter side '
+                        u'over 2.75 m, SMDSC 4th ed. 5.1.7): split it with a lap or a coupler.'.format(
+                            get_id_value(elem.Id), size[0], size[1]))
+
+    def _run_mark(self, doc, created_rebars, stamp_errors):
+        """F3: bar marks, layers and lengths for this batch."""
+        # F3: Numeración y marcado
+        with nosa_tx.revit_transaction(u'NOSA RebarAutomate — Marking {}'.format(self.ctx['batch_id'])):
+            try:
+                from nosa_utils.bootstrap import load_module
+                rebar_marking = load_module('rebar_marking',
+                    os.path.join(os.path.dirname(__file__), 'rebar_marking.py'))
+                all_created_ids = [e.Id for e in created_rebars]
+                mark_summary = rebar_marking.deduplicate_and_mark(doc, all_created_ids, self.ctx)
+                rebar_marking.assign_layers_and_lengths(doc, all_created_ids, self.ctx)
+                _log_info(u'rebarautomate', u'[RebarBatch] Marking: {} positions, {} bars'.format(
+                    mark_summary['total_positions'], mark_summary['total_bars']))
+            except Exception as mark_err:
+                stamp_errors.append(u'Marking failed: {}'.format(mark_err))
+
+    def _run_sketches(self, doc, created_rebars, stamp_errors):
+        """T7.5: BS 8666 sketch of each bar's shape for the BBS 'Shape' column."""
+        # T7.5: BS 8666 sketch of each bar's shape for the BBS 'Shape' column
+        try:
+            from nosa_utils.bootstrap import load_module
+            shape_images = load_module('shape_images',
+                os.path.join(os.path.dirname(__file__), 'shape_images.py'))
+            shapes = shape_images.shapes_of(doc, created_rebars)
+            paths = shape_images.render_shapes(doc, shapes)
+            with nosa_tx.revit_transaction(u'NOSA RebarAutomate — BS 8666 Sketches'):
+                shape_images.stamp_bars(doc, created_rebars,
+                                        shape_images.image_types(doc, shapes, paths))
+        except Exception as sketch_err:
+            stamp_errors.append(u'BS 8666 sketches not stamped: {}'.format(sketch_err))
+
+    def _run_members(self, doc, summary, stamp_errors):
+        """BBS member partitions of every reinforced host, recorded in summary['members']."""
+        # BBS members without a manual step (2026-10-05): every reinforced host gets its
+        # partition, identical hosts share one ("No. of Mbrs" = N on one of them, the others
+        # left out of the BBS) and each partition is renumbered 01 upwards.
+        try:
+            from nosa_utils.bootstrap import load_module
+            rebar_partitions = load_module('rebar_partitions',
+                os.path.join(os.path.dirname(__file__), 'rebar_partitions.py'))
+            hosts = rebar_partitions.collect_hosts(doc)
+            with nosa_tx.revit_transaction(u'NOSA RebarAutomate — BBS Members'):
+                members = rebar_partitions.apply(
+                    doc, hosts, rebar_partitions.keep_names(hosts, rebar_partitions.plan(hosts)), self.ctx)
+            summary['members'] = members
+        except Exception as member_err:
+            stamp_errors.append(u'BBS members not assigned: {}'.format(member_err))
 
     # ── batch-level queries / lifecycle (static — no per-instance state) ────
 

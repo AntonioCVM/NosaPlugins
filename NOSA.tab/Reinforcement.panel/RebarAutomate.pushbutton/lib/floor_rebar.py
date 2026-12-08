@@ -1430,26 +1430,11 @@ def _build_edge_ubars(topo, footing_mod, DB, outer, large_holes,
     y_sets, y_bars_out = [], []
     debug_failed_edges = []
 
-    raw_holes_list = list(raw_holes) if raw_holes is not None else [None] * len(large_holes)
-    loops = [(False, outer, None)] + [
-        (True, h, raw_holes_list[i] if i < len(raw_holes_list) else None)
-        for i, h in enumerate(large_holes)]
-    for is_hole, loop, raw_loop in loops:
+    for is_hole, loop, raw_loop in _edge_ubar_loops(outer, large_holes, raw_holes):
         edges = _closure_loop_edges(topo, is_hole, loop, raw_loop)
         for (p0, p1, unit_dir, raw_inward_normal, length_mm) in edges:
-            # PHASE 3.5.3 FIX — no longer derived from winding/CW-CCW
-            # convention at all (see _resolve_inward_normal_mm's own
-            # docstring for why that assumption isn't safe on real,
-            # tessellated boundaries). Resolved empirically instead,
-            # against the actual material via point_in_material_mm.
-            inward_normal = _resolve_inward_normal_mm(
+            inward_normal = _edge_ubar_inward_normal(
                 p0, p1, raw_inward_normal, is_hole, topo, outer, large_holes)
-            # PHASE 3.5.7 item 3 — align the leg with the main mat's
-            # own X/Y bar directions on a diagonal/chamfered edge,
-            # never at the cost of pointing outside material (see
-            # _snap_normal_to_cardinal_mm's own docstring).
-            inward_normal = _snap_normal_to_cardinal_mm(
-                p0, p1, inward_normal, topo, outer, large_holes)
             is_x_anchor = abs(unit_dir[1]) > abs(unit_dir[0])
             if is_x_anchor:
                 nominal_leg_mm, spacing_mm, bz, tz = x_leg_mm, x_spacing_mm, b1_z_ft, t1_z_ft
@@ -1461,67 +1446,107 @@ def _build_edge_ubars(topo, footing_mod, DB, outer, large_holes,
             edge = _ClosureEdge(p0, p1, unit_dir, length_mm, inward_normal, is_hole,
                                 nominal_leg_mm, spacing_mm, bz, tz,
                                 topo, footing_mod, DB, outer, large_holes)
-            if _use_mat_rows(edge, mat_rows, is_x_anchor):
-                _mat_row_edge_ubars(edge, mat_rows, is_x_anchor, target_sets, target_bars,
-                                    debug_failed_edges)
-                continue
-
-            # PHASE 3.5.2 item 1 — this edge's own curve construction
-            # (and the material-containment check just before it) is
-            # the ONLY thing in this loop that can throw a live Revit
-            # exception (DB.Line.CreateBound on a degenerate/coincident
-            # point pair). Previously an uncaught exception here
-            # propagated all the way out of build_floor_reinforcement,
-            # losing the WHOLE floor's reinforcement (main grid
-            # included) over ONE bad edge — the "Internal Error x54"
-            # reports. Isolated per-edge now: log the exact edge
-            # geometry to the pyRevit console (telemetry only, no UI
-            # pop-up — a single stray micro-edge must not interrupt the
-            # user) and move on to the next edge, keeping every other
-            # edge's reinforcement intact.
-            try:
-                usable_lo, usable_hi = nominal_leg_mm, length_mm - nominal_leg_mm
-                if usable_hi <= usable_lo:
-                    _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges)
-                else:
-                    _spaced_edge_ubars(edge, usable_lo, usable_hi, target_sets, target_bars,
-                                       debug_failed_edges)
-            except _EDGE_EXCEPTION_TYPES as e:
-                # PHASE 3.5.4/3.5.5 item 2 — `except Exception` alone
-                # already catches .NET exceptions too (IronPython
-                # unifies the CLR exception hierarchy with Python's
-                # own — a bare DB.Line.CreateBound failure, e.g.
-                # Autodesk.Revit.Exceptions.ArgumentException on a
-                # degenerate point pair, IS a Python-catchable
-                # Exception); _EDGE_EXCEPTION_TYPES also names
-                # System.Exception explicitly, per an explicit request
-                # for zero ambiguity that a .NET-side failure is
-                # caught, so this continue is unconditional: no edge,
-                # however it fails, can escape this block and abort
-                # the rest of the floor. This code is pure geometry (no
-                # doc/Transaction open here — see this function's own
-                # Returns docstring), so there is nothing here that
-                # could itself corrupt a Transaction; that risk lived
-                # entirely in ui.py's now-removed ModelCurve drawing.
-                _log_info(u'rebarautomate', u'WARNING [floor_rebar]: perimeter closure U-bar edge FAILED '
-                      u'({}) — p0=({:.3f}, {:.3f}) p1=({:.3f}, {:.3f}) mm, '
-                      u'bz={:.6f} tz={:.6f} ft — skipping this edge only, the '
-                      u'rest of the floor\'s reinforcement continues.'.format(
-                          e, p0[0], p0[1], p1[0], p1[1], bz, tz))
-                # Diagnostic record only (Phase 3.5.3) — console
-                # telemetry above already carries everything needed;
-                # ui.py no longer draws ModelCurve elements from this
-                # (Phase 3.5.4 item 2 — see build_floor_reinforcement's
-                # own docstring for why that was removed).
-                debug_failed_edges.append({
-                    'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
-                    'inward_normal': inward_normal, 'error': str(e),
-                })
-                continue
+            _edge_ubar_place(edge, mat_rows, is_x_anchor, target_sets, target_bars,
+                             debug_failed_edges, p0, p1, inward_normal,
+                             nominal_leg_mm, length_mm, bz, tz)
 
     return {'x_bars': {'sets': x_sets, 'bars': x_bars_out},
             'y_bars': {'sets': y_sets, 'bars': y_bars_out},
             'debug_failed_edges': debug_failed_edges}
+
+
+def _edge_ubar_loops(outer, large_holes, raw_holes):
+    """(is_hole, loop, raw_loop) for the outer boundary, then every large hole."""
+    raw_holes_list = list(raw_holes) if raw_holes is not None else [None] * len(large_holes)
+    return [(False, outer, None)] + [
+        (True, h, raw_holes_list[i] if i < len(raw_holes_list) else None)
+        for i, h in enumerate(large_holes)]
+
+
+def _edge_ubar_inward_normal(p0, p1, raw_inward_normal, is_hole, topo, outer, large_holes):
+    """Leg direction of one edge: resolved against the material, then snapped to X/Y."""
+    # PHASE 3.5.3 FIX — no longer derived from winding/CW-CCW
+    # convention at all (see _resolve_inward_normal_mm's own
+    # docstring for why that assumption isn't safe on real,
+    # tessellated boundaries). Resolved empirically instead,
+    # against the actual material via point_in_material_mm.
+    inward_normal = _resolve_inward_normal_mm(
+        p0, p1, raw_inward_normal, is_hole, topo, outer, large_holes)
+    # PHASE 3.5.7 item 3 — align the leg with the main mat's
+    # own X/Y bar directions on a diagonal/chamfered edge,
+    # never at the cost of pointing outside material (see
+    # _snap_normal_to_cardinal_mm's own docstring).
+    inward_normal = _snap_normal_to_cardinal_mm(
+        p0, p1, inward_normal, topo, outer, large_holes)
+    return inward_normal
+
+
+def _edge_ubar_place(edge, mat_rows, is_x_anchor, target_sets, target_bars,
+                     debug_failed_edges, p0, p1, inward_normal,
+                     nominal_leg_mm, length_mm, bz, tz):
+    """U-bars of one edge, beside the mat rows or spaced along it; a failing edge is skipped."""
+    if _use_mat_rows(edge, mat_rows, is_x_anchor):
+        _mat_row_edge_ubars(edge, mat_rows, is_x_anchor, target_sets, target_bars,
+                            debug_failed_edges)
+        return
+
+    # PHASE 3.5.2 item 1 — this edge's own curve construction
+    # (and the material-containment check just before it) is
+    # the ONLY thing in this loop that can throw a live Revit
+    # exception (DB.Line.CreateBound on a degenerate/coincident
+    # point pair). Previously an uncaught exception here
+    # propagated all the way out of build_floor_reinforcement,
+    # losing the WHOLE floor's reinforcement (main grid
+    # included) over ONE bad edge — the "Internal Error x54"
+    # reports. Isolated per-edge now: log the exact edge
+    # geometry to the pyRevit console (telemetry only, no UI
+    # pop-up — a single stray micro-edge must not interrupt the
+    # user) and move on to the next edge, keeping every other
+    # edge's reinforcement intact.
+    try:
+        usable_lo, usable_hi = nominal_leg_mm, length_mm - nominal_leg_mm
+        if usable_hi <= usable_lo:
+            _short_edge_ubars(edge, target_sets, target_bars, debug_failed_edges)
+        else:
+            _spaced_edge_ubars(edge, usable_lo, usable_hi, target_sets, target_bars,
+                               debug_failed_edges)
+    except _EDGE_EXCEPTION_TYPES as e:
+        # PHASE 3.5.4/3.5.5 item 2 — `except Exception` alone
+        # already catches .NET exceptions too (IronPython
+        # unifies the CLR exception hierarchy with Python's
+        # own — a bare DB.Line.CreateBound failure, e.g.
+        # Autodesk.Revit.Exceptions.ArgumentException on a
+        # degenerate point pair, IS a Python-catchable
+        # Exception); _EDGE_EXCEPTION_TYPES also names
+        # System.Exception explicitly, per an explicit request
+        # for zero ambiguity that a .NET-side failure is
+        # caught, so this return is unconditional: no edge,
+        # however it fails, can escape this block and abort
+        # the rest of the floor. This code is pure geometry (no
+        # doc/Transaction open here — see _build_edge_ubars' own
+        # Returns docstring), so there is nothing here that
+        # could itself corrupt a Transaction; that risk lived
+        # entirely in ui.py's now-removed ModelCurve drawing.
+        _edge_ubar_record_failure(e, p0, p1, bz, tz, inward_normal, debug_failed_edges)
+        return
+
+
+def _edge_ubar_record_failure(e, p0, p1, bz, tz, inward_normal, debug_failed_edges):
+    """Log a failed closure edge to the console and keep its diagnostic record."""
+    _log_info(u'rebarautomate', u'WARNING [floor_rebar]: perimeter closure U-bar edge FAILED '
+          u'({}) — p0=({:.3f}, {:.3f}) p1=({:.3f}, {:.3f}) mm, '
+          u'bz={:.6f} tz={:.6f} ft — skipping this edge only, the '
+          u'rest of the floor\'s reinforcement continues.'.format(
+              e, p0[0], p0[1], p1[0], p1[1], bz, tz))
+    # Diagnostic record only (Phase 3.5.3) — console
+    # telemetry above already carries everything needed;
+    # ui.py no longer draws ModelCurve elements from this
+    # (Phase 3.5.4 item 2 — see build_floor_reinforcement's
+    # own docstring for why that was removed).
+    debug_failed_edges.append({
+        'p0_mm': p0, 'p1_mm': p1, 'bz_ft': bz, 'tz_ft': tz,
+        'inward_normal': inward_normal, 'error': str(e),
+    })
 
 
 # ══════════════════════════════════════════════════════════════════════════

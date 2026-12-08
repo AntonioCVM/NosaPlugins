@@ -2250,41 +2250,52 @@ class RebarWrapper(object):
 
         try:
             with nosa_tx.revit_transaction(transaction_name):
-                rebar = None
-                if link_hook is not None:
-                    # Links anchored with both hooks at one corner, turned inwards
-                    # (Left/Left, verified live 2026-10-01: BS 8666 shape 52, C = D = hook).
-                    try:
-                        rebar = rebar_from_curves(
-                            self.doc, style, bar_type, link_hook, link_hook,
-                            host, normal, curve_list,
-                            hook_orientation_left(), hook_orientation_left(),
-                            True, True)
-                    except Exception as e:
-                        self.last_error = u'links created without hooks: {}'.format(e)
-                if rebar is None:
-                    rebar = rebar_from_curves(
-                        self.doc, style, bar_type, None, None,
-                        host, normal, curve_list,
-                        hook_orientation_left(), hook_orientation_left(),
-                        True, True)
+                rebar = self._rebar_set_create_bar(host, style, bar_type, normal, curve_list, link_hook)
                 if rebar is None:
                     self.last_error = u'Rebar.CreateFromCurves returned None.'
                     return None
-                try:
-                    if array_length_ft > 1e-9:       # 0: one bar, as created
-                        accessor = rebar.GetShapeDrivenAccessor()
-                        accessor.SetLayoutAsMaximumSpacing(
-                            spacing_ft, array_length_ft, bars_on_normal_side,
-                            include_first_bar, include_last_bar)
-                except Exception as e:
-                    self.last_error = (u'Rebar created as a single bar, but Rebar Set '
-                                        u'propagation failed: {}'.format(e))
+                self._rebar_set_propagate(rebar, spacing_ft, array_length_ft, bars_on_normal_side,
+                                          include_first_bar, include_last_bar)
                 realign_closed_loop(self.doc, rebar, curves)
             return rebar
         except Exception as e:
             self.last_error = u'Rebar.CreateFromCurves failed: {}'.format(e)
             return None
+
+    def _rebar_set_create_bar(self, host, style, bar_type, normal, curve_list, link_hook):
+        """The set's first bar, hooked when link_hook is given; None when Revit returns none."""
+        rebar = None
+        if link_hook is not None:
+            # Links anchored with both hooks at one corner, turned inwards
+            # (Left/Left, verified live 2026-10-01: BS 8666 shape 52, C = D = hook).
+            try:
+                rebar = rebar_from_curves(
+                    self.doc, style, bar_type, link_hook, link_hook,
+                    host, normal, curve_list,
+                    hook_orientation_left(), hook_orientation_left(),
+                    True, True)
+            except Exception as e:
+                self.last_error = u'links created without hooks: {}'.format(e)
+        if rebar is None:
+            rebar = rebar_from_curves(
+                self.doc, style, bar_type, None, None,
+                host, normal, curve_list,
+                hook_orientation_left(), hook_orientation_left(),
+                True, True)
+        return rebar
+
+    def _rebar_set_propagate(self, rebar, spacing_ft, array_length_ft, bars_on_normal_side,
+                             include_first_bar, include_last_bar):
+        """Spread the bar into a set at maximum spacing; a failure leaves it single, noted in last_error."""
+        try:
+            if array_length_ft > 1e-9:       # 0: one bar, as created
+                accessor = rebar.GetShapeDrivenAccessor()
+                accessor.SetLayoutAsMaximumSpacing(
+                    spacing_ft, array_length_ft, bars_on_normal_side,
+                    include_first_bar, include_last_bar)
+        except Exception as e:
+            self.last_error = (u'Rebar created as a single bar, but Rebar Set '
+                                u'propagation failed: {}'.format(e))
 
     def create_varying_set(self, host, curve_chains, bar_type, style=None,
                            transaction_name=u'NOSA — Create Varying Rebar Set', tolerance_mm=5.0,
@@ -2745,12 +2756,7 @@ def split_rebar_by_stock_length(curve, stock_length_mm, lap_length_mm,
         longer than the stock piece it's splicing — degenerate input
         that would otherwise divide by zero / loop forever below).
     """
-    if stock_length_mm <= 0:
-        raise ValueError(u'stock_length_mm must be > 0.')
-    if lap_length_mm < 0:
-        raise ValueError(u'lap_length_mm must be >= 0.')
-    if lap_length_mm >= stock_length_mm:
-        raise ValueError(u'lap_length_mm must be smaller than stock_length_mm.')
+    _stock_split_validate(stock_length_mm, lap_length_mm)
 
     total_length_ft = curve.Length
     stock_ft = stock_length_mm / _MM_PER_FT
@@ -2762,12 +2768,52 @@ def split_rebar_by_stock_length(curve, stock_length_mm, lap_length_mm,
         return [RebarSegment(0, curve, total_length_ft * _MM_PER_FT, False, False)]
 
     advance = stock_ft - lap_ft
+    first_ft = _stock_split_first_ft(first_length_mm, total_length_ft, stock_ft, lap_ft)
+    n_segments = _stock_split_count(total_length_ft, first_ft, advance)
+    frame = _stock_split_frame(curve)
+
+    segments = []
+    for i in range(n_segments):
+        start_ft, end_ft = _stock_split_bounds(i, n_segments, total_length_ft, first_ft, stock_ft,
+                                               lap_ft, advance)
+        p0 = _stock_split_point_at(curve, frame, total_length_ft, start_ft)
+        p1 = _stock_split_point_at(curve, frame, total_length_ft, end_ft)
+
+        has_start_lap = i > 0
+        has_end_lap = i < n_segments - 1
+
+        p0, p1 = _stock_split_lap_shift(p0, p1, i, frame[3], has_start_lap, has_end_lap, offset_ft)
+
+        seg_curve = DB.Line.CreateBound(p0, p1)
+        length_mm = (end_ft - start_ft) * _MM_PER_FT
+        segments.append(RebarSegment(i, seg_curve, length_mm, has_start_lap, has_end_lap))
+
+    return segments
+
+
+def _stock_split_validate(stock_length_mm, lap_length_mm):
+    """Raise ValueError for a stock or lap length that cannot be split."""
+    if stock_length_mm <= 0:
+        raise ValueError(u'stock_length_mm must be > 0.')
+    if lap_length_mm < 0:
+        raise ValueError(u'lap_length_mm must be >= 0.')
+    if lap_length_mm >= stock_length_mm:
+        raise ValueError(u'lap_length_mm must be smaller than stock_length_mm.')
+
+
+def _stock_split_first_ft(first_length_mm, total_length_ft, stock_ft, lap_ft):
+    """Length of the first piece, ft: full stock unless a staggered first piece applies."""
     # Staggered laps (T4.8): a shorter first piece moves every lap of this bar along.
     first_ft = stock_ft
     if first_length_mm is not None and lap_ft < first_length_mm / _MM_PER_FT < stock_ft:
         first_ft = first_length_mm / _MM_PER_FT
     if total_length_ft <= first_ft + 1e-6:
         first_ft = stock_ft
+    return first_ft
+
+
+def _stock_split_count(total_length_ft, first_ft, advance):
+    """Number of pieces so every lap overlaps by exactly the lap length."""
     n_segments = int(math.ceil(max(0.0, total_length_ft - first_ft) / advance - 1e-9)) + 1
     # GREEDY FIX (2026-09-01, per explicit user preference over the
     # previous equal-length distribution) — every segment except the
@@ -2787,7 +2833,11 @@ def split_rebar_by_stock_length(curve, stock_length_mm, lap_length_mm,
     # EXACTLY lap_ft: full-stock segments start advance_ft apart by
     # construction, and the last segment's own start is placed the same
     # advance_ft after the second-to-last segment's start.
+    return n_segments
 
+
+def _stock_split_frame(curve):
+    """(is_line, origin, direction, perp) of the bar; only is_line is set for a non-Line curve."""
     is_line = isinstance(curve, DB.Line)
     direction = None
     perp = None
@@ -2796,33 +2846,32 @@ def split_rebar_by_stock_length(curve, stock_length_mm, lap_length_mm,
         origin = curve.GetEndPoint(0)
         direction = curve.Direction
         perp = _stable_perpendicular(direction)
+    return is_line, origin, direction, perp
 
-    def _point_at(dist_ft):
-        if is_line:
-            return origin + direction.Multiply(dist_ft)
-        # Approximation for non-Line curves — see docstring's SCOPE note.
-        t = dist_ft / total_length_ft
-        t = min(max(t, 0.0), 1.0)
-        return curve.Evaluate(t, True)
 
-    segments = []
-    for i in range(n_segments):
-        start_ft = 0.0 if i == 0 else (first_ft - lap_ft) + (i - 1) * advance
-        end_ft = total_length_ft if i == n_segments - 1 else start_ft + (first_ft if i == 0 else stock_ft)
-        p0 = _point_at(start_ft)
-        p1 = _point_at(end_ft)
+def _stock_split_bounds(i, n_segments, total_length_ft, first_ft, stock_ft, lap_ft, advance):
+    """(start, end) of piece i along the bar, ft."""
+    start_ft = 0.0 if i == 0 else (first_ft - lap_ft) + (i - 1) * advance
+    end_ft = total_length_ft if i == n_segments - 1 else start_ft + (first_ft if i == 0 else stock_ft)
+    return start_ft, end_ft
 
-        has_start_lap = i > 0
-        has_end_lap = i < n_segments - 1
 
-        if perp is not None and (has_start_lap or has_end_lap):
-            side = -1.0 if i % 2 == 0 else 1.0
-            shift = perp.Multiply(side * offset_ft / 2.0)
-            p0 = p0 + shift
-            p1 = p1 + shift
+def _stock_split_point_at(curve, frame, total_length_ft, dist_ft):
+    """Point dist_ft along the bar from its start."""
+    is_line, origin, direction = frame[0], frame[1], frame[2]
+    if is_line:
+        return origin + direction.Multiply(dist_ft)
+    # Approximation for non-Line curves — see docstring's SCOPE note.
+    t = dist_ft / total_length_ft
+    t = min(max(t, 0.0), 1.0)
+    return curve.Evaluate(t, True)
 
-        seg_curve = DB.Line.CreateBound(p0, p1)
-        length_mm = (end_ft - start_ft) * _MM_PER_FT
-        segments.append(RebarSegment(i, seg_curve, length_mm, has_start_lap, has_end_lap))
 
-    return segments
+def _stock_split_lap_shift(p0, p1, i, perp, has_start_lap, has_end_lap, offset_ft):
+    """Piece ends moved half the lap offset sideways, alternating by index, when it laps."""
+    if perp is not None and (has_start_lap or has_end_lap):
+        side = -1.0 if i % 2 == 0 else 1.0
+        shift = perp.Multiply(side * offset_ft / 2.0)
+        p0 = p0 + shift
+        p1 = p1 + shift
+    return p0, p1
