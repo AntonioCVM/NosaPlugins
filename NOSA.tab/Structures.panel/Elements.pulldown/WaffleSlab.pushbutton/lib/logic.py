@@ -357,7 +357,9 @@ def _auto_zone_radius_ft(col, radius_factor):
         width = abs(bbox.Max.X - bbox.Min.X)
         length = abs(bbox.Max.Y - bbox.Min.Y)
         dim_max = max(width, length)
-        return dim_max * radius_factor
+        # an empty or hidden family reports a 0 x 0 box rather than none
+        if dim_max >= MM_TO_FEET:
+            return dim_max * radius_factor
     return _AUTO_ZONE_FALLBACK_MM * MM_TO_FEET
 
 

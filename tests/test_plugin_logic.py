@@ -158,6 +158,19 @@ class WaffleSlabTests(unittest.TestCase):
                 return None
         self.assertAlmostEqual(self.m._auto_zone_radius_ft(_NoBox(), 1.5) * 304.8, 1200.0)
 
+    def test_auto_zone_radius_of_a_box_without_plan_size(self):
+        def _column(width_mm, length_mm):
+            class _Box(object):
+                Min = _XYZ(10.0, 20.0, 0.0)
+                Max = _XYZ(10.0 + width_mm / 304.8, 20.0 + length_mm / 304.8, 10.0)
+
+            class _Column(object):
+                def get_BoundingBox(self, view):
+                    return _Box()
+            return _Column()
+        self.assertAlmostEqual(self.m._auto_zone_radius_ft(_column(0, 0), 1.5) * 304.8, 1200.0)
+        self.assertAlmostEqual(self.m._auto_zone_radius_ft(_column(300, 500), 1.5) * 304.8, 750.0)
+
     def test_boundary_bbox_of_lines_is_the_end_point_bbox(self):
         self._fixed_curve_classes()
         pts = [(0.0, 0.0), (12.5, 0.0), (12.5, 7.0), (3.0, 9.0)]
