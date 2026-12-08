@@ -36,6 +36,8 @@ class WaffleSlabWindow(NOSAWindow):
         self.TxtRibWidth.Text    = str(cfg.get('default_ancho_nervio', 120))
         self.TxtTotalDepth.Text    = str(cfg.get('default_canto', 300))
         self.TxtToppingThickness.Text     = str(cfg.get('default_losa', 50))
+        self.TxtRadiusFactor.Text = _logic.format_radius_factor(
+            cfg.get('radio_macizado_factor', _logic.DEFAULT_CONFIG['radio_macizado_factor']))
 
         saved = self.LoadConfig()
         self.ApplyTheme(saved.get('dark_mode', False))
@@ -129,16 +131,21 @@ class WaffleSlabWindow(NOSAWindow):
 
     def _read_params(self):
         try:
-            return {
+            params = {
                 'intereje': int(self.TxtGridSpacing.Text.strip()),
                 'ancho_nervio': int(self.TxtRibWidth.Text.strip()),
                 'canto': int(self.TxtTotalDepth.Text.strip()),
                 'losa': int(self.TxtToppingThickness.Text.strip()),
-                'radio_macizado_factor': 1.5,
             }
         except ValueError:
             forms.alert(u'Enter whole numbers for all dimensions (mm).')
             return None
+        factor, error = _logic.parse_radius_factor(self.TxtRadiusFactor.Text)
+        if error:
+            forms.alert(error)
+            return None
+        params['radio_macizado_factor'] = factor
+        return params
 
     def Create_Click(self, sender, args):
         params = self._read_params()

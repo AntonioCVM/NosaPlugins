@@ -61,6 +61,31 @@ def save_config(config, output):
         output.print_md("⚠ Could not save config: {}".format(str(ex)))
 
 
+RADIUS_FACTOR_MIN = 0.5
+RADIUS_FACTOR_MAX = 5.0
+
+
+def format_radius_factor(value):
+    """The factor as the window shows it (1.5, 2, 1.75); the default when unreadable."""
+    try:
+        return u'{:g}'.format(float(value))
+    except (TypeError, ValueError):
+        return u'{:g}'.format(DEFAULT_CONFIG['radio_macizado_factor'])
+
+
+def parse_radius_factor(text):
+    """(factor, None) from the window's text, or (None, British English error message)."""
+    raw = (text or u'').strip().replace(u',', u'.')
+    try:
+        factor = float(raw)
+    except ValueError:
+        return None, u'Solid zone radius factor must be a number, e.g. 1.5.'
+    if not (RADIUS_FACTOR_MIN <= factor <= RADIUS_FACTOR_MAX):
+        return None, u'Solid zone radius factor must be between {:g} and {:g}.'.format(
+            RADIUS_FACTOR_MIN, RADIUS_FACTOR_MAX)
+    return factor, None
+
+
 def validate_parameters(grid_spacing, rib_width, depth, topping_thickness):
     warnings = []
 

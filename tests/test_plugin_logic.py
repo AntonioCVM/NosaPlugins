@@ -152,6 +152,22 @@ class WaffleSlabTests(unittest.TestCase):
                 return _XYZ(radius if i == 0 else -radius, 0.0, 0.0)
         return _FakeArc()
 
+    def test_radius_factor_is_read_from_the_window(self):
+        self.assertEqual(self.m.parse_radius_factor(u'2'), (2.0, None))
+        self.assertEqual(self.m.parse_radius_factor(u' 1,75 '), (1.75, None))       # decimal comma
+        self.assertEqual(self.m.parse_radius_factor(u'0.5'), (0.5, None))
+        self.assertEqual(self.m.parse_radius_factor(u'5'), (5.0, None))
+        for bad in (u'', u'abc', u'0.4', u'5.1', u'-1', None):
+            factor, error = self.m.parse_radius_factor(bad)
+            self.assertIsNone(factor)
+            self.assertIn(u'Solid zone radius factor', error)
+
+    def test_radius_factor_is_shown_plainly(self):
+        self.assertEqual(self.m.format_radius_factor(1.5), u'1.5')
+        self.assertEqual(self.m.format_radius_factor(2.0), u'2')
+        self.assertEqual(self.m.format_radius_factor(u'1.75'), u'1.75')
+        self.assertEqual(self.m.format_radius_factor(None), u'1.5')
+
     def test_auto_zone_radius_falls_back_to_1200_mm(self):
         class _NoBox(object):
             def get_BoundingBox(self, view):

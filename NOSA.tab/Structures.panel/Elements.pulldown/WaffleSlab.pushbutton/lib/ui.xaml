@@ -124,7 +124,12 @@
                             <TextBox Name="TxtTotalDepth" Style="{StaticResource FieldBox}" Margin="0,0,0,10"/>
 
                             <TextBlock Text="Compression slab (mm):" FontSize="11" Foreground="{DynamicResource TextColor}" Margin="0,0,0,4"/>
-                            <TextBox Name="TxtToppingThickness" Style="{StaticResource FieldBox}"/>
+                            <TextBox Name="TxtToppingThickness" Style="{StaticResource FieldBox}" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="Solid zone radius factor (× column size):" FontSize="11"
+                                       Foreground="{DynamicResource TextColor}" Margin="0,0,0,4"
+                                       ToolTip="Automatic solid-zone radius around each column = larger column plan dimension × this factor (0.5–5.0)."/>
+                            <TextBox Name="TxtRadiusFactor" Style="{StaticResource FieldBox}"/>
                         </StackPanel>
                     </Border>
 
