@@ -129,7 +129,8 @@
                             <TextBlock Text="Solid zone radius factor (× column size):" FontSize="11"
                                        Foreground="{DynamicResource TextColor}" Margin="0,0,0,4"
                                        ToolTip="Automatic solid-zone radius around each column = larger column plan dimension × this factor (0.5–5.0)."/>
-                            <TextBox Name="TxtRadiusFactor" Style="{StaticResource FieldBox}"/>
+                            <TextBox Name="TxtRadiusFactor" Style="{StaticResource FieldBox}"
+                                     ToolTip="Automatic solid-zone radius around each column = larger column plan dimension × this factor (0.5–5.0)."/>
                         </StackPanel>
                     </Border>
 
@@ -141,14 +142,14 @@
                             <RadioButton Name="RbLines" Content="Select existing lines" GroupName="Area"/>
                         </StackPanel>
                     </Border>
-
-                    <Button Name="BtnCreate" Content="CREATE WAFFLE SLAB"
-                            Style="{StaticResource ActionButton}"
-                            Click="Create_Click" Margin="0,14,0,0"/>
                 </StackPanel>
             </ScrollViewer>
 
+            <!-- Fixed below the scrolling fields so it is always visible -->
             <StackPanel Grid.Row="2" Margin="20,0,20,20">
+                <Button Name="BtnCreate" Content="CREATE WAFFLE SLAB"
+                        Style="{StaticResource ActionButton}"
+                        Click="Create_Click" Margin="-6,10,-6,12"/>
                 <Separator Margin="0,0,0,10"/>
                 <CheckBox Name="ChkDarkMode" Content="Dark Mode" Click="Theme_Toggled"/>
             </StackPanel>
