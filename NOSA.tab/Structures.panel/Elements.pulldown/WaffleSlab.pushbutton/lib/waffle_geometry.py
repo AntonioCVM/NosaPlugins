@@ -178,6 +178,45 @@ def rect_inside_region(xmin, ymin, xmax, ymax, outer, holes):
     return True
 
 
+def rect_circle_overlap(xmin, ymin, xmax, ymax, cx, cy, r):
+    """True if the rectangle reaches inside the circle; exactly touching is not an overlap."""
+    nx = min(max(cx, xmin), xmax)
+    ny = min(max(cy, ymin), ymax)
+    dx = cx - nx
+    dy = cy - ny
+    return math.sqrt(dx * dx + dy * dy) < r - _EPS
+
+
+def plan_voids(outer_poly, hole_polys, min_x, max_x, min_y, max_y,
+               grid, void_dim, rib, clearance_pad, touch_eps, zones):
+    """Void centres on the grid inside the region, clear of the edges by one rib and of every (cx, cy, r) zone."""
+    margin = rib + (void_dim / 2.0)
+    half = void_dim / 2.0 + rib
+    half += clearance_pad
+    half -= touch_eps
+    half_void = void_dim / 2.0
+    zones = list(zones or [])
+
+    centres = []
+    y = min_y + grid / 2.0 + margin
+    while y < max_y - margin:
+        x = min_x + grid / 2.0 + margin
+        while x < max_x - margin:
+            if rect_inside_region(x - half, y - half, x + half, y + half,
+                                  outer_poly, hole_polys):
+                in_zone = False
+                for cx, cy, r in zones:
+                    if rect_circle_overlap(x - half_void, y - half_void,
+                                           x + half_void, y + half_void, cx, cy, r):
+                        in_zone = True
+                        break
+                if not in_zone:
+                    centres.append((x, y))
+            x += grid
+        y += grid
+    return centres
+
+
 def _edges_intersect(a, b):
     """True if any edge of polygon a crosses, touches or overlaps any edge of polygon b."""
     na = len(a)

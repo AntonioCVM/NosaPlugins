@@ -331,6 +331,72 @@ def resolve_slab_level(doc, elevation_ft):
     return min(levels, key=lambda lv: abs(lv.Elevation - elevation_ft))
 
 
+def _columns_in_extents(doc, min_x, max_x, min_y, max_y):
+    """Structural columns whose location point lies within the extents plus 10 mm."""
+    margin = 10 * MM_TO_FEET
+
+    col_filter = DB.ElementCategoryFilter(DB.BuiltInCategory.OST_StructuralColumns)
+    all_columns = DB.FilteredElementCollector(doc)\
+        .WherePasses(col_filter)\
+        .WhereElementIsNotElementType()
+
+    columns = []
+    for col in all_columns:
+        if hasattr(col.Location, 'Point'):
+            pt = col.Location.Point
+            if (min_x - margin <= pt.X <= max_x + margin and
+                min_y - margin <= pt.Y <= max_y + margin):
+                columns.append(col)
+    return columns
+
+
+def _auto_zone_radius_ft(col, radius_factor):
+    """Automatic solid-zone radius in feet: the larger column plan dimension times the factor."""
+    bbox = col.get_BoundingBox(None)
+    if bbox:
+        width = abs(bbox.Max.X - bbox.Min.X)
+        length = abs(bbox.Max.Y - bbox.Min.Y)
+        dim_max = max(width, length)
+        return dim_max * radius_factor
+    return 1.2 * MM_TO_FEET
+
+
+def _void_layout_ft(grid_mm, rib_mm, has_curves):
+    """Return (void_dim_mm, grid_ft, void_dim_ft, rib_ft, clearance_pad_ft) for plan_voids."""
+    void_dim = grid_mm - rib_mm
+    # sampled arcs may sit up to the chord tolerance inside the real curve
+    clearance_pad = (_ARC_TOL_FT + _TOUCH_EPS_FT) if has_curves else 0.0
+    return (void_dim, grid_mm * MM_TO_FEET, void_dim * MM_TO_FEET,
+            rib_mm * MM_TO_FEET, clearance_pad)
+
+
+def _plan_void_centres_ft(loops, min_x, max_x, min_y, max_y, grid_mm, rib_mm, zones):
+    """Return (void_dim_mm, void_dim_ft, [(x, y)] in feet) with the layout shared by slab and preview."""
+    void_dim, grid_ft, void_dim_ft, rib_ft, clearance_pad = _void_layout_ft(
+        grid_mm, rib_mm, loops.get('has_curves'))
+    # a clearance square exactly touching an edge is allowed (touch_eps)
+    centres = _geom.plan_voids(loops['outer_poly'], loops['hole_polys'],
+                               min_x, max_x, min_y, max_y,
+                               grid_ft, void_dim_ft, rib_ft, clearance_pad,
+                               _TOUCH_EPS_FT, zones)
+    return void_dim, void_dim_ft, centres
+
+
+def _openings_error(loops):
+    """Text describing the first invalid opening, or None if all openings are valid."""
+    outer_poly = loops['outer_poly']
+    hole_polys = loops['hole_polys']
+    for i, hole in enumerate(hole_polys):
+        if not _geom.polygon_inside_polygon(hole, outer_poly):
+            return u"Opening {} is not fully inside the slab boundary.".format(i + 1)
+    for i in range(len(hole_polys)):
+        for j in range(i + 1, len(hole_polys)):
+            if _geom.polygons_overlap(hole_polys[i], hole_polys[j]):
+                return (u"Openings {} and {} overlap or one is inside "
+                        u"the other.".format(i + 1, j + 1))
+    return None
+
+
 class WaffleSlabBuilder:
     """Creates real waffle slab with Floor elements and openings"""
 
@@ -353,22 +419,7 @@ class WaffleSlabBuilder:
 
     def detect_columns(self, boundary_curves):
         min_x, max_x, min_y, max_y = boundary_bbox_xy(boundary_curves)
-
-        margin = 10 * MM_TO_FEET
-
-        col_filter = DB.ElementCategoryFilter(DB.BuiltInCategory.OST_StructuralColumns)
-        all_columns = DB.FilteredElementCollector(self.doc)\
-            .WherePasses(col_filter)\
-            .WhereElementIsNotElementType()
-
-        self.columns = []
-        for col in all_columns:
-            if hasattr(col.Location, 'Point'):
-                pt = col.Location.Point
-                if (min_x - margin <= pt.X <= max_x + margin and
-                    min_y - margin <= pt.Y <= max_y + margin):
-                    self.columns.append(col)
-
+        self.columns = _columns_in_extents(self.doc, min_x, max_x, min_y, max_y)
         return len(self.columns)
 
     def compute_solid_zones(self, mode='auto', global_radius=None, individual_radii=None):
@@ -382,14 +433,7 @@ class WaffleSlabBuilder:
             elif mode == 'global' and global_radius:
                 radius = global_radius * MM_TO_FEET
             else:
-                bbox = col.get_BoundingBox(None)
-                if bbox:
-                    width = abs(bbox.Max.X - bbox.Min.X)
-                    length = abs(bbox.Max.Y - bbox.Min.Y)
-                    dim_max = max(width, length)
-                    radius = dim_max * self.radius_factor
-                else:
-                    radius = 1.2 * MM_TO_FEET
+                radius = _auto_zone_radius_ft(col, self.radius_factor)
 
             self.solid_zones.append({
                 'centro': pt,
@@ -397,12 +441,9 @@ class WaffleSlabBuilder:
                 'columna': col
             })
 
-    def point_in_solid_zone(self, point):
-        for zone in self.solid_zones:
-            dist = calculate_distance_2d(point, zone['centro'])
-            if dist < zone['radio']:
-                return True
-        return False
+    def _zone_circles(self):
+        """Solid zones as (cx, cy, radius) tuples in feet."""
+        return [(z['centro'].X, z['centro'].Y, z['radio']) for z in self.solid_zones]
 
     def _boundary_curve_loops(self, loops):
         """Return a CurveLoop list: the outer boundary first, then one per opening."""
@@ -633,44 +674,17 @@ class WaffleSlabBuilder:
         """Return the void centres inside the boundary and outside solid zones."""
         self.output.print_md("Calculating waffle void positions...")
 
-        grid_spacing_ft = self.grid_spacing * MM_TO_FEET
-        void_dim = self.grid_spacing - self.rib_width
-
-        void_dim_ft = void_dim * MM_TO_FEET
-        margin = (self.rib_width * MM_TO_FEET) + (void_dim_ft / 2.0)
+        void_dim, _void_dim_ft, centres = _plan_void_centres_ft(
+            loops, min_x, max_x, min_y, max_y,
+            self.grid_spacing, self.rib_width, self._zone_circles())
 
         void_positions = []
-        outer_poly = loops['outer_poly']
-        hole_polys = loops['hole_polys']
-        # void square plus one rib width of clearance to the boundary and openings
-        half = void_dim_ft / 2.0 + self.rib_width * MM_TO_FEET
-        if loops.get('has_curves'):
-            # sampled arcs may sit up to the chord tolerance inside the real curve
-            half += _ARC_TOL_FT + _TOUCH_EPS_FT
-        # a clearance square exactly touching an edge is allowed
-        half -= _TOUCH_EPS_FT
-
-        void_y = min_y + grid_spacing_ft / 2.0 + margin
-        while void_y < max_y - margin:
-            void_x = min_x + grid_spacing_ft / 2.0 + margin
-            while void_x < max_x - margin:
-                centre = DB.XYZ(void_x, void_y, elev_base)
-
-                if not _geom.rect_inside_region(void_x - half, void_y - half,
-                                                void_x + half, void_y + half,
-                                                outer_poly, hole_polys):
-                    void_x += grid_spacing_ft
-                    continue
-
-                if not self.point_in_solid_zone(centre):
-                    void_positions.append({
-                        'centro': centre,
-                        'dim_x': void_dim,
-                        'dim_y': void_dim
-                    })
-
-                void_x += grid_spacing_ft
-            void_y += grid_spacing_ft
+        for void_x, void_y in centres:
+            void_positions.append({
+                'centro': DB.XYZ(void_x, void_y, elev_base),
+                'dim_x': void_dim,
+                'dim_y': void_dim
+            })
 
         self.output.print_md("Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
         return void_positions
@@ -732,20 +746,10 @@ class WaffleSlabBuilder:
 
     def _check_openings(self, loops):
         """Report and return False if an opening leaves the boundary or meets another opening."""
-        outer_poly = loops['outer_poly']
-        hole_polys = loops['hole_polys']
-        for i, hole in enumerate(hole_polys):
-            if not _geom.polygon_inside_polygon(hole, outer_poly):
-                self.output.print_md(
-                    u"❌ **Error**: Opening {} is not fully inside the slab boundary.".format(i + 1))
-                return False
-        for i in range(len(hole_polys)):
-            for j in range(i + 1, len(hole_polys)):
-                if _geom.polygons_overlap(hole_polys[i], hole_polys[j]):
-                    self.output.print_md(
-                        u"❌ **Error**: Openings {} and {} overlap or one is inside "
-                        u"the other.".format(i + 1, j + 1))
-                    return False
+        error = _openings_error(loops)
+        if error:
+            self.output.print_md(u"❌ **Error**: {}".format(error))
+            return False
         return True
 
     def generate_waffle_slab(self, boundary_curves, level=None):
@@ -850,25 +854,54 @@ def create_rectangular_boundary(uidoc):
         return None
 
 
-def show_preview(doc, params, boundary, PreviewWindowClass):
-    min_x, max_x, min_y, max_y = [v * _uc10.FT_TO_M for v in boundary_bbox_xy(boundary)]
-    bbox = (min_x, min_y, max_x, max_y)
+def _preview_error(text):
+    return {'outer': [], 'holes': [], 'voids': [], 'void_size': 0.0, 'zones': [],
+            'bbox': None, 'area': 0.0, 'error': text}
 
-    col_locs = []
+
+def build_preview(doc, params, boundary):
+    """Real slab outline, openings, voids and automatic solid zones in metres for the preview."""
+    loops = build_boundary_loops(boundary)
+    if loops is None:
+        return _preview_error(u"The selected lines do not form closed loops "
+                              u"(check for gaps or overlaps).")
+    error = _openings_error(loops)
+    if error:
+        return _preview_error(error)
+
+    min_x, max_x, min_y, max_y = boundary_bbox_xy(boundary)
+
+    zones_ft = []
     try:
-        for col in DB.FilteredElementCollector(doc)\
-                .OfCategory(DB.BuiltInCategory.OST_StructuralColumns)\
-                .WhereElementIsNotElementType().ToElements():
-            if hasattr(col.Location, 'Point'):
-                pt = col.Location.Point
-                cx_m = pt.X * _uc10.FT_TO_M
-                cy_m = pt.Y * _uc10.FT_TO_M
-                if min_x - 1 <= cx_m <= max_x + 1 and min_y - 1 <= cy_m <= max_y + 1:
-                    col_locs.append((cx_m, cy_m))
+        radius_factor = params.get('radio_macizado_factor', 1.5)
+        for col in _columns_in_extents(doc, min_x, max_x, min_y, max_y):
+            pt = col.Location.Point
+            zones_ft.append((pt.X, pt.Y, _auto_zone_radius_ft(col, radius_factor)))
     except Exception:
-        log_swallowed(_LOG, u'show_preview')
+        log_swallowed(_LOG, u'build_preview.columns')
 
-    preview = PreviewWindowClass(params, bbox, col_locs)
+    _void_dim, void_dim_ft, centres = _plan_void_centres_ft(
+        loops, min_x, max_x, min_y, max_y,
+        params['intereje'], params['ancho_nervio'], zones_ft)
+
+    f = _uc10.FT_TO_M
+    outer = [(x * f, y * f) for x, y in loops['outer_poly']]
+    holes = [[(x * f, y * f) for x, y in h] for h in loops['hole_polys']]
+    area = abs(_geom.polygon_area(outer)) - sum(abs(_geom.polygon_area(h)) for h in holes)
+    return {
+        'outer': outer,
+        'holes': holes,
+        'voids': [(x * f, y * f) for x, y in centres],
+        'void_size': void_dim_ft * f,
+        'zones': [(cx * f, cy * f, r * f) for cx, cy, r in zones_ft],
+        'bbox': (min_x * f, min_y * f, max_x * f, max_y * f),
+        'area': area,
+        'error': None,
+    }
+
+
+def show_preview(doc, params, boundary, PreviewWindowClass):
+    preview = PreviewWindowClass(params, build_preview(doc, params, boundary))
 
     if not preview.ShowDialog():
         return False

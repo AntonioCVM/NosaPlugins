@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-WaffleSlab 2D Preview Window.
-
-Shows an interactive canvas with a live preview of the rib/void grid
-and quantification (m² concrete, m² formwork) before the user confirms.
-"""
+"""WaffleSlab 2D preview: real outline, openings, voids and solid zones before creation."""
 import os, sys, math
 import System.Windows
 import System.Windows.Media as SWM
@@ -20,45 +15,74 @@ if _lib not in sys.path:
 
 from nosa_utils.base_window import NOSAWindow
 
-_ACCENT  = SolidColorBrush(Color.FromRgb(255, 95, 0))
-_GREY    = SolidColorBrush(Color.FromArgb(40, 0, 0, 0))
-_BLUE    = SolidColorBrush(Color.FromArgb(120, 33, 150, 243))
-_SOLID   = SolidColorBrush(Color.FromArgb(80, 255, 152, 0))
+_ACCENT     = SolidColorBrush(Color.FromRgb(255, 95, 0))
+_RIB_FILL   = SolidColorBrush(Color.FromArgb(90, 100, 149, 237))
+_VOID_FILL  = SolidColorBrush(Color.FromRgb(232, 232, 232))
+_ZONE_FILL  = SolidColorBrush(Color.FromArgb(60, 255, 152, 0))
+_ZONE_LINE  = SolidColorBrush(Color.FromRgb(255, 152, 0))
+_ZONE_NOTE  = u'Solid zones shown with the automatic radius; you can change it in the next step.'
 
 
 class WafflePreviewWindow(NOSAWindow):
-    """
-    Shown before creating the slab.
-    Params dict keys: intereje, ancho_nervio, canto, losa, area_m2, n_cols, n_rows
-    User can confirm or cancel.
-    """
+    """Shows the slab that will be created; params in mm, preview geometry in metres."""
 
-    def __init__(self, params, boundary_bbox, column_locations=None):
-        """
-        params          : dict with intereje, ancho_nervio, canto, losa (all mm)
-        boundary_bbox   : (min_x_m, min_y_m, max_x_m, max_y_m) in metres
-        column_locations: list of (cx_m, cy_m) in metres
-        """
+    def __init__(self, params, preview):
         xaml = os.path.join(os.path.dirname(__file__), 'ui_preview.xaml')
         NOSAWindow.__init__(self, xaml, 'waffle_preview')
         self.params     = params
-        self.bbox       = boundary_bbox
-        self.col_locs   = column_locations or []
+        self.preview    = preview or {}
         self.confirmed  = False
-        self._draw_preview()
+        if self.preview.get('error'):
+            self.BtnConfirm.IsEnabled = False
+        self.PreviewCanvas.Loaded += self._canvas_changed
+        self.PreviewCanvas.SizeChanged += self._canvas_changed
         self._update_quant()
 
+    def _canvas_changed(self, sender, args):
+        self._draw_preview()
+
+    def _polygon(self, pts, sx, sy, fill, stroke, thickness):
+        shape = SWS.Polygon()
+        points = SWM.PointCollection()
+        for x, y in pts:
+            points.Add(System.Windows.Point(sx(x), sy(y)))
+        shape.Points = points
+        shape.Fill = fill
+        shape.Stroke = stroke
+        shape.StrokeThickness = thickness
+        return shape
+
     def _draw_preview(self):
-        """Draw the waffle pattern on the canvas."""
+        """Draw the slab on the canvas at its current size."""
         canvas = self.PreviewCanvas
         canvas.Children.Clear()
 
-        bx0, by0, bx1, by1 = self.bbox
-        W = bx1 - bx0 or 1
-        H = by1 - by0 or 1
+        cw = canvas.ActualWidth
+        ch = canvas.ActualHeight
+        if cw <= 0 or ch <= 0:
+            return
 
-        cw = max(canvas.ActualWidth, 540.0)
-        ch = max(canvas.ActualHeight, 320.0)
+        error = self.preview.get('error')
+        if error:
+            msg = SWC.TextBlock()
+            msg.Text = error
+            msg.FontSize = 12
+            msg.Foreground = _ACCENT
+            msg.TextWrapping = System.Windows.TextWrapping.Wrap
+            msg.Width = max(1.0, cw - 40)
+            SWC.Canvas.SetLeft(msg, 20)
+            SWC.Canvas.SetTop(msg, 20)
+            canvas.Children.Add(msg)
+            return
+
+        bbox = self.preview.get('bbox')
+        outer = self.preview.get('outer') or []
+        if not bbox or len(outer) < 3:
+            return
+
+        bx0, by0, bx1, by1 = bbox
+        W = (bx1 - bx0) or 1.0
+        H = (by1 - by0) or 1.0
 
         scale  = min(cw * 0.9 / W, ch * 0.9 / H)
         off_x  = (cw - W * scale) / 2.0
@@ -67,82 +91,40 @@ class WafflePreviewWindow(NOSAWindow):
         def sx(x_m): return (x_m - bx0) * scale + off_x
         def sy(y_m): return ch - ((y_m - by0) * scale + off_y)
 
-        # Boundary
-        bnd = SWS.Rectangle()
-        bnd.Width  = W * scale
-        bnd.Height = H * scale
-        bnd.Stroke = _ACCENT
-        bnd.StrokeThickness = 2
-        bnd.Fill   = SolidColorBrush(Color.FromArgb(20, 255, 95, 0))
-        SWC.Canvas.SetLeft(bnd, sx(bx0))
-        SWC.Canvas.SetTop(bnd, sy(by1))
-        canvas.Children.Add(bnd)
+        canvas.Children.Add(self._polygon(outer, sx, sy, _RIB_FILL, _ACCENT, 2))
+        for hole in self.preview.get('holes') or []:
+            if len(hole) >= 3:
+                canvas.Children.Add(
+                    self._polygon(hole, sx, sy, SWM.Brushes.White, _ACCENT, 1.5))
 
-        grid_spacing = self.params.get('intereje', 800) / 1000.0   # m
-        width    = self.params.get('ancho_nervio', 120) / 1000.0
+        void_size = self.preview.get('void_size') or 0.0
+        void_px = max(1.0, void_size * scale)
+        for xv, yv in self.preview.get('voids') or []:
+            void = SWS.Rectangle()
+            void.Width  = void_px
+            void.Height = void_px
+            void.Fill   = _VOID_FILL
+            void.Stroke = SWM.Brushes.LightGray
+            void.StrokeThickness = 0.5
+            SWC.Canvas.SetLeft(void, sx(xv - void_size / 2.0))
+            SWC.Canvas.SetTop(void, sy(yv + void_size / 2.0))
+            canvas.Children.Add(void)
 
-        # Vertical ribs
-        x = bx0
-        while x <= bx1:
-            rib = SWS.Rectangle()
-            rib.Width  = max(1.0, width * scale)
-            rib.Height = max(1.0, H * scale)
-            rib.Fill   = SolidColorBrush(Color.FromArgb(90, 100, 149, 237))
-            rib.Stroke = SWM.Brushes.Transparent
-            SWC.Canvas.SetLeft(rib, sx(x - width / 2.0))
-            SWC.Canvas.SetTop(rib, sy(by1))
-            canvas.Children.Add(rib)
-            x += grid_spacing
-
-        # Horizontal ribs
-        y = by0
-        while y <= by1:
-            rib = SWS.Rectangle()
-            rib.Width  = max(1.0, W * scale)
-            rib.Height = max(1.0, width * scale)
-            rib.Fill   = SolidColorBrush(Color.FromArgb(90, 100, 149, 237))
-            rib.Stroke = SWM.Brushes.Transparent
-            SWC.Canvas.SetLeft(rib, sx(bx0))
-            SWC.Canvas.SetTop(rib, sy(y + width / 2.0))
-            canvas.Children.Add(rib)
-            y += grid_spacing
-
-        # Voids (casetones)
-        void_former = grid_spacing - width
-        xv = bx0 + grid_spacing / 2.0
-        while xv < bx1:
-            yv = by0 + grid_spacing / 2.0
-            while yv < by1:
-                void = SWS.Rectangle()
-                void.Width  = max(1.0, void_former * scale)
-                void.Height = max(1.0, void_former * scale)
-                void.Fill   = SolidColorBrush(Color.FromArgb(60, 200, 200, 200))
-                void.Stroke = SWM.Brushes.LightGray
-                void.StrokeThickness = 0.5
-                SWC.Canvas.SetLeft(void, sx(xv - void_former / 2.0))
-                SWC.Canvas.SetTop(void, sy(yv + void_former / 2.0))
-                canvas.Children.Add(void)
-                yv += grid_spacing
-            xv += grid_spacing
-
-        # Column solid zones
-        solid_r = max(grid_spacing * 1.5, width * 3) / 2.0
-        for (cx, cy) in self.col_locs:
+        for cx, cy, r in self.preview.get('zones') or []:
             dot = SWS.Ellipse()
-            dot.Width  = max(4.0, solid_r * scale * 2)
-            dot.Height = max(4.0, solid_r * scale * 2)
-            dot.Fill   = SolidColorBrush(Color.FromArgb(60, 255, 152, 0))
-            dot.Stroke = SolidColorBrush(Color.FromRgb(255, 152, 0))
+            dot.Width  = max(4.0, r * scale * 2)
+            dot.Height = max(4.0, r * scale * 2)
+            dot.Fill   = _ZONE_FILL
+            dot.Stroke = _ZONE_LINE
             dot.StrokeThickness = 1
             SWC.Canvas.SetLeft(dot, sx(cx) - dot.Width / 2.0)
             SWC.Canvas.SetTop(dot, sy(cy) - dot.Height / 2.0)
             canvas.Children.Add(dot)
 
-        # Legend
         leg_items = [
-            (SolidColorBrush(Color.FromArgb(90, 100, 149, 237)), 'Ribs'),
-            (SolidColorBrush(Color.FromArgb(60, 200, 200, 200)), 'Voids (casetones)'),
-            (SolidColorBrush(Color.FromArgb(60, 255, 152, 0)),   'Solid zone around columns'),
+            (_RIB_FILL,  u'Ribs (between voids)'),
+            (_VOID_FILL, u'Voids'),
+            (_ZONE_FILL, u'Solid zone around columns (automatic radius)'),
         ]
         for i, (brush, text) in enumerate(leg_items):
             box = SWS.Rectangle()
@@ -162,34 +144,25 @@ class WafflePreviewWindow(NOSAWindow):
             canvas.Children.Add(lbl)
 
     def _update_quant(self):
-        """Calculate and display m² concrete and formwork."""
+        """Show net area, void count, concrete volume and void-soffit formwork."""
+        error = self.preview.get('error')
+        if error:
+            self.TxtQuant.Text = error
+            return
         try:
-            bx0, by0, bx1, by1 = self.bbox
-            W = bx1 - bx0
-            H = by1 - by0
-            total_area = W * H
+            area      = self.preview.get('area') or 0.0
+            n_voids   = len(self.preview.get('voids') or [])
+            void_size = self.preview.get('void_size') or 0.0
+            depth     = self.params.get('canto', 300) / 1000.0
+            topping   = self.params.get('losa', 50) / 1000.0
 
-            grid_spacing = self.params.get('intereje', 800) / 1000.0
-            width    = self.params.get('ancho_nervio', 120) / 1000.0
-            depth    = self.params.get('canto', 300) / 1000.0
-            slab     = self.params.get('losa', 50) / 1000.0
-
-            # Void fraction
-            void_former = grid_spacing - width
-            void_frac = (void_former / grid_spacing) ** 2
-
-            # Concrete = (total - voids) × depth + compression_slab × total
-            concrete_m3 = total_area * (1 - void_frac) * depth + total_area * slab
-            # Formwork = bottom face of voids + side faces of ribs
-            n_voids_x = max(1, int(W / grid_spacing))
-            n_voids_y = max(1, int(H / grid_spacing))
-            formwork_m2 = (n_voids_x * n_voids_y * void_former * void_former +  # void bottoms
-                           total_area * (1 - void_frac))                  # rib sides approx
+            void_area   = n_voids * void_size * void_size
+            concrete_m3 = area * topping + (area - void_area) * (depth - topping)
 
             self.TxtQuant.Text = (
-                u'Area: {:.1f} m²  |  '
-                u'Concrete: {:.2f} m³  |  '
-                u'Formwork: {:.1f} m²'.format(total_area, concrete_m3, formwork_m2))
+                u'Area: {:.1f} m²  |  Voids: {}  |  Concrete: {:.2f} m³  |  '
+                u'Formwork (void soffits): {:.1f} m²'.format(
+                    area, n_voids, concrete_m3, void_area) + u'\n' + _ZONE_NOTE)
         except Exception as e:
             self.TxtQuant.Text = u'Quantification error: {}'.format(e)
 

@@ -186,6 +186,104 @@ class PolygonsOverlapTest(unittest.TestCase):
         self.assertTrue(geom.polygons_overlap(b, self.A))
 
 
+class RectCircleOverlapTest(unittest.TestCase):
+
+    def test_circle_inside_rect(self):
+        self.assertTrue(geom.rect_circle_overlap(0, 0, 1, 1, 0.5, 0.5, 0.1))
+
+    def test_far(self):
+        self.assertFalse(geom.rect_circle_overlap(0, 0, 1, 1, 10, 10, 1))
+
+    def test_touching_exactly_is_not_overlap(self):
+        self.assertFalse(geom.rect_circle_overlap(0, 0, 1, 1, 2, 0.5, 1.0))
+
+    def test_edge_inside_radius(self):
+        self.assertTrue(geom.rect_circle_overlap(0, 0, 1, 1, 2, 0.5, 1.01))
+
+    def test_corner_diagonal(self):
+        self.assertTrue(geom.rect_circle_overlap(0, 0, 1, 1, 2, 2, 1.5))
+        self.assertFalse(geom.rect_circle_overlap(0, 0, 1, 1, 2, 2, 1.4))
+
+
+_FT = 1.0 / 304.8
+
+
+def _legacy_void_walk(outer, holes, min_x, max_x, min_y, max_y, grid_mm, rib_mm,
+                      has_curves):
+    """Copy of the pre-Block-25 WaffleSlabBuilder._void_positions walk (no zones)."""
+    arc_tol = 0.5 * _FT
+    touch = 0.01 * _FT
+    grid_spacing_ft = grid_mm * _FT
+    void_dim = grid_mm - rib_mm
+    void_dim_ft = void_dim * _FT
+    margin = (rib_mm * _FT) + (void_dim_ft / 2.0)
+    half = void_dim_ft / 2.0 + rib_mm * _FT
+    if has_curves:
+        half += arc_tol + touch
+    half -= touch
+    out = []
+    void_y = min_y + grid_spacing_ft / 2.0 + margin
+    while void_y < max_y - margin:
+        void_x = min_x + grid_spacing_ft / 2.0 + margin
+        while void_x < max_x - margin:
+            if geom.rect_inside_region(void_x - half, void_y - half,
+                                       void_x + half, void_y + half, outer, holes):
+                out.append((void_x, void_y))
+            void_x += grid_spacing_ft
+        void_y += grid_spacing_ft
+    return out
+
+
+class PlanVoidsTest(unittest.TestCase):
+    SQUARE = [(0, 0), (10, 0), (10, 10), (0, 10)]
+
+    def _plan(self, zones):
+        return geom.plan_voids(self.SQUARE, [], 0.0, 10.0, 0.0, 10.0,
+                               1.0, 0.9, 0.1, 0.0, 0.0, zones)
+
+    def test_square_no_zones(self):
+        voids = self._plan([])
+        self.assertEqual(len(voids), 81)
+        for x, y in voids:
+            self.assertTrue(geom.rect_inside_region(x - 0.45, y - 0.45, x + 0.45, y + 0.45,
+                                                    self.SQUARE, []))
+
+    def test_zone_excludes_voids_whose_square_overlaps(self):
+        all_voids = self._plan([])
+        voids = self._plan([(5.0, 5.0, 1.0)])
+        self.assertEqual(len(voids), 72)
+        excluded = [v for v in all_voids if v not in voids]
+        self.assertEqual(len(excluded), 9)
+        # centre outside the radius but the void edge inside it
+        edge_case = [v for v in excluded
+                     if abs(v[0] - 6.05) < 1e-6 and abs(v[1] - 5.05) < 1e-6]
+        self.assertEqual(len(edge_case), 1)
+        cx, cy = edge_case[0]
+        self.assertGreater(math.hypot(cx - 5.0, cy - 5.0), 1.0)
+        for x, y in voids:
+            self.assertFalse(geom.rect_circle_overlap(x - 0.45, y - 0.45, x + 0.45, y + 0.45,
+                                                      5.0, 5.0, 1.0))
+
+    def _feet_args(self, grid_mm, rib_mm, has_curves):
+        pad = (0.5 * _FT + 0.01 * _FT) if has_curves else 0.0
+        return (grid_mm * _FT, (grid_mm - rib_mm) * _FT, rib_mm * _FT, pad, 0.01 * _FT)
+
+    def test_matches_legacy_walk_bit_for_bit(self):
+        l_shape = [(x * _FT, y * _FT) for x, y in
+                   [(0, 0), (12345, 0), (12345, 5100), (5100, 5100), (5100, 9870), (0, 9870)]]
+        hole = [(x * _FT, y * _FT) for x, y in
+                [(1500, 1500), (2600, 1500), (2600, 2700), (1500, 2700)]]
+        ext = (0.0, 12345 * _FT, 0.0, 9870 * _FT)
+        for has_curves in (False, True):
+            legacy = _legacy_void_walk(l_shape, [hole], ext[0], ext[1], ext[2], ext[3],
+                                       800, 120, has_curves)
+            grid, void_dim, rib, pad, eps = self._feet_args(800, 120, has_curves)
+            new = geom.plan_voids(l_shape, [hole], ext[0], ext[1], ext[2], ext[3],
+                                  grid, void_dim, rib, pad, eps, [])
+            self.assertTrue(len(legacy) > 0)
+            self.assertEqual(legacy, new)
+
+
 class ArcStepsTest(unittest.TestCase):
 
     def test_sagitta_within_tolerance(self):

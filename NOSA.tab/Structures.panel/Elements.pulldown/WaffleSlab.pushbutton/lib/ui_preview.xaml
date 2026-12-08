@@ -60,7 +60,8 @@
         <Border Grid.Row="2" Background="#FFF3E0" Margin="16,8,16,0"
                 BorderBrush="#FFE0B2" BorderThickness="1" CornerRadius="4" Padding="12,8">
             <TextBlock Name="TxtQuant" FontSize="11" FontWeight="SemiBold"
-                       Foreground="#E65C00" HorizontalAlignment="Center"/>
+                       Foreground="#E65C00" HorizontalAlignment="Center"
+                       TextAlignment="Center" TextWrapping="Wrap"/>
         </Border>
 
         <!-- Action buttons -->
@@ -68,7 +69,7 @@
                     HorizontalAlignment="Right" Margin="16,12,16,16">
             <Button Content="Cancel" Style="{DynamicResource SecBtn}"
                     Click="Cancel_Click" Margin="0,0,12,0"/>
-            <Button Content="✓ Confirm &amp; Create Slab" Style="{DynamicResource ActionBtn}"
+            <Button Name="BtnConfirm" Content="✓ Confirm &amp; Create Slab" Style="{DynamicResource ActionBtn}"
                     Click="Confirm_Click"/>
         </StackPanel>
     </Grid>
