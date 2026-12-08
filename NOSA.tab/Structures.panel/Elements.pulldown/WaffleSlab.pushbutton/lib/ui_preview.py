@@ -121,28 +121,6 @@ class WafflePreviewWindow(NOSAWindow):
             SWC.Canvas.SetTop(dot, sy(cy) - dot.Height / 2.0)
             canvas.Children.Add(dot)
 
-        leg_items = [
-            (_RIB_FILL,  u'Ribs (between voids)'),
-            (_VOID_FILL, u'Voids'),
-            (_ZONE_FILL, u'Solid zone around columns (automatic radius)'),
-        ]
-        for i, (brush, text) in enumerate(leg_items):
-            box = SWS.Rectangle()
-            box.Width  = 12; box.Height = 12
-            box.Fill   = brush
-            box.Stroke = SWM.Brushes.Gray
-            box.StrokeThickness = 0.5
-            SWC.Canvas.SetLeft(box, 10)
-            SWC.Canvas.SetTop(box, 10 + i * 20)
-            canvas.Children.Add(box)
-            lbl = SWC.TextBlock()
-            lbl.Text     = text
-            lbl.FontSize = 10
-            lbl.Opacity  = 0.7
-            SWC.Canvas.SetLeft(lbl, 26)
-            SWC.Canvas.SetTop(lbl, 10 + i * 20 - 1)
-            canvas.Children.Add(lbl)
-
     def _update_quant(self):
         """Show net area, void count, concrete volume and void-soffit formwork."""
         error = self.preview.get('error')

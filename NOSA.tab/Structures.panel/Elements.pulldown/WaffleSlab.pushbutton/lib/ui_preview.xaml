@@ -53,7 +53,31 @@
         <!-- Canvas -->
         <Border Grid.Row="1" Background="White" Margin="16,12,16,0"
                 BorderBrush="#E0E0E0" BorderThickness="1" CornerRadius="4">
-            <Canvas Name="PreviewCanvas" Background="Transparent"/>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <!-- Legend: its own strip, never over the drawing -->
+                <WrapPanel Grid.Row="0" Margin="10,8,10,4">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,0">
+                        <Rectangle Width="12" Height="12" Fill="#5A6495ED" Stroke="Gray" StrokeThickness="0.5"/>
+                        <TextBlock Text="Ribs (between voids)" FontSize="10" Opacity="0.7" Margin="5,0,0,0"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,0">
+                        <Rectangle Width="12" Height="12" Fill="#E8E8E8" Stroke="Gray" StrokeThickness="0.5"/>
+                        <TextBlock Text="Voids" FontSize="10" Opacity="0.7" Margin="5,0,0,0"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="12" Height="12" Fill="#3CFF9800" Stroke="#FF9800" StrokeThickness="1"/>
+                        <TextBlock Text="Solid zone around columns (automatic radius)" FontSize="10" Opacity="0.7"
+                                   Margin="5,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </WrapPanel>
+                <Canvas Name="PreviewCanvas" Grid.Row="1" Background="Transparent" ClipToBounds="True"/>
+            </Grid>
         </Border>
 
         <!-- Quantification bar -->
