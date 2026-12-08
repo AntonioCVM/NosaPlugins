@@ -345,13 +345,7 @@ def get_column_axis(host):
     curve = getattr(loc, 'Curve', None) if loc is not None else None
     bbox = host.get_BoundingBox(None)
 
-    z_extent_ft = _base_top_z_ft_from_level_params(host)
-    if z_extent_ft is None:
-        try:
-            solid = _ensure_engine().get_host_solid(host)
-        except Exception:
-            solid = None
-        z_extent_ft = _solid_z_extent_ft(solid)
+    z_extent_ft = _column_axis_z_extent_ft(host)
 
     if curve is not None:
         if not isinstance(curve, DB.Line):
@@ -360,26 +354,48 @@ def get_column_axis(host):
                               u'this module yet.')
         result = curve
     else:
-        if bbox is None and z_extent_ft is None:
-            raise ValueError(u'Could not determine this column\'s axis — it has '
-                              u'neither a usable LocationCurve nor a readable '
-                              u'global bounding box or solid.')
+        result = _column_axis_from_point(loc, bbox, z_extent_ft)
 
-        point = getattr(loc, 'Point', None) if loc is not None else None
-        if point is not None:
-            x, y = point.X, point.Y
-        elif bbox is not None:
-            x = (bbox.Min.X + bbox.Max.X) / 2.0
-            y = (bbox.Min.Y + bbox.Max.Y) / 2.0
-        else:
-            raise ValueError(u'Could not determine this column\'s horizontal '
-                              u'position — no LocationPoint and no readable '
-                              u'bounding box.')
+    return _column_axis_clamped(result, bbox, z_extent_ft)
 
-        lo_z = z_extent_ft[0] if z_extent_ft is not None else bbox.Min.Z
-        hi_z = z_extent_ft[1] if z_extent_ft is not None else bbox.Max.Z
-        result = DB.Line.CreateBound(DB.XYZ(x, y, lo_z), DB.XYZ(x, y, hi_z))
 
+def _column_axis_z_extent_ft(host):
+    """(base_z, top_z) in feet: authored Level+Offset first, then Solid.Edges; None if neither."""
+    z_extent_ft = _base_top_z_ft_from_level_params(host)
+    if z_extent_ft is None:
+        try:
+            solid = _ensure_engine().get_host_solid(host)
+        except Exception:
+            solid = None
+        z_extent_ft = _solid_z_extent_ft(solid)
+    return z_extent_ft
+
+
+def _column_axis_from_point(loc, bbox, z_extent_ft):
+    """Vertical axis at the LocationPoint (or bbox centre) spanning the Z extent (or bbox)."""
+    if bbox is None and z_extent_ft is None:
+        raise ValueError(u'Could not determine this column\'s axis — it has '
+                          u'neither a usable LocationCurve nor a readable '
+                          u'global bounding box or solid.')
+
+    point = getattr(loc, 'Point', None) if loc is not None else None
+    if point is not None:
+        x, y = point.X, point.Y
+    elif bbox is not None:
+        x = (bbox.Min.X + bbox.Max.X) / 2.0
+        y = (bbox.Min.Y + bbox.Max.Y) / 2.0
+    else:
+        raise ValueError(u'Could not determine this column\'s horizontal '
+                          u'position — no LocationPoint and no readable '
+                          u'bounding box.')
+
+    lo_z = z_extent_ft[0] if z_extent_ft is not None else bbox.Min.Z
+    hi_z = z_extent_ft[1] if z_extent_ft is not None else bbox.Max.Z
+    return DB.Line.CreateBound(DB.XYZ(x, y, lo_z), DB.XYZ(x, y, hi_z))
+
+
+def _column_axis_clamped(result, bbox, z_extent_ft):
+    """The axis trimmed along its own line to the Z extent (or bbox), inset by the epsilon."""
     clamp_lo_z = z_extent_ft[0] if z_extent_ft is not None else (bbox.Min.Z if bbox is not None else None)
     clamp_hi_z = z_extent_ft[1] if z_extent_ft is not None else (bbox.Max.Z if bbox is not None else None)
     if clamp_lo_z is not None and clamp_hi_z is not None:
@@ -2484,6 +2500,132 @@ def _resolve_circular_crank_offset_mm(doc, host, axis, elevation_ft, bar_inset_m
     return bar_radius_mm - upper_bar_radius_mm
 
 
+def _circular_bar_radius_mm(radius_mm, cover_mm, stirrup_diameter_mm, bar_diameter_mm, warnings):
+    """Return (bar_inset_mm, bar_radius_mm), warning when the bars do not fit the circle."""
+    bar_inset_mm = cover_mm + stirrup_diameter_mm + bar_diameter_mm / 2.0
+    bar_radius_mm = radius_mm - bar_inset_mm
+    if bar_radius_mm <= 0:
+        warnings.append(
+            u'cover ({:.0f}mm) + stirrup ({:.0f}mm) + bar radius ({:.0f}mm) leaves '
+            u'no room inside this column\'s own circular section for the vertical '
+            u'bars — the requested combination does not fit; verify cover/bar/'
+            u'stirrup sizes before construction.'.format(
+                cover_mm, stirrup_diameter_mm, bar_diameter_mm / 2.0))
+    return bar_inset_mm, bar_radius_mm
+
+
+def _circular_bar_foot_dir(top, axis, offset, inward_dir, i, bar_radius_mm, bar_diameter_mm,
+                           inward_reported, warnings):
+    """Return (foot_dir, inward_reported) for one radial bar's L foot (None without an L top)."""
+    foot_dir = None
+    if top is not None and top['kind'] == 'l':
+        bar_point = DB.XYZ(axis.GetEndPoint(0).X, axis.GetEndPoint(0).Y, top['bend_ft']) + offset
+        foot_dir, fits = choose_foot_direction(top, [bar_point], inward_dir.Negate())
+        if not fits:
+            warnings.append(u'L foot of {:.0f} mm does not fit in the slab at bar {}: '
+                            u'check its anchorage.'.format(top['foot_mm'], i + 1))
+        if foot_dir.DotProduct(inward_dir) > 0.5 and not inward_reported and \
+                inward_foot_reaches(top['foot_mm'], 2.0 * bar_radius_mm, bar_diameter_mm):
+            # user 2026-10-28 (3.1): a known limitation, said plainly on the column
+            inward_reported = True
+            warnings.append(u'Edge column top (circular): an L foot turned in runs through the opposite bars; '
+                            u'the plugin does not generate the inverted U-bars of SMDSC 4th ed. MD C4 detail B '
+                            u'for circular columns - detail them by hand and confirm with design.')
+    return foot_dir, inward_reported
+
+
+def _circular_vertical_bars(doc, host, axis, n, u_dir, v_dir, bar_radius_mm, bar_inset_mm,
+                            bar_diameter_mm, crank_offset_mm, top, split_elevations_ft, lap_mm,
+                            include_starter_bars, use_cranked_laps, crank_slope, kicker_mm,
+                            coupler_joint_mm, warnings, knuckles, vertical_bars):
+    """Append the n radial vertical bar chains to vertical_bars (warnings/knuckles filled in place)."""
+    inward_reported = False
+    for i in range(n):
+        theta = 2.0 * math.pi * i / n
+        offset = u_dir.Multiply(bar_radius_mm * math.cos(theta) / _MM_PER_FT) \
+            + v_dir.Multiply(bar_radius_mm * math.sin(theta) / _MM_PER_FT)
+        # The crank/starter machinery needs a face-perpendicular
+        # "inward" direction (build_cranked_starter bends the starter
+        # toward it) — for a circle, that is simply the negative
+        # radial unit vector AT THIS BAR'S OWN ANGLE. "normal" (the
+        # plane the shape/hooks are considered to lie in) is set to
+        # the TANGENT direction at this angle, matching this module's
+        # existing convention for rectangular verticals (normal =
+        # the direction ALONG the face, i.e. perpendicular to that
+        # face's own inward normal — see build_column_reinforcement's
+        # own edge_dir/inward_dir pairing).
+        inward_dir = DB.XYZ(-math.cos(theta), -math.sin(theta), 0.0)
+        tangent_dir = DB.XYZ(-math.sin(theta), math.cos(theta), 0.0)
+
+        if crank_offset_mm is not None:
+            crank_offset_fn = lambda z_ft: crank_offset_mm
+        else:
+            crank_offset_fn = lambda z_ft: _resolve_circular_crank_offset_mm(
+                doc, host, axis, z_ft, bar_inset_mm, bar_radius_mm)
+
+        foot_dir, inward_reported = _circular_bar_foot_dir(
+            top, axis, offset, inward_dir, i, bar_radius_mm, bar_diameter_mm,
+            inward_reported, warnings)
+        chains_per_segment = build_story_segment_chains(
+            axis, offset, split_elevations_ft, lap_mm, include_starter_bars,
+            use_cranked_laps, inward_dir, crank_offset_fn, crank_slope,
+            bar_diameter_mm=bar_diameter_mm, kicker_mm=kicker_mm, top=top,
+            foot_dir=foot_dir, warnings=warnings, knuckles=knuckles, coupler_joint_mm=coupler_joint_mm)
+        for chain in chains_per_segment:
+            vertical_bars.append({'curves': chain, 'normal': tangent_dir,
+                                  'shape': _chain_shape(chain)})
+
+
+def _circular_stirrup_zones(axis, floor_entries, stirrup_radius_mm, dense_spacing_mm,
+                            normal_spacing_mm, densify_at_nodes, start_offset_mm, end_offset_mm,
+                            joint_zone_length_mm, std, kicker_mm, lap_mm, lap_link_spacing_mm):
+    """Return the per-storey tie zones, with floor bands removed and lap zones applied."""
+    clear_height_mm = axis.Length * _MM_PER_FT
+    # A circle's "larger cross-section dimension" is the tie's own diameter;
+    # the joint zone is resolved per storey by generate_storey_stirrup_zones.
+
+    axis_base_ft = axis.GetEndPoint(0).Z
+    floor_bands_mm = [((e['bottom_ft'] - axis_base_ft) * _MM_PER_FT,
+                        (e['top_ft'] - axis_base_ft) * _MM_PER_FT) for e in (floor_entries or [])]
+    zones = generate_storey_stirrup_zones(
+        clear_height_mm, 2.0 * stirrup_radius_mm, dense_spacing_mm, normal_spacing_mm,
+        densify_at_nodes, start_offset_mm, end_offset_mm, floor_bands_mm=floor_bands_mm,
+        joint_zone_length_mm=joint_zone_length_mm, std=std)
+    zones = apply_lap_zones(zones, [(lo, lo + kicker_mm + lap_mm) for lo in
+                                    [0.0] + [hi for _lo, hi in floor_bands_mm]], lap_link_spacing_mm)
+    return zones
+
+
+def _circular_stirrup_sets(zones, p_start, axis_dir, u_dir, v_dir, stirrup_radius_ft,
+                           stirrup_radius_mm, stirrup_diameter_mm, std):
+    """Return one closed-polygon StirrupTie set (with its lapped-circle data) per zone."""
+    stirrup_sets = []
+    for zone in zones:
+        base = p_start + axis_dir.Multiply(zone['start_mm'] / _MM_PER_FT)
+        chord_points = []
+        for k in range(_CIRCULAR_TIE_CHORD_COUNT):
+            theta = 2.0 * math.pi * k / _CIRCULAR_TIE_CHORD_COUNT
+            chord_points.append(
+                base + u_dir.Multiply(stirrup_radius_ft * math.cos(theta))
+                     + v_dir.Multiply(stirrup_radius_ft * math.sin(theta)))
+        n = _CIRCULAR_TIE_CHORD_COUNT
+        curves = [DB.Line.CreateBound(chord_points[k], chord_points[(k + 1) % n])
+                  for k in range(n)]
+        stirrup_sets.append({
+            'curves': curves,
+            'normal': axis_dir,
+            'array_length_mm': zone['end_mm'] - zone['start_mm'],
+            'spacing_mm': zone['spacing_mm'],
+            'style': 'StirrupTie',
+            # Real lapped circle (shape 75) when the project has it; the
+            # polygon above is the fallback. Tension lap (user, 2026-09-30).
+            'circle': {'centre': base, 'radius_mm': stirrup_radius_mm,
+                       'lap_mm': default_lap_length_mm(stirrup_diameter_mm, std=std,
+                                                       in_compression=False)},
+        })
+    return stirrup_sets
+
+
 def _build_circular_column_reinforcement(doc, host, axis, diameter_mm, cover_mm,
                                           bar_diameter_mm, bar_count, stirrup_diameter_mm,
                                           dense_spacing_mm, normal_spacing_mm,
@@ -2540,15 +2682,8 @@ def _build_circular_column_reinforcement(doc, host, axis, diameter_mm, cover_mm,
     warnings = []
     radius_mm = diameter_mm / 2.0
 
-    bar_inset_mm = cover_mm + stirrup_diameter_mm + bar_diameter_mm / 2.0
-    bar_radius_mm = radius_mm - bar_inset_mm
-    if bar_radius_mm <= 0:
-        warnings.append(
-            u'cover ({:.0f}mm) + stirrup ({:.0f}mm) + bar radius ({:.0f}mm) leaves '
-            u'no room inside this column\'s own circular section for the vertical '
-            u'bars — the requested combination does not fit; verify cover/bar/'
-            u'stirrup sizes before construction.'.format(
-                cover_mm, stirrup_diameter_mm, bar_diameter_mm / 2.0))
+    bar_inset_mm, bar_radius_mm = _circular_bar_radius_mm(
+        radius_mm, cover_mm, stirrup_diameter_mm, bar_diameter_mm, warnings)
 
     p_start = axis.GetEndPoint(0)
     axis_dir = axis.Direction
@@ -2575,95 +2710,23 @@ def _build_circular_column_reinforcement(doc, host, axis, diameter_mm, cover_mm,
     vertical_bars = []
     knuckles = []
     top = resolve_column_top(doc, host, axis, bar_diameter_mm, std, slab_top_mat_mm)
-    inward_reported = False
-    for i in range(n):
-        theta = 2.0 * math.pi * i / n
-        offset = u_dir.Multiply(bar_radius_mm * math.cos(theta) / _MM_PER_FT) \
-            + v_dir.Multiply(bar_radius_mm * math.sin(theta) / _MM_PER_FT)
-        # The crank/starter machinery needs a face-perpendicular
-        # "inward" direction (build_cranked_starter bends the starter
-        # toward it) — for a circle, that is simply the negative
-        # radial unit vector AT THIS BAR'S OWN ANGLE. "normal" (the
-        # plane the shape/hooks are considered to lie in) is set to
-        # the TANGENT direction at this angle, matching this module's
-        # existing convention for rectangular verticals (normal =
-        # the direction ALONG the face, i.e. perpendicular to that
-        # face's own inward normal — see build_column_reinforcement's
-        # own edge_dir/inward_dir pairing).
-        inward_dir = DB.XYZ(-math.cos(theta), -math.sin(theta), 0.0)
-        tangent_dir = DB.XYZ(-math.sin(theta), math.cos(theta), 0.0)
-
-        if crank_offset_mm is not None:
-            crank_offset_fn = lambda z_ft: crank_offset_mm
-        else:
-            crank_offset_fn = lambda z_ft: _resolve_circular_crank_offset_mm(
-                doc, host, axis, z_ft, bar_inset_mm, bar_radius_mm)
-
-        foot_dir = None
-        if top is not None and top['kind'] == 'l':
-            bar_point = DB.XYZ(axis.GetEndPoint(0).X, axis.GetEndPoint(0).Y, top['bend_ft']) + offset
-            foot_dir, fits = choose_foot_direction(top, [bar_point], inward_dir.Negate())
-            if not fits:
-                warnings.append(u'L foot of {:.0f} mm does not fit in the slab at bar {}: '
-                                u'check its anchorage.'.format(top['foot_mm'], i + 1))
-            if foot_dir.DotProduct(inward_dir) > 0.5 and not inward_reported and \
-                    inward_foot_reaches(top['foot_mm'], 2.0 * bar_radius_mm, bar_diameter_mm):
-                # user 2026-10-28 (3.1): a known limitation, said plainly on the column
-                inward_reported = True
-                warnings.append(u'Edge column top (circular): an L foot turned in runs through the opposite bars; '
-                                u'the plugin does not generate the inverted U-bars of SMDSC 4th ed. MD C4 detail B '
-                                u'for circular columns - detail them by hand and confirm with design.')
-        chains_per_segment = build_story_segment_chains(
-            axis, offset, split_elevations_ft, lap_mm, include_starter_bars,
-            use_cranked_laps, inward_dir, crank_offset_fn, crank_slope,
-            bar_diameter_mm=bar_diameter_mm, kicker_mm=kicker_mm, top=top,
-            foot_dir=foot_dir, warnings=warnings, knuckles=knuckles, coupler_joint_mm=coupler_joint_mm)
-        for chain in chains_per_segment:
-            vertical_bars.append({'curves': chain, 'normal': tangent_dir,
-                                  'shape': _chain_shape(chain)})
+    _circular_vertical_bars(doc, host, axis, n, u_dir, v_dir, bar_radius_mm, bar_inset_mm,
+                            bar_diameter_mm, crank_offset_mm, top, split_elevations_ft, lap_mm,
+                            include_starter_bars, use_cranked_laps, crank_slope, kicker_mm,
+                            coupler_joint_mm, warnings, knuckles, vertical_bars)
 
     stirrup_inset_mm = cover_mm + stirrup_diameter_mm / 2.0
     stirrup_radius_mm = radius_mm - stirrup_inset_mm
     stirrup_radius_ft = stirrup_radius_mm / _MM_PER_FT
 
-    clear_height_mm = axis.Length * _MM_PER_FT
-    # A circle's "larger cross-section dimension" is the tie's own diameter;
-    # the joint zone is resolved per storey by generate_storey_stirrup_zones.
+    zones = _circular_stirrup_zones(axis, floor_entries, stirrup_radius_mm, dense_spacing_mm,
+                                    normal_spacing_mm, densify_at_nodes, start_offset_mm,
+                                    end_offset_mm, joint_zone_length_mm, std, kicker_mm, lap_mm,
+                                    lap_link_spacing_mm)
 
-    axis_base_ft = axis.GetEndPoint(0).Z
-    floor_bands_mm = [((e['bottom_ft'] - axis_base_ft) * _MM_PER_FT,
-                        (e['top_ft'] - axis_base_ft) * _MM_PER_FT) for e in (floor_entries or [])]
-    zones = generate_storey_stirrup_zones(
-        clear_height_mm, 2.0 * stirrup_radius_mm, dense_spacing_mm, normal_spacing_mm,
-        densify_at_nodes, start_offset_mm, end_offset_mm, floor_bands_mm=floor_bands_mm,
-        joint_zone_length_mm=joint_zone_length_mm, std=std)
-    zones = apply_lap_zones(zones, [(lo, lo + kicker_mm + lap_mm) for lo in
-                                    [0.0] + [hi for _lo, hi in floor_bands_mm]], lap_link_spacing_mm)
-
-    stirrup_sets = []
-    for zone in zones:
-        base = p_start + axis_dir.Multiply(zone['start_mm'] / _MM_PER_FT)
-        chord_points = []
-        for k in range(_CIRCULAR_TIE_CHORD_COUNT):
-            theta = 2.0 * math.pi * k / _CIRCULAR_TIE_CHORD_COUNT
-            chord_points.append(
-                base + u_dir.Multiply(stirrup_radius_ft * math.cos(theta))
-                     + v_dir.Multiply(stirrup_radius_ft * math.sin(theta)))
-        n = _CIRCULAR_TIE_CHORD_COUNT
-        curves = [DB.Line.CreateBound(chord_points[k], chord_points[(k + 1) % n])
-                  for k in range(n)]
-        stirrup_sets.append({
-            'curves': curves,
-            'normal': axis_dir,
-            'array_length_mm': zone['end_mm'] - zone['start_mm'],
-            'spacing_mm': zone['spacing_mm'],
-            'style': 'StirrupTie',
-            # Real lapped circle (shape 75) when the project has it; the
-            # polygon above is the fallback. Tension lap (user, 2026-09-30).
-            'circle': {'centre': base, 'radius_mm': stirrup_radius_mm,
-                       'lap_mm': default_lap_length_mm(stirrup_diameter_mm, std=std,
-                                                       in_compression=False)},
-        })
+    stirrup_sets = _circular_stirrup_sets(zones, p_start, axis_dir, u_dir, v_dir,
+                                          stirrup_radius_ft, stirrup_radius_mm,
+                                          stirrup_diameter_mm, std)
 
     if top is not None and top['kind'] == 'u':
         warnings.append(u'Top in a {:.0f} mm slab, under the {:.0f} mm an L needs for H{:.0f}: the bars stop '
