@@ -83,6 +83,11 @@
             <Setter Property="Foreground" Value="{DynamicResource TextColor}"/>
             <Setter Property="Margin"     Value="0,4"/>
         </Style>
+        <!-- scroll bars follow the theme (track was white in dark mode) -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="{DynamicResource PanelColor}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
+        </Style>
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="{DynamicResource TextColor}"/>
         </Style>
@@ -112,7 +117,7 @@
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="14,0,14,10">
-                    <Border Style="{StaticResource Card}">
+                    <Border Name="CardParams" Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock Text="Rib spacing (mm):" FontSize="11" Foreground="{DynamicResource TextColor}" Margin="0,0,0,4"/>
                             <TextBox Name="TxtGridSpacing" Style="{StaticResource FieldBox}" Margin="0,0,0,10"/>
@@ -126,7 +131,7 @@
                             <TextBlock Text="Compression slab (mm):" FontSize="11" Foreground="{DynamicResource TextColor}" Margin="0,0,0,4"/>
                             <TextBox Name="TxtToppingThickness" Style="{StaticResource FieldBox}" Margin="0,0,0,10"/>
 
-                            <TextBlock Text="Solid zone radius factor (× column size):" FontSize="11"
+                            <TextBlock Text="Solid zone radius factor (× column size):" FontSize="11" TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextColor}" Margin="0,0,0,4"
                                        ToolTip="Automatic solid-zone radius around each column = larger column plan dimension × this factor (0.5–5.0)."/>
                             <TextBox Name="TxtRadiusFactor" Style="{StaticResource FieldBox}"
@@ -147,9 +152,11 @@
 
             <!-- Fixed below the scrolling fields so it is always visible -->
             <StackPanel Grid.Row="2" Margin="20,0,20,20">
+                <!-- as wide as the cards above, also when their scroll bar takes 10 px -->
                 <Button Name="BtnCreate" Content="CREATE WAFFLE SLAB"
                         Style="{StaticResource ActionButton}"
-                        Click="Create_Click" Margin="-6,10,-6,12"/>
+                        Width="{Binding ActualWidth, ElementName=CardParams}" HorizontalAlignment="Left"
+                        Click="Create_Click" Margin="-6,10,0,12"/>
                 <Separator Margin="0,0,0,10"/>
                 <CheckBox Name="ChkDarkMode" Content="Dark Mode" Click="Theme_Toggled"/>
             </StackPanel>
