@@ -122,6 +122,56 @@ class WaffleSlabTests(unittest.TestCase):
         self.assertTrue(self.m.point_in_polygon_xy(2, 7, l_shape))
         self.assertTrue(self.m.point_in_polygon_xy(50, 50, []))                # no boundary: accept
 
+    def _fixed_curve_classes(self):
+        # the permissive stubs build a new class on every DB.Line / DB.Arc access, so pin one of each
+        db = self.m.DB
+        for name in ('Line', 'Arc'):
+            old = db.__dict__.get(name, None)
+            setattr(db, name, type(name, (object,), {}))
+            if old is None:
+                self.addCleanup(delattr, db, name)
+            else:
+                self.addCleanup(setattr, db, name, old)
+
+    def _fake_line(self, p0, p1):
+        class _FakeLine(self.m.DB.Line):      # pinned class, so isinstance(c, DB.Line) holds
+            def GetEndPoint(self, i):
+                return _XYZ(*(p0 if i == 0 else p1))
+        return _FakeLine()
+
+    def _fake_semicircle(self, radius):
+        class _FakeArc(self.m.DB.Arc):        # centre (0, 0), from (r, 0) through (0, r) to (-r, 0)
+            Radius = radius
+            Length = math.pi * radius
+
+            def Evaluate(self, t, normalized):
+                a = math.pi * t
+                return _XYZ(radius * math.cos(a), radius * math.sin(a), 0.0)
+
+            def GetEndPoint(self, i):
+                return _XYZ(radius if i == 0 else -radius, 0.0, 0.0)
+        return _FakeArc()
+
+    def test_boundary_bbox_of_lines_is_the_end_point_bbox(self):
+        self._fixed_curve_classes()
+        pts = [(0.0, 0.0), (12.5, 0.0), (12.5, 7.0), (3.0, 9.0)]
+        lines = [self._fake_line(pts[k], pts[(k + 1) % len(pts)]) for k in range(len(pts))]
+        self.assertEqual(self.m.boundary_bbox_xy(lines), (0.0, 12.5, 0.0, 9.0))
+
+    def test_boundary_bbox_includes_the_arc_bulge(self):
+        self._fixed_curve_classes()
+        r = 10.0
+        curves = [self._fake_semicircle(r),
+                  self._fake_line((-r, 0.0), (-r, -5.0)),
+                  self._fake_line((-r, -5.0), (r, -5.0)),
+                  self._fake_line((r, -5.0), (r, 0.0))]
+        min_x, max_x, min_y, max_y = self.m.boundary_bbox_xy(curves)
+        self.assertAlmostEqual(min_x, -r)
+        self.assertAlmostEqual(max_x, r)
+        self.assertAlmostEqual(min_y, -5.0)
+        self.assertLessEqual(max_y, r + 1e-9)
+        self.assertGreaterEqual(max_y, r - 0.5 / 304.8 - 1e-9)             # within the 0.5 mm chord tolerance
+
 
 class StructuralScheduleProTests(unittest.TestCase):
     """'Structures.panel/Quantities.pulldown/StructuralSchedulePro.pushbutton'"""

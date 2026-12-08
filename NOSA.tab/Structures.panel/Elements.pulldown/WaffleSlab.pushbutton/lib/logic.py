@@ -128,6 +128,22 @@ def _curve_samples_xy(curve):
     return pts
 
 
+def boundary_bbox_xy(boundary_curves):
+    """Return (min_x, max_x, min_y, max_y) in feet over the sampled points of every curve."""
+    xs = []
+    ys = []
+    for c in boundary_curves:
+        pts = _curve_samples_xy(c)
+        if not pts:
+            p0 = c.GetEndPoint(0)
+            p1 = c.GetEndPoint(1)
+            pts = [(p0.X, p0.Y), (p1.X, p1.Y)]
+        for x, y in pts:
+            xs.append(x)
+            ys.append(y)
+    return min(xs), max(xs), min(ys), max(ys)
+
+
 def _append_xy(poly, pts, tol):
     for p in pts:
         if poly and abs(poly[-1][0] - p[0]) <= tol and abs(poly[-1][1] - p[1]) <= tol:
@@ -336,15 +352,7 @@ class WaffleSlabBuilder:
         self.openings_failed = 0
 
     def detect_columns(self, boundary_curves):
-        points = []
-        for curve in boundary_curves:
-            points.append(curve.GetEndPoint(0))
-            points.append(curve.GetEndPoint(1))
-
-        min_x = min(p.X for p in points)
-        max_x = max(p.X for p in points)
-        min_y = min(p.Y for p in points)
-        max_y = max(p.Y for p in points)
+        min_x, max_x, min_y, max_y = boundary_bbox_xy(boundary_curves)
 
         margin = 10 * MM_TO_FEET
 
@@ -597,16 +605,13 @@ class WaffleSlabBuilder:
             self.output.print_md("**Detected {} columns (no solid zones)**".format(num_cols))
 
     def _boundary_extents(self, boundary_curves):
-        """Return (min_x, max_x, min_y, max_y, elev_base) of the boundary end points."""
+        """Return (min_x, max_x, min_y, max_y, elev_base): sampled-curve XY extents, lowest end-point Z."""
         points = []
         for c in boundary_curves:
             points.append(c.GetEndPoint(0))
             points.append(c.GetEndPoint(1))
 
-        min_x = min(p.X for p in points)
-        max_x = max(p.X for p in points)
-        min_y = min(p.Y for p in points)
-        max_y = max(p.Y for p in points)
+        min_x, max_x, min_y, max_y = boundary_bbox_xy(boundary_curves)
         elev_base = min(p.Z for p in points)
         return min_x, max_x, min_y, max_y, elev_base
 
@@ -846,16 +851,7 @@ def create_rectangular_boundary(uidoc):
 
 
 def show_preview(doc, params, boundary, PreviewWindowClass):
-    pts_m = []
-    for c in boundary:
-        p0 = c.GetEndPoint(0)
-        p1 = c.GetEndPoint(1)
-        pts_m.append((p0.X * _uc10.FT_TO_M, p0.Y * _uc10.FT_TO_M))
-        pts_m.append((p1.X * _uc10.FT_TO_M, p1.Y * _uc10.FT_TO_M))
-    min_x = min(p[0] for p in pts_m)
-    max_x = max(p[0] for p in pts_m)
-    min_y = min(p[1] for p in pts_m)
-    max_y = max(p[1] for p in pts_m)
+    min_x, max_x, min_y, max_y = [v * _uc10.FT_TO_M for v in boundary_bbox_xy(boundary)]
     bbox = (min_x, min_y, max_x, max_y)
 
     col_locs = []
