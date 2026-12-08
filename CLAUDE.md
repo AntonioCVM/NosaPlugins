@@ -432,8 +432,9 @@ These rules extend sections 2–7. Where they overlap, the earlier sections win
   both call this interpreter. Enable the git hook with
   `git config core.hooksPath tools/git-hooks`.
 - Tests (official command, from the extension root, no pytest needed):
-  `<python> -B -m unittest discover -s tests`. 5 test files still need pytest
-  (not installed) and error on import; every other test must pass.
+  `<python> -B -m unittest discover -s tests`. Every test must pass.
+  `tests/test_plugin_suites.py` also runs the plugins' own test folders
+  (RebarAutomate, ClashViewer, ElementJoin) under permissive Revit stubs.
 - Syntax: `<python> -m py_compile <file>`. This is the CPython 3.12 parser: it
   ACCEPTS f-strings, annotations and walrus, which crash IronPython 2.7. Pair it
   with the `syntax-checker` agent's grep rules for Python-3-only syntax.
