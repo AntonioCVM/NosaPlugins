@@ -20,6 +20,18 @@ def test_same_warning_on_several_drawings_reads_once():
     assert out[2] == u'Something else.'
 
 
+def test_package_problems_group_by_package_and_come_first():
+    detail = u"no writable 'Package' parameter — not filed in 4500's - RC details. Add the Package sheet parameter."
+    schedules = u"no writable 'Package' parameter — not filed in 5500's - RC schedules. Add the Package sheet parameter."
+    msgs = [u'4501 Columns: note {}.'.format(i) for i in range(20)]
+    msgs += [u'Sheet 4501: ' + detail, u'Sheet 4502: ' + detail, u'Sheet 5501: ' + schedules, u'Sheet 4502: ' + detail]
+    out = review.group_messages(msgs)
+    assert out[0] == u'Sheets 4501, 4502: ' + detail
+    assert out[1] == u'Sheets 5501: ' + schedules
+    text, _count = review.summary(msgs, [])
+    assert u'Sheets 4501, 4502: ' in text and u'Sheets 5501: ' in text
+
+
 def test_summary_counts_the_audit_by_kind():
     issues = [{'sheet': u'4502', 'view': u'S1 Plan', 'category': u'A4', 'element': u'x', 'problem': u'crosses y'},
               {'sheet': u'4502', 'view': u'S1 Plan', 'category': u'A4', 'element': u'z', 'problem': u'crosses w'}]

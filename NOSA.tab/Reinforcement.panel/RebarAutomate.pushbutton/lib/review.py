@@ -5,6 +5,7 @@ from __future__ import absolute_import, division, print_function, unicode_litera
 import re
 
 _PER_DRAWING = re.compile(r'^(\d{4})(?: ([A-Z][A-Za-z]+))?: (.+)$')
+_PER_SHEET = re.compile(r'^Sheet ([^:]+): (.+)$')    # rebar_views.package_problem
 
 AUDIT_LABELS = {
     u'A1': u'calling-ups out of line',
@@ -44,19 +45,26 @@ def callout_mismatch(text, mark, suffix=u''):
 def group_messages(messages):
     """
     The same warning on several drawings as one line naming them: '4501 Columns: X' and '4502 Slabs: X' read
-    'X (4501 Columns, 4502 Slabs)'. Other messages are kept as they are, in their order.
+    'X (4501 Columns, 4502 Slabs)'; 'Sheet 4501: Y' lines read 'Sheets 4501, 4502: Y', listed first.
     """
-    groups, order = {}, []
+    groups, order, sheet_keys = {}, [], []
     for m in messages:
         hit = _PER_DRAWING.match(m or u'')
-        key = hit.group(3) if hit else m
-        where = u' '.join(t for t in (hit.group(1), hit.group(2)) if t) if hit else u''
+        sheet = None if hit else _PER_SHEET.match(m or u'')
+        if hit:
+            key, where = hit.group(3), u' '.join(t for t in (hit.group(1), hit.group(2)) if t)
+        elif sheet:
+            key, where = sheet.group(2), sheet.group(1)
+        else:
+            key, where = m, u''
         if key not in groups:
             groups[key] = []
-            order.append(key)
+            (sheet_keys if sheet else order).append(key)
         if where and where not in groups[key]:
             groups[key].append(where)
-    return [u'{} ({})'.format(k, u', '.join(groups[k])) if groups[k] else k for k in order]
+    # sheet problems (a sheet left out of its package) first: a long run's other notes must not hide them
+    lines = [u'Sheets {}: {}'.format(u', '.join(groups[k]), k) for k in sheet_keys]
+    return lines + [u'{} ({})'.format(k, u', '.join(groups[k])) if groups[k] else k for k in order]
 
 
 def summary(messages, issues, limit=12):
