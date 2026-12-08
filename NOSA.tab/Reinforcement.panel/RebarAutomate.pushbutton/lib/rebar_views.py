@@ -839,6 +839,14 @@ def _members_by_sheet(doc, kind, sheets, group):
 
 def _place_group(doc, kind, created, group, view_plan, sheet_numbers, report):
     """The views of one drawing on its A1 sheets, with the legends, its notes and the drawing stamped."""
+    start = len(PACKAGE_PROBLEMS)
+    try:
+        return _place_group_sheets(doc, kind, created, group, view_plan, sheet_numbers, report)
+    finally:
+        _report_package_problems(start, report)
+
+
+def _place_group_sheets(doc, kind, created, group, view_plan, sheet_numbers, report):
     from Autodesk.Revit import DB  # Lazy import
     from nosa_utils.revit_helpers import get_id_value
     import rc_legends
@@ -1369,13 +1377,25 @@ def package_problem(sheet, package):
     return u'Sheet {}: Package could not be set to {}.'.format(number, package)
 
 
+PACKAGE_PROBLEMS = []   # sheets left out of their package, for the run's report (drained by the sheet placers)
+
+
 def log_package_problem(sheet, package=None):
-    """Log to telemetry a sheet left out of its package; returns the message or None."""
+    """Log a sheet left out of its package to telemetry and PACKAGE_PROBLEMS; returns the message or None."""
     message = package_problem(sheet, package or sheet_package(sheet.SheetNumber))
     if message:
         from nosa_utils.telemetry import log_info
         log_info(u'rebarautomate', message)
+        PACKAGE_PROBLEMS.append(message)
     return message
+
+
+def _report_package_problems(start, report):
+    """Move the package problems logged since start into report['errors'], once each."""
+    for message in PACKAGE_PROBLEMS[start:]:
+        if message not in report['errors']:
+            report['errors'].append(message)
+    del PACKAGE_PROBLEMS[start:]
 
 
 def classify_sheet(doc, sheet, package=None):
@@ -1788,6 +1808,16 @@ def _defer_to_sheet_group(doc, created, rebars, rebar_detailing, hosts, mra_type
 def _sheet_views(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, titleblock, sheet_numbers,
                  view_plan, kind, label, report):
     """Place the new views on their own sheets with legends, bar schedules and drawing notes."""
+    start = len(PACKAGE_PROBLEMS)
+    try:
+        _sheet_views_placed(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, titleblock,
+                            sheet_numbers, view_plan, kind, label, report)
+    finally:
+        _report_package_problems(start, report)
+
+
+def _sheet_views_placed(doc, created, rebars, rebar_detailing, hosts, mra_type_id, tag, titleblock, sheet_numbers,
+                        view_plan, kind, label, report):
     from Autodesk.Revit import DB  # Lazy import
     from nosa_utils.revit_helpers import get_id_value
     import rc_legends

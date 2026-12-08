@@ -68,5 +68,34 @@ class PackageProblemTests(unittest.TestCase):
         self.assertIn(RC_SCHEDULES, message)
 
 
+class PackageProblemReportTests(unittest.TestCase):
+    def setUp(self):
+        del rv.PACKAGE_PROBLEMS[:]
+
+    def test_problems_since_start_go_to_the_report_once(self):
+        rv.PACKAGE_PROBLEMS.append(u'earlier run')
+        start = len(rv.PACKAGE_PROBLEMS)
+        rv.PACKAGE_PROBLEMS.extend([u'Sheet 4503: x', u'Sheet 4503: x', u'Sheet 4504: y'])
+        report = {'errors': [u'Sheet 4504: y']}
+        rv._report_package_problems(start, report)
+        self.assertEqual(report['errors'], [u'Sheet 4504: y', u'Sheet 4503: x'])
+        self.assertEqual(rv.PACKAGE_PROBLEMS, [u'earlier run'])
+
+    def test_placer_reports_even_when_it_raises(self):
+        original = rv._sheet_views_placed
+
+        def failing(*args):
+            rv.PACKAGE_PROBLEMS.append(u'Sheet 4505: z')
+            raise RuntimeError('boom')
+        rv._sheet_views_placed = failing
+        report = {'errors': []}
+        try:
+            with self.assertRaises(RuntimeError):
+                rv._sheet_views(None, [], [], None, [], None, False, None, [], None, 'beam', u'B1', report)
+        finally:
+            rv._sheet_views_placed = original
+        self.assertEqual(report['errors'], [u'Sheet 4505: z'])
+
+
 if __name__ == '__main__':
     unittest.main()
