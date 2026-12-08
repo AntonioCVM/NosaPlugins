@@ -50,7 +50,7 @@ def load_config(output):
             result.update(read_json(CONFIG_PATH))
             return result
     except (IOError, OSError, ValueError) as ex:
-        output.print_md("⚠ Could not read config file, using defaults: {}".format(str(ex)))
+        output.print_md(u"⚠ Could not read config file, using defaults: {}".format(str(ex)))
     return DEFAULT_CONFIG.copy()
 
 
@@ -58,7 +58,7 @@ def save_config(config, output):
     try:
         write_json(CONFIG_PATH, config)
     except (IOError, OSError, TypeError, ValueError) as ex:
-        output.print_md("⚠ Could not save config: {}".format(str(ex)))
+        output.print_md(u"⚠ Could not save config: {}".format(str(ex)))
 
 
 RADIUS_FACTOR_MIN = 0.5
@@ -86,35 +86,49 @@ def parse_radius_factor(text):
     return factor, None
 
 
+def inline_preview_dims(spacing_text, rib_text):
+    """(spacing_m, rib_m, None) for the window's sketch, or (None, None, British English hint)."""
+    try:
+        spacing = float((spacing_text or u'').strip().replace(u',', u'.'))
+        rib = float((rib_text or u'').strip().replace(u',', u'.'))
+    except ValueError:
+        return None, None, u'Enter the rib spacing and rib width in mm to see the sketch.'
+    if spacing < 100 or rib < 10:
+        return None, None, u'Rib spacing from 100 mm and rib width from 10 mm to see the sketch.'
+    if rib >= spacing:
+        return None, None, u'Rib width must be less than rib spacing.'
+    return spacing / 1000.0, rib / 1000.0, None
+
+
 def validate_parameters(grid_spacing, rib_width, depth, topping_thickness):
     warnings = []
 
     if not (500 <= grid_spacing <= 1000):
         if grid_spacing <= 1500:
-            warnings.append("Rib spacing {0} mm exceeds CTE limit (1000 mm) but within BS 8110".format(grid_spacing))
+            warnings.append(u"Rib spacing {0} mm exceeds CTE limit (1000 mm) but within BS 8110".format(grid_spacing))
         else:
-            return False, "Rib spacing out of range (500–1500 mm)", warnings
+            return False, u"Rib spacing out of range (500–1500 mm)", warnings
 
     if rib_width < 100:
-        return False, "Rib width < 100 mm (below EHE-08)", warnings
+        return False, u"Rib width < 100 mm (below EHE-08)", warnings
     elif rib_width < 125:
-        warnings.append("Rib width {0} mm < 125 mm (BS 8110 recommendation)".format(rib_width))
+        warnings.append(u"Rib width {0} mm < 125 mm (BS 8110 recommendation)".format(rib_width))
 
     if rib_width >= grid_spacing:
-        return False, "Rib width must be less than rib spacing", warnings
+        return False, u"Rib width must be less than rib spacing", warnings
 
     if depth < 250:
-        return False, "Minimum total depth 250 mm", warnings
+        return False, u"Minimum total depth 250 mm", warnings
 
     if not (40 <= topping_thickness <= 100):
-        return False, "Compression slab thickness: 40–100 mm", warnings
+        return False, u"Compression slab thickness: 40–100 mm", warnings
     elif topping_thickness < 50:
-        warnings.append("Compression slab {0} mm < 50 mm (BS 8110 minimum)".format(topping_thickness))
+        warnings.append(u"Compression slab {0} mm < 50 mm (BS 8110 minimum)".format(topping_thickness))
 
     if topping_thickness >= depth:
-        return False, "Compression slab must be thinner than total depth", warnings
+        return False, u"Compression slab must be thinner than total depth", warnings
 
-    return True, "Parameters valid (CTE / BS / IStructE compatible)", warnings
+    return True, u"Parameters valid (CTE / BS / IStructE compatible)", warnings
 
 
 def calculate_distance_2d(point1, point2):
@@ -269,21 +283,21 @@ def get_structural_floor_type(doc, output):
 
     if not floor_types:
         raise Exception(
-            "No Floor Types found in project. "
-            "Please load a Floor Type family before creating waffle slab."
+            u"No Floor Types found in project. "
+            u"Please load a Floor Type family before creating waffle slab."
         )
 
     for ft in floor_types:
         try:
             name = _get_element_name(ft).lower()
             if any(keyword in name for keyword in ['rc', 'concrete', 'structural', 'losa', 'hormigon']):
-                output.print_md("Using Floor Type: **{}**".format(_get_element_name(ft)))
+                output.print_md(u"Using Floor Type: **{}**".format(_get_element_name(ft)))
                 return ft
         except Exception:
             continue
 
     first_type = floor_types[0]
-    output.print_md("Using Floor Type: **{}**".format(_get_element_name(first_type)))
+    output.print_md(u"Using Floor Type: **{}**".format(_get_element_name(first_type)))
     return first_type
 
 
@@ -299,7 +313,7 @@ def create_floor_type_with_thickness(doc, thickness_mm, type_name, output):
         for ft in existing_types:
             try:
                 if _get_element_name(ft) == type_name:
-                    output.print_md("Using existing FloorType: **{}**".format(type_name))
+                    output.print_md(u"Using existing FloorType: **{}**".format(type_name))
                     return ft
             except Exception:
                 continue
@@ -325,11 +339,11 @@ def create_floor_type_with_thickness(doc, thickness_mm, type_name, output):
             structure.EndCap = old_structure.EndCap
         new_type.SetCompoundStructure(structure)
 
-        output.print_md("Created FloorType: **{}** with {}mm thickness".format(type_name, thickness_mm))
+        output.print_md(u"Created FloorType: **{}** with {}mm thickness".format(type_name, thickness_mm))
         return new_type
 
     except Exception as e:
-        output.print_md("⚠ Error creating custom floor type: {}".format(str(e)))
+        output.print_md(u"⚠ Error creating custom floor type: {}".format(str(e)))
         return get_structural_floor_type(doc, output)
 
 
@@ -508,7 +522,7 @@ class WaffleSlabBuilder:
 
             curve_loops = self._boundary_curve_loops(loops)
 
-            self.output.print_md("Adding {} void loops to floor sketch...".format(len(void_positions)))
+            self.output.print_md(u"Adding {} void loops to floor sketch...".format(len(void_positions)))
 
             voids_added = 0
             for void_pos in void_positions:
@@ -521,7 +535,7 @@ class WaffleSlabBuilder:
                     except Exception as e:
                         self.openings_failed += 1
                         if self.openings_failed <= 3:
-                            self.output.print_md("⚠ Failed to add void {}: {}".format(voids_added, str(e)))
+                            self.output.print_md(u"⚠ Failed to add void {}: {}".format(voids_added, str(e)))
                 else:
                     self.openings_failed += 1
 
@@ -557,8 +571,8 @@ class WaffleSlabBuilder:
             return floor
 
         except Exception as e:
-            self.output.print_md("⚠ Error creating floor with voids: {}".format(str(e)))
-            self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
+            self.output.print_md(u"⚠ Error creating floor with voids: {}".format(str(e)))
+            self.output.print_md(u"```\n{}\n```".format(traceback.format_exc()))
             return None
 
     def create_topping_slab(self, loops, level, base_elevation):
@@ -602,8 +616,8 @@ class WaffleSlabBuilder:
             return floor
 
         except Exception as e:
-            self.output.print_md("⚠ Error creating compression slab: {}".format(str(e)))
-            self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
+            self.output.print_md(u"⚠ Error creating compression slab: {}".format(str(e)))
+            self.output.print_md(u"```\n{}\n```".format(traceback.format_exc()))
             return None
 
     def create_void_loop(self, centre, dim_x, dim_y):
@@ -634,7 +648,7 @@ class WaffleSlabBuilder:
 
         except Exception as e:
             if self.openings_failed == 0:
-                self.output.print_md("⚠ Void loop error: {}".format(str(e)))
+                self.output.print_md(u"⚠ Void loop error: {}".format(str(e)))
             return None
 
     def _configure_solid_zones(self, boundary_curves):
@@ -663,18 +677,18 @@ class WaffleSlabBuilder:
                         global_radius = int(radius_str)
                         zone_mode = 'global'
                     except ValueError:
-                        self.output.print_md("⚠ Invalid radius, using automatic mode")
+                        self.output.print_md(u"⚠ Invalid radius, using automatic mode")
             elif zone_config == 'Skip solid zones':
                 zone_mode = 'skip'
 
         if zone_mode != 'skip':
             self.compute_solid_zones(mode=zone_mode, global_radius=global_radius)
-            self.output.print_md("**Detected {} columns with solid zones ({})**".format(
+            self.output.print_md(u"**Detected {} columns with solid zones ({})**".format(
                 num_cols,
                 "{}mm radius".format(global_radius) if zone_mode == 'global' else "automatic"
             ))
         else:
-            self.output.print_md("**Detected {} columns (no solid zones)**".format(num_cols))
+            self.output.print_md(u"**Detected {} columns (no solid zones)**".format(num_cols))
 
     def _boundary_extents(self, boundary_curves):
         """Return (min_x, max_x, min_y, max_y, elev_base): sampled-curve XY extents, lowest end-point Z."""
@@ -703,7 +717,7 @@ class WaffleSlabBuilder:
 
     def _void_positions(self, loops, min_x, max_x, min_y, max_y, elev_base):
         """Return the void centres inside the boundary and outside solid zones."""
-        self.output.print_md("Calculating waffle void positions...")
+        self.output.print_md(u"Calculating waffle void positions...")
 
         void_dim, _void_dim_ft, centres = _plan_void_centres_ft(
             loops, min_x, max_x, min_y, max_y,
@@ -717,12 +731,12 @@ class WaffleSlabBuilder:
                 'dim_y': void_dim
             })
 
-        self.output.print_md("Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
+        self.output.print_md(u"Found {} void positions (inside boundary, excluding column zones)".format(len(void_positions)))
         return void_positions
 
     def _create_main_slab(self, loops, void_positions, level, elev_base):
         """Create the main waffle floor in its own transaction; False on failure."""
-        self.output.print_md("Creating waffle slab floor with voids...")
+        self.output.print_md(u"Creating waffle slab floor with voids...")
         t1 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Waffle main slab"))
         t1.Start()
         try:
@@ -738,8 +752,8 @@ class WaffleSlabBuilder:
         except Exception as e:
             if t1.HasStarted() and not t1.HasEnded():
                 t1.RollBack()
-            self.output.print_md("❌ **Error**: {}".format(str(e)))
-            self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
+            self.output.print_md(u"❌ **Error**: {}".format(str(e)))
+            self.output.print_md(u"```\n{}\n```".format(traceback.format_exc()))
             return False
         finally:
             t1.Dispose()
@@ -747,7 +761,7 @@ class WaffleSlabBuilder:
 
     def _create_compression_slab(self, loops, level, elev_base):
         """Create the compression slab and join it to the main slab."""
-        self.output.print_md("Creating compression slab ({} mm)...".format(self.topping_thickness))
+        self.output.print_md(u"Creating compression slab ({} mm)...".format(self.topping_thickness))
         t2 = nosa_tx.guard(DB.Transaction(self.doc, u"NOSA — Compression slab"))
         t2.Start()
         try:
@@ -762,16 +776,16 @@ class WaffleSlabBuilder:
                     # independently even if the seam between them stays
                     # visible.
                     self.output.print_md(
-                        "⚠ Could not join main slab and compression slab "
-                        "(both created, seam may remain visible): {}".format(str(e)))
+                        u"⚠ Could not join main slab and compression slab "
+                        u"(both created, seam may remain visible): {}".format(str(e)))
             t2.Commit()
         except Exception as e:
             if t2.HasStarted() and not t2.HasEnded():
                 t2.RollBack()
-            self.output.print_md("⚠ Compression slab failed (main waffle slab kept): {}".format(str(e)))
+            self.output.print_md(u"⚠ Compression slab failed (main waffle slab kept): {}".format(str(e)))
         else:
             if not self.topping_slab:
-                self.output.print_md("⚠ Warning: Compression slab was not created")
+                self.output.print_md(u"⚠ Warning: Compression slab was not created")
         finally:
             t2.Dispose()
 
@@ -810,8 +824,8 @@ class WaffleSlabBuilder:
             return True
 
         except Exception as e:
-            self.output.print_md("❌ **Error**: {}".format(str(e)))
-            self.output.print_md("```\n{}\n```".format(traceback.format_exc()))
+            self.output.print_md(u"❌ **Error**: {}".format(str(e)))
+            self.output.print_md(u"```\n{}\n```".format(traceback.format_exc()))
             return False
 
 

@@ -8,8 +8,6 @@ import System.Windows.Shapes as SWS
 import System.Windows.Controls as SWC
 from System.Windows.Media import SolidColorBrush, Color
 from pyrevit import forms
-from nosa_utils.telemetry import log_swallowed
-_LOG = u'waffleslab'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
@@ -47,87 +45,70 @@ class WaffleSlabWindow(NOSAWindow):
 
         self.TxtGridSpacing.TextChanged += lambda s, a: self._refresh_inline_preview()
         self.TxtRibWidth.TextChanged    += lambda s, a: self._refresh_inline_preview()
-        self.TxtTotalDepth.TextChanged    += lambda s, a: self._refresh_inline_preview()
-        self.TxtToppingThickness.TextChanged     += lambda s, a: self._refresh_inline_preview()
         self.InlinePreviewCanvas.SizeChanged += lambda s, a: self._refresh_inline_preview()
 
     def _refresh_inline_preview(self):
         canvas = self.InlinePreviewCanvas
         canvas.Children.Clear()
-        try:
-            grid_spacing = max(100, int(self.TxtGridSpacing.Text.strip() or '800')) / 1000.0
-            width    = max(10,  int(self.TxtRibWidth.Text.strip()    or '120')) / 1000.0
-        except (ValueError, Exception):
+        grid_spacing, width, hint = _logic.inline_preview_dims(self.TxtGridSpacing.Text, self.TxtRibWidth.Text)
+        if hint:
+            self.TxtPreviewDims.Text = hint
             return
 
-        W  = 5.0; H = 5.0
-        cw = max(200.0, canvas.ActualWidth  or 380.0)
+        W = 5.0
+        H = 5.0
+        cw = max(200.0, canvas.ActualWidth or 380.0)
         ch = max(100.0, canvas.ActualHeight or 200.0)
-
         scale = min(cw * 0.88 / W, ch * 0.88 / H)
         ox = (cw - W * scale) / 2.0
         oy = (ch - H * scale) / 2.0
 
-        def sx(x): return x * scale + ox
-        def sy(y): return ch - (y * scale + oy)
+        def add_rect(x0, y0, x1, y1, fill, stroke=None, thickness=0.0):
+            # plan metres, clipped to the example slab, y up
+            x0, x1 = max(0.0, x0), min(W, x1)
+            y0, y1 = max(0.0, y0), min(H, y1)
+            if x1 <= x0 or y1 <= y0:
+                return
+            rect = SWS.Rectangle()
+            rect.Width = max(1.0, (x1 - x0) * scale)
+            rect.Height = max(1.0, (y1 - y0) * scale)
+            rect.Fill = fill
+            if stroke is not None:
+                rect.Stroke = stroke
+                rect.StrokeThickness = thickness
+            SWC.Canvas.SetLeft(rect, x0 * scale + ox)
+            SWC.Canvas.SetTop(rect, ch - (y1 * scale + oy))
+            canvas.Children.Add(rect)
 
-        bnd = SWS.Rectangle()
-        bnd.Width  = W * scale
-        bnd.Height = H * scale
-        bnd.Stroke = SolidColorBrush(Color.FromRgb(255, 95, 0))
-        bnd.StrokeThickness = 1.5
-        bnd.Fill   = SolidColorBrush(Color.FromArgb(12, 255, 95, 0))
-        SWC.Canvas.SetLeft(bnd, sx(0)); SWC.Canvas.SetTop(bnd, sy(H))
-        canvas.Children.Add(bnd)
-
+        rib_fill = SolidColorBrush(Color.FromArgb(90, 100, 149, 237))
+        void_fill = SolidColorBrush(Color.FromArgb(55, 200, 200, 200))
+        half = width / 2.0
         x = 0.0
         while x <= W + grid_spacing * 0.5:
-            rib = SWS.Rectangle()
-            rib.Width  = max(1.0, width * scale)
-            rib.Height = H * scale
-            rib.Fill   = SolidColorBrush(Color.FromArgb(90, 100, 149, 237))
-            SWC.Canvas.SetLeft(rib, sx(x - width / 2.0)); SWC.Canvas.SetTop(rib, sy(H))
-            canvas.Children.Add(rib)
+            add_rect(x - half, 0.0, x + half, H, rib_fill)
+            add_rect(0.0, x - half, W, x + half, rib_fill)
             x += grid_spacing
 
-        y = 0.0
-        while y <= H + grid_spacing * 0.5:
-            rib = SWS.Rectangle()
-            rib.Width  = W * scale
-            rib.Height = max(1.0, width * scale)
-            rib.Fill   = SolidColorBrush(Color.FromArgb(90, 100, 149, 237))
-            SWC.Canvas.SetLeft(rib, sx(0)); SWC.Canvas.SetTop(rib, sy(y + width / 2.0))
-            canvas.Children.Add(rib)
-            y += grid_spacing
-
-        void_former = max(0.0, grid_spacing - width)
+        void_former = grid_spacing - width
         xv = grid_spacing / 2.0
         while xv < W:
             yv = grid_spacing / 2.0
             while yv < H:
-                void = SWS.Rectangle()
-                void.Width  = max(1.0, void_former * scale)
-                void.Height = max(1.0, void_former * scale)
-                void.Fill   = SolidColorBrush(Color.FromArgb(55, 200, 200, 200))
-                void.Stroke = SWM.Brushes.LightGray
-                void.StrokeThickness = 0.5
-                SWC.Canvas.SetLeft(void, sx(xv - void_former / 2.0))
-                SWC.Canvas.SetTop(void,  sy(yv + void_former / 2.0))
-                canvas.Children.Add(void)
+                add_rect(xv - void_former / 2.0, yv - void_former / 2.0,
+                         xv + void_former / 2.0, yv + void_former / 2.0,
+                         void_fill, SWM.Brushes.LightGray, 0.5)
                 yv += grid_spacing
             xv += grid_spacing
 
-        n_x = max(0, int(W / grid_spacing))
-        n_y = max(0, int(H / grid_spacing))
-        void_pct = ((void_former / grid_spacing) ** 2 * 100) if grid_spacing > 0 else 0
-        try:
-            self.TxtPreviewDims.Text = (
-                u'Example 5×5 m slab — '
-                u'spacing {:.0f} mm · rib {:.0f} mm · '
-                u'{:.0f}% voids ({}×{} bays)'.format(
-                    grid_spacing * 1000, width * 1000, void_pct, n_x, n_y))
-        except Exception:
-            log_swallowed(_LOG, u'WaffleSlabWindow._refresh_inline_preview')
+        add_rect(0.0, 0.0, W, H, SolidColorBrush(Color.FromArgb(12, 255, 95, 0)),
+                 SolidColorBrush(Color.FromRgb(255, 95, 0)), 1.5)
+
+        n_bays = int(W / grid_spacing)
+        void_pct = (void_former / grid_spacing) ** 2 * 100
+        self.TxtPreviewDims.Text = (
+            u'Example 5×5 m slab — spacing {:.0f} mm · rib {:.0f} mm · '
+            u'{:.0f}% voids ({}×{} bays)'.format(
+                grid_spacing * 1000, width * 1000, void_pct, n_bays, n_bays))
 
     def _read_params(self):
         try:

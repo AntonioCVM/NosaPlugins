@@ -162,6 +162,13 @@ class WaffleSlabTests(unittest.TestCase):
             self.assertIsNone(factor)
             self.assertIn(u'Solid zone radius factor', error)
 
+    def test_inline_preview_reads_the_window(self):
+        self.assertEqual(self.m.inline_preview_dims(u'750', u'150'), (0.75, 0.15, None))
+        self.assertEqual(self.m.inline_preview_dims(u' 750,5 ', u'150'), (0.7505, 0.15, None))
+        for spacing, rib in ((u'', u'150'), (u'abc', u'150'), (None, None), (u'80', u'20'), (u'750', u'5')):
+            self.assertEqual(self.m.inline_preview_dims(spacing, rib)[:2], (None, None))
+        self.assertIn(u'less than rib spacing', self.m.inline_preview_dims(u'750', u'750')[2])
+
     def test_radius_factor_is_shown_plainly(self):
         self.assertEqual(self.m.format_radius_factor(1.5), u'1.5')
         self.assertEqual(self.m.format_radius_factor(2.0), u'2')
