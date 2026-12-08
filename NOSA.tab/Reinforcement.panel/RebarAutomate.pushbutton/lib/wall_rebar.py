@@ -1245,6 +1245,131 @@ def _split_at_stock_length(engine, vertical_sets, horizontal_sets, stock_length_
     return vertical_sets, horizontal_sets
 
 
+def _wall_start_warnings(both_faces, face_b):
+    """Warnings list for one wall, seeded with the single-face notice when it applies."""
+    warnings = []
+    if both_faces and face_b is None:
+        warnings.append(u'Only one side face found — mesh placed on a single face.')
+    return warnings
+
+
+def _wall_vertical_range(doc, host, engine, axis, axis_dir, p0, height_ft, cover_mm, vert_dia_mm,
+                         include_starter_bars, starter_length_mm, include_top_ubars, warnings):
+    """Base level and vertical bar extent, allowing for starters and a slab on the head."""
+    z0 = _wall_base_z(host, p0)
+
+    starter_mm, vert_bottom_z, vert_top_z = _vertical_bar_extent(
+        doc, engine, axis, axis_dir, p0, z0, height_ft, cover_mm, vert_dia_mm,
+        include_starter_bars, starter_length_mm, warnings)
+
+    # A slab cast on the wall head (user decision 2026-10-01): the verticals run on into it
+    # and end in an L foot under its top mat, turned into the slab; no coronation U-bars.
+    slab_top, vert_top_z, include_top_ubars = _slab_on_wall_head(
+        doc, host, axis, z0, height_ft, cover_mm, vert_dia_mm, vert_top_z, include_top_ubars, warnings)
+    if vert_top_z <= vert_bottom_z + 1.0 / _MM_PER_FT:
+        raise ValueError(u'Wall is too short for the given cover and bar diameter.')
+    return z0, starter_mm, vert_bottom_z, vert_top_z, slab_top, include_top_ubars
+
+
+def _wall_end_rules(end_conditions, cover_mm, horiz_dia_mm, end_clear_mm):
+    """Per-end condition list plus the mode, other-half and horizontal-reach lookups."""
+    ends = list(end_conditions or (None, None))
+
+    def _mode(k):
+        return (ends[k] or {}).get('mode', u'free')
+
+    def _half(k):
+        return float((ends[k] or {}).get('other_half_mm') or 0.0)
+
+    def _horiz_reach(k):
+        """Distance from the line end to the horizontals' end: negative runs past it (MD W2)."""
+        if _mode(k) == u'through':
+            return -(_half(k) - cover_mm - horiz_dia_mm / 2.0)
+        if _mode(k) == u'stop':
+            return _half(k) + end_clear_mm
+        return end_clear_mm
+
+    return ends, _mode, _half, _horiz_reach
+
+
+def _wall_face_meshes(doc, host, engine, faces, axis, p0, axis_dir, z0, length_mm, height_ft,
+                      vert_positions, horiz_positions, vert_bottom_z, vert_top_z, vert_dia_mm,
+                      horiz_dia_mm, vert_spacing_mm, horiz_spacing_mm, cover_mm, earth_normal,
+                      earth_cover_mm, vert_is_outer, slab_top, anchorage_mm, _horiz_reach):
+    """Vertical and horizontal mesh sets on each side face, with face depths and location codes."""
+    vertical_sets = []
+    horizontal_sets = []
+
+    vert_inset_mm, horiz_inset_mm = _layer_insets_mm(vert_is_outer, cover_mm, vert_dia_mm, horiz_dia_mm)
+
+    face_depths = {}
+    locations = wall_face_codes(doc, host, faces, axis)
+    foot_dirs, foot_mm = _slab_foot_bars(
+        doc, host, faces, axis, slab_top, anchorage_mm, vert_dia_mm, vert_top_z, z0, height_ft)
+    _add_face_mesh_sets(
+        engine, faces, p0, axis_dir, z0, length_mm, vert_positions, horiz_positions,
+        vert_bottom_z, vert_top_z, vert_dia_mm, horiz_dia_mm, vert_spacing_mm,
+        horiz_spacing_mm, cover_mm, earth_normal, earth_cover_mm, vert_is_outer,
+        vert_inset_mm, horiz_inset_mm, foot_dirs, foot_mm, locations, _horiz_reach,
+        face_depths, vertical_sets, horizontal_sets)
+    return vertical_sets, horizontal_sets, face_depths, locations, horiz_inset_mm
+
+
+def _wall_closing_bars(engine, include_ties, include_end_ubars, include_top_ubars, ends, _mode, _half,
+                       _horiz_reach, face_a, face_b, faces, face_depths, locations, p0, axis_dir, z0,
+                       length_mm, height_ft, height_mm, cover_mm, end_clear_mm, top_clear_mm,
+                       vert_positions, horiz_positions, horiz_inset_mm, horiz_dia_mm,
+                       horiz_lap_length_mm, vert_dia_mm, vert_spacing_mm, vert_bottom_z, vert_top_z,
+                       vert_is_outer, tie_dia_mm, tie_spacing_mm, ubar_dia_mm, ubar_lap_length_mm,
+                       top_u_dia, vertical_sets, warnings):
+    """Ties, end U-bars, corner U-bars and top U-bars, in that order."""
+    ties = []
+    end_ubars = {'sets': [], 'bars': []}
+    top_ubars = {'sets': [], 'bars': []}
+
+    _add_wall_ties(
+        engine, include_ties, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_ft, cover_mm, end_clear_mm, horiz_dia_mm, tie_dia_mm,
+        tie_spacing_mm, ties, warnings)
+
+    end_ubars = _build_end_ubars(
+        engine, include_end_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_mm, cover_mm, end_clear_mm, top_clear_mm, horiz_positions,
+        horiz_inset_mm, horiz_dia_mm, vert_dia_mm, ubar_dia_mm, ubar_lap_length_mm,
+        _mode, end_ubars, warnings)
+
+    corner_ubars = _build_corner_ubars(
+        engine, ends, _mode, _half, _horiz_reach, face_a, face_b, faces, face_depths,
+        locations, p0, axis_dir, z0, length_mm, height_mm, cover_mm, end_clear_mm,
+        top_clear_mm, horiz_positions, horiz_inset_mm, horiz_dia_mm,
+        horiz_lap_length_mm, vert_dia_mm, vert_spacing_mm, vert_bottom_z, vert_top_z,
+        vert_is_outer, vertical_sets, warnings)
+
+    top_ubars = _build_top_ubars(
+        include_top_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
+        length_mm, height_ft, height_mm, cover_mm, end_clear_mm, vert_positions,
+        vert_dia_mm, top_u_dia, ubar_lap_length_mm, top_ubars, warnings)
+    return ties, end_ubars, corner_ubars, top_ubars
+
+
+def _wall_mark_starters(vertical_sets, include_starter_bars, starter_mm):
+    """Flag vertical sets that already carry the starter projection."""
+    # Explicit starter bars (when mesh already extended, still list for marking)
+    if include_starter_bars and starter_mm > 0:
+        for vs in vertical_sets:
+            # Mark that verticals already include starter projection
+            vs['includes_starter'] = True
+            vs['starter_length_mm'] = starter_mm
+
+
+def _wall_require_bars(vertical_sets, horizontal_sets, end_ubars, top_ubars):
+    """Raise when the wall produced no mesh and no U-bars."""
+    if (not vertical_sets and not horizontal_sets
+            and not (end_ubars['sets'] or end_ubars['bars'])
+            and not (top_ubars['sets'] or top_ubars['bars'])):
+        raise ValueError(u'No wall reinforcement curves could be generated.')
+
+
 def build_wall_reinforcement(doc, host, cover_mm,
                               vert_dia_mm, vert_spacing_mm,
                               horiz_dia_mm, horiz_spacing_mm,
@@ -1321,86 +1446,38 @@ def build_wall_reinforcement(doc, host, cover_mm,
     (engine, axis, axis_dir, p0, length_mm, height_ft, height_mm,
      face_a, face_b, faces) = _straight_wall_frame(doc, host, both_faces)
 
-    warnings = []
+    warnings = _wall_start_warnings(both_faces, face_b)
     coupler_joints = []
-    if both_faces and face_b is None:
-        warnings.append(u'Only one side face found — mesh placed on a single face.')
 
-    z0 = _wall_base_z(host, p0)
+    (z0, starter_mm, vert_bottom_z, vert_top_z, slab_top,
+     include_top_ubars) = _wall_vertical_range(
+        doc, host, engine, axis, axis_dir, p0, height_ft, cover_mm, vert_dia_mm,
+        include_starter_bars, starter_length_mm, include_top_ubars, warnings)
 
-    starter_mm, vert_bottom_z, vert_top_z = _vertical_bar_extent(
-        doc, engine, axis, axis_dir, p0, z0, height_ft, cover_mm, vert_dia_mm,
-        include_starter_bars, starter_length_mm, warnings)
-
-    # A slab cast on the wall head (user decision 2026-10-01): the verticals run on into it
-    # and end in an L foot under its top mat, turned into the slab; no coronation U-bars.
-    slab_top, vert_top_z, include_top_ubars = _slab_on_wall_head(
-        doc, host, axis, z0, height_ft, cover_mm, vert_dia_mm, vert_top_z, include_top_ubars, warnings)
-    if vert_top_z <= vert_bottom_z + 1.0 / _MM_PER_FT:
-        raise ValueError(u'Wall is too short for the given cover and bar diameter.')
-
-    ends = list(end_conditions or (None, None))
-
-    def _mode(k):
-        return (ends[k] or {}).get('mode', u'free')
-
-    def _half(k):
-        return float((ends[k] or {}).get('other_half_mm') or 0.0)
+    ends, _mode, _half, _horiz_reach = _wall_end_rules(
+        end_conditions, cover_mm, horiz_dia_mm, end_clear_mm)
 
     vert_positions, top_u_dia, top_clear_mm, horiz_positions = _mesh_positions(
         _mode, _half, length_mm, height_mm, vert_spacing_mm, horiz_spacing_mm,
         end_clear_mm, ubar_dia_mm, vert_dia_mm, include_top_ubars, cover_mm, horiz_dia_mm)
 
-    vertical_sets = []
-    horizontal_sets = []
-    ties = []
-    end_ubars = {'sets': [], 'bars': []}
-    top_ubars = {'sets': [], 'bars': []}
     starter_bars = []
 
-    vert_inset_mm, horiz_inset_mm = _layer_insets_mm(vert_is_outer, cover_mm, vert_dia_mm, horiz_dia_mm)
+    (vertical_sets, horizontal_sets, face_depths, locations,
+     horiz_inset_mm) = _wall_face_meshes(
+        doc, host, engine, faces, axis, p0, axis_dir, z0, length_mm, height_ft,
+        vert_positions, horiz_positions, vert_bottom_z, vert_top_z, vert_dia_mm,
+        horiz_dia_mm, vert_spacing_mm, horiz_spacing_mm, cover_mm, earth_normal,
+        earth_cover_mm, vert_is_outer, slab_top, anchorage_mm, _horiz_reach)
 
-    def _horiz_reach(k):
-        """Distance from the line end to the horizontals' end: negative runs past it (MD W2)."""
-        if _mode(k) == u'through':
-            return -(_half(k) - cover_mm - horiz_dia_mm / 2.0)
-        if _mode(k) == u'stop':
-            return _half(k) + end_clear_mm
-        return end_clear_mm
-
-    face_depths = {}
-    locations = wall_face_codes(doc, host, faces, axis)
-    foot_dirs, foot_mm = _slab_foot_bars(
-        doc, host, faces, axis, slab_top, anchorage_mm, vert_dia_mm, vert_top_z, z0, height_ft)
-    _add_face_mesh_sets(
-        engine, faces, p0, axis_dir, z0, length_mm, vert_positions, horiz_positions,
-        vert_bottom_z, vert_top_z, vert_dia_mm, horiz_dia_mm, vert_spacing_mm,
-        horiz_spacing_mm, cover_mm, earth_normal, earth_cover_mm, vert_is_outer,
-        vert_inset_mm, horiz_inset_mm, foot_dirs, foot_mm, locations, _horiz_reach,
-        face_depths, vertical_sets, horizontal_sets)
-
-    _add_wall_ties(
-        engine, include_ties, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
-        length_mm, height_ft, cover_mm, end_clear_mm, horiz_dia_mm, tie_dia_mm,
-        tie_spacing_mm, ties, warnings)
-
-    end_ubars = _build_end_ubars(
-        engine, include_end_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
-        length_mm, height_mm, cover_mm, end_clear_mm, top_clear_mm, horiz_positions,
-        horiz_inset_mm, horiz_dia_mm, vert_dia_mm, ubar_dia_mm, ubar_lap_length_mm,
-        _mode, end_ubars, warnings)
-
-    corner_ubars = _build_corner_ubars(
-        engine, ends, _mode, _half, _horiz_reach, face_a, face_b, faces, face_depths,
-        locations, p0, axis_dir, z0, length_mm, height_mm, cover_mm, end_clear_mm,
-        top_clear_mm, horiz_positions, horiz_inset_mm, horiz_dia_mm,
+    ties, end_ubars, corner_ubars, top_ubars = _wall_closing_bars(
+        engine, include_ties, include_end_ubars, include_top_ubars, ends, _mode, _half,
+        _horiz_reach, face_a, face_b, faces, face_depths, locations, p0, axis_dir, z0,
+        length_mm, height_ft, height_mm, cover_mm, end_clear_mm, top_clear_mm,
+        vert_positions, horiz_positions, horiz_inset_mm, horiz_dia_mm,
         horiz_lap_length_mm, vert_dia_mm, vert_spacing_mm, vert_bottom_z, vert_top_z,
-        vert_is_outer, vertical_sets, warnings)
-
-    top_ubars = _build_top_ubars(
-        include_top_ubars, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
-        length_mm, height_ft, height_mm, cover_mm, end_clear_mm, vert_positions,
-        vert_dia_mm, top_u_dia, ubar_lap_length_mm, top_ubars, warnings)
+        vert_is_outer, tie_dia_mm, tie_spacing_mm, ubar_dia_mm, ubar_lap_length_mm,
+        top_u_dia, vertical_sets, warnings)
 
     opening_bars, vertical_sets, horizontal_sets = _cut_mesh_at_openings(
         doc, host, engine, face_a, face_b, faces, face_depths, p0, axis_dir, z0,
@@ -1408,22 +1485,14 @@ def build_wall_reinforcement(doc, host, cover_mm,
         horiz_spacing_mm, horiz_inset_mm, horiz_lap_length_mm, anchorage_mm,
         vert_bottom_z, vert_top_z, vertical_sets, horizontal_sets, warnings)
 
-    # Explicit starter bars (when mesh already extended, still list for marking)
-    if include_starter_bars and starter_mm > 0:
-        for vs in vertical_sets:
-            # Mark that verticals already include starter projection
-            vs['includes_starter'] = True
-            vs['starter_length_mm'] = starter_mm
+    _wall_mark_starters(vertical_sets, include_starter_bars, starter_mm)
 
     vertical_sets, horizontal_sets = _split_at_stock_length(
         engine, vertical_sets, horizontal_sets, stock_length_mm, lap_length_mm,
         horiz_lap_length_mm, vert_dia_mm, horiz_dia_mm, stagger_laps, couplers,
         coupler_joints, warnings)
 
-    if (not vertical_sets and not horizontal_sets
-            and not (end_ubars['sets'] or end_ubars['bars'])
-            and not (top_ubars['sets'] or top_ubars['bars'])):
-        raise ValueError(u'No wall reinforcement curves could be generated.')
+    _wall_require_bars(vertical_sets, horizontal_sets, end_ubars, top_ubars)
 
     return {
         'vertical_sets': vertical_sets,

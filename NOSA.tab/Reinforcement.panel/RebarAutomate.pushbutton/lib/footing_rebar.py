@@ -1050,6 +1050,126 @@ def build_mat_bar_set(host, is_top, cover_mm, dia_x_mm, dia_y_mm,
     return result
 
 
+def _closure_global_bbox(host):
+    """Return the host's global bounding box, raising ValueError if unreadable."""
+    global_bbox = _footing_bbox(host)
+    if global_bbox is None:
+        raise ValueError(u'Could not read this host\'s global bounding box.')
+    return global_bbox
+
+
+def _closure_layer_z_ft(global_bbox, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+                        top_cover_mm, top_dia_x_mm, top_dia_y_mm):
+    """Return (z_b1, z_t1, z_b2, z_t2) in feet, checking each B/T pair has a positive gap."""
+    z_b1_ft = global_bbox.Min.Z + (bottom_cover_mm + bottom_dia_x_mm / 2.0) / _MM_PER_FT
+    z_t1_ft = global_bbox.Max.Z - (top_cover_mm + top_dia_x_mm / 2.0) / _MM_PER_FT
+    z_b2_ft = global_bbox.Min.Z + (bottom_cover_mm + bottom_dia_x_mm + bottom_dia_y_mm / 2.0) / _MM_PER_FT
+    z_t2_ft = global_bbox.Max.Z - (top_cover_mm + top_dia_x_mm + top_dia_y_mm / 2.0) / _MM_PER_FT
+
+    if z_t1_ft <= z_b1_ft:
+        raise ValueError(u'No vertical gap between B1 and T1 for the X-edge '
+                          u'perimeter closure U-bars — covers/diameters exceed '
+                          u'this host\'s thickness.')
+    if z_t2_ft <= z_b2_ft:
+        raise ValueError(u'No vertical gap between B2 and T2 for the Y-edge '
+                          u'perimeter closure U-bars — covers/diameters exceed '
+                          u'this host\'s thickness.')
+    return z_b1_ft, z_t1_ft, z_b2_ft, z_t2_ft
+
+
+def _closure_x_edge_geometry(global_bbox, inset_ft, leg_len_mm, edge_side,
+                             bottom_z_ft, top_z_ft):
+    """Return (span0, span1, normal, curves_at) for an X-edge, or None if too short."""
+    if edge_side == 'min':
+        fixed_coord = global_bbox.Min.X + inset_ft
+        leg_dir = DB.XYZ(1.0, 0.0, 0.0)
+    else:
+        fixed_coord = global_bbox.Max.X - inset_ft
+        leg_dir = DB.XYZ(-1.0, 0.0, 0.0)
+    span0 = global_bbox.Min.Y + inset_ft
+    span1 = global_bbox.Max.Y - inset_ft
+    if span1 <= span0:
+        return None
+    normal = DB.XYZ(0.0, 1.0, 0.0)
+
+    def _curves_at(moving_ft):
+        p_bottom = DB.XYZ(fixed_coord, moving_ft, bottom_z_ft)
+        p_top = DB.XYZ(fixed_coord, moving_ft, top_z_ft)
+        return add_end_hooks(DB.Line.CreateBound(p_bottom, p_top),
+                              leg_len_mm, leg_dir, at_start=True, at_end=True)
+    return span0, span1, normal, _curves_at
+
+
+def _closure_y_edge_geometry(global_bbox, inset_ft, leg_len_mm, edge_side,
+                             bottom_z_ft, top_z_ft):
+    """Return (span0, span1, normal, curves_at) for a Y-edge, or None if too short."""
+    if edge_side == 'min':
+        fixed_coord = global_bbox.Min.Y + inset_ft
+        leg_dir = DB.XYZ(0.0, 1.0, 0.0)
+    else:
+        fixed_coord = global_bbox.Max.Y - inset_ft
+        leg_dir = DB.XYZ(0.0, -1.0, 0.0)
+    span0 = global_bbox.Min.X + inset_ft
+    span1 = global_bbox.Max.X - inset_ft
+    if span1 <= span0:
+        return None
+    normal = DB.XYZ(1.0, 0.0, 0.0)
+
+    def _curves_at(moving_ft):
+        p_bottom = DB.XYZ(moving_ft, fixed_coord, bottom_z_ft)
+        p_top = DB.XYZ(moving_ft, fixed_coord, top_z_ft)
+        return add_end_hooks(DB.Line.CreateBound(p_bottom, p_top),
+                              leg_len_mm, leg_dir, at_start=True, at_end=True)
+    return span0, span1, normal, _curves_at
+
+
+def _closure_materialized_set(span0, span1, normal, curves_at, spacing_mm):
+    """Return one edge's Set entry with every position materialized, or None if empty."""
+    # BUG FIX (2026-09-01) — this used to return a Set entry with NO
+    # 'materialized_bars' key at all. ui.py's _create_grouped_bars
+    # treats a missing/short materialized_bars list as "nothing to
+    # fall back to" and gives up entirely (logs "(set) — {error}"
+    # with no bars created) whenever create_rebar_set's own Set
+    # propagation fails for this hook-bearing open shape — reported
+    # live as "— None" with zero footing closure U-bars created.
+    # Every individual position along the span is now materialized
+    # up front, mirroring floor_rebar._build_edge_ubars' own
+    # pattern for the identical hook/back/hook topology, so the
+    # FreeForm-group (then individual-bar) fallback can actually run.
+    positions_mm = _evenly_spaced(
+        span0 * _MM_PER_FT, span1 * _MM_PER_FT, spacing_mm)
+    positions_ft = [p / _MM_PER_FT for p in positions_mm]
+    if not positions_ft:
+        return None
+    materialized = [{'curves': curves_at(pos), 'normal': normal} for pos in positions_ft]
+    return {
+        'curves': materialized[0]['curves'],
+        'normal': normal,
+        'array_length_mm': (span1 - span0) * _MM_PER_FT,
+        'spacing_mm': spacing_mm,
+        'materialized_bars': materialized,
+    }
+
+
+def _closure_edge_set(global_bbox, edge_cover_mm, leg_length_mm, fixed_axis, edge_side,
+                      bottom_z_ft, top_z_ft, bar_diameter_mm, spacing_mm):
+    """Build one perimeter edge's closure U-bar Set entry, or None if it cannot fit."""
+    inset_ft = (edge_cover_mm + bar_diameter_mm / 2.0) / _MM_PER_FT
+    leg_len_mm = (leg_length_mm if leg_length_mm is not None
+                  else default_anchorage_length_mm(bar_diameter_mm))
+
+    if fixed_axis == 'x':
+        geometry = _closure_x_edge_geometry(global_bbox, inset_ft, leg_len_mm, edge_side,
+                                            bottom_z_ft, top_z_ft)
+    else:
+        geometry = _closure_y_edge_geometry(global_bbox, inset_ft, leg_len_mm, edge_side,
+                                            bottom_z_ft, top_z_ft)
+    if geometry is None:
+        return None
+    span0, span1, normal, curves_at = geometry
+    return _closure_materialized_set(span0, span1, normal, curves_at, spacing_mm)
+
+
 def build_perimeter_closure_ubar_sets(host,
                                        bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
                                        top_cover_mm, top_dia_x_mm, top_dia_y_mm,
@@ -1157,94 +1277,20 @@ def build_perimeter_closure_ubar_sets(host,
         B2/T2) is not positive (covers/diameters leave no room for the
         closure bar's own vertical back).
     """
-    global_bbox = _footing_bbox(host)
-    if global_bbox is None:
-        raise ValueError(u'Could not read this host\'s global bounding box.')
+    global_bbox = _closure_global_bbox(host)
 
     if edge_cover_mm is None:
         edge_cover_mm = bottom_cover_mm
 
-    z_b1_ft = global_bbox.Min.Z + (bottom_cover_mm + bottom_dia_x_mm / 2.0) / _MM_PER_FT
-    z_t1_ft = global_bbox.Max.Z - (top_cover_mm + top_dia_x_mm / 2.0) / _MM_PER_FT
-    z_b2_ft = global_bbox.Min.Z + (bottom_cover_mm + bottom_dia_x_mm + bottom_dia_y_mm / 2.0) / _MM_PER_FT
-    z_t2_ft = global_bbox.Max.Z - (top_cover_mm + top_dia_x_mm + top_dia_y_mm / 2.0) / _MM_PER_FT
-
-    if z_t1_ft <= z_b1_ft:
-        raise ValueError(u'No vertical gap between B1 and T1 for the X-edge '
-                          u'perimeter closure U-bars — covers/diameters exceed '
-                          u'this host\'s thickness.')
-    if z_t2_ft <= z_b2_ft:
-        raise ValueError(u'No vertical gap between B2 and T2 for the Y-edge '
-                          u'perimeter closure U-bars — covers/diameters exceed '
-                          u'this host\'s thickness.')
+    z_b1_ft, z_t1_ft, z_b2_ft, z_t2_ft = _closure_layer_z_ft(
+        global_bbox, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+        top_cover_mm, top_dia_x_mm, top_dia_y_mm)
 
     def _one_edge_set(fixed_axis, edge_side, bottom_z_ft, top_z_ft,
                        bar_diameter_mm, spacing_mm):
-        inset_ft = (edge_cover_mm + bar_diameter_mm / 2.0) / _MM_PER_FT
-        leg_len_mm = (leg_length_mm if leg_length_mm is not None
-                      else default_anchorage_length_mm(bar_diameter_mm))
-
-        if fixed_axis == 'x':
-            if edge_side == 'min':
-                fixed_coord = global_bbox.Min.X + inset_ft
-                leg_dir = DB.XYZ(1.0, 0.0, 0.0)
-            else:
-                fixed_coord = global_bbox.Max.X - inset_ft
-                leg_dir = DB.XYZ(-1.0, 0.0, 0.0)
-            span0 = global_bbox.Min.Y + inset_ft
-            span1 = global_bbox.Max.Y - inset_ft
-            if span1 <= span0:
-                return None
-            normal = DB.XYZ(0.0, 1.0, 0.0)
-
-            def _curves_at(moving_ft):
-                p_bottom = DB.XYZ(fixed_coord, moving_ft, bottom_z_ft)
-                p_top = DB.XYZ(fixed_coord, moving_ft, top_z_ft)
-                return add_end_hooks(DB.Line.CreateBound(p_bottom, p_top),
-                                      leg_len_mm, leg_dir, at_start=True, at_end=True)
-        else:
-            if edge_side == 'min':
-                fixed_coord = global_bbox.Min.Y + inset_ft
-                leg_dir = DB.XYZ(0.0, 1.0, 0.0)
-            else:
-                fixed_coord = global_bbox.Max.Y - inset_ft
-                leg_dir = DB.XYZ(0.0, -1.0, 0.0)
-            span0 = global_bbox.Min.X + inset_ft
-            span1 = global_bbox.Max.X - inset_ft
-            if span1 <= span0:
-                return None
-            normal = DB.XYZ(1.0, 0.0, 0.0)
-
-            def _curves_at(moving_ft):
-                p_bottom = DB.XYZ(moving_ft, fixed_coord, bottom_z_ft)
-                p_top = DB.XYZ(moving_ft, fixed_coord, top_z_ft)
-                return add_end_hooks(DB.Line.CreateBound(p_bottom, p_top),
-                                      leg_len_mm, leg_dir, at_start=True, at_end=True)
-
-        # BUG FIX (2026-09-01) — this used to return a Set entry with NO
-        # 'materialized_bars' key at all. ui.py's _create_grouped_bars
-        # treats a missing/short materialized_bars list as "nothing to
-        # fall back to" and gives up entirely (logs "(set) — {error}"
-        # with no bars created) whenever create_rebar_set's own Set
-        # propagation fails for this hook-bearing open shape — reported
-        # live as "— None" with zero footing closure U-bars created.
-        # Every individual position along the span is now materialized
-        # up front, mirroring floor_rebar._build_edge_ubars' own
-        # pattern for the identical hook/back/hook topology, so the
-        # FreeForm-group (then individual-bar) fallback can actually run.
-        positions_mm = _evenly_spaced(
-            span0 * _MM_PER_FT, span1 * _MM_PER_FT, spacing_mm)
-        positions_ft = [p / _MM_PER_FT for p in positions_mm]
-        if not positions_ft:
-            return None
-        materialized = [{'curves': _curves_at(pos), 'normal': normal} for pos in positions_ft]
-        return {
-            'curves': materialized[0]['curves'],
-            'normal': normal,
-            'array_length_mm': (span1 - span0) * _MM_PER_FT,
-            'spacing_mm': spacing_mm,
-            'materialized_bars': materialized,
-        }
+        return _closure_edge_set(global_bbox, edge_cover_mm, leg_length_mm,
+                                 fixed_axis, edge_side, bottom_z_ft, top_z_ft,
+                                 bar_diameter_mm, spacing_mm)
 
     return {
         'x_edges': [
@@ -1941,6 +1987,89 @@ def _build_footing_closure_ubars(doc, host, include_top_mat,
         bottom_spacing_mm=bottom_spacing_mm)
 
 
+def _footing_require_bottom_face(cover_mgr):
+    """Raise ValueError unless the footing has a clearly downward-facing bottom face."""
+    bottom_face = get_footing_bottom_face(cover_mgr)
+    if bottom_face is None:
+        raise ValueError(
+            u'Could not find a clearly downward-facing bottom face on this '
+            u'footing — is it flat-soffit? Sloped/stepped footings are not '
+            u'supported by this module yet.')
+
+
+def _footing_z_range_mm(host):
+    """Return (z_min_mm, z_max_mm) of the footing's global bounding box."""
+    global_bbox = _footing_bbox(host)
+    if global_bbox is None:
+        raise ValueError(u'Could not read this footing\'s global bounding box.')
+    z_min_mm = global_bbox.Min.Z * _MM_PER_FT
+    z_max_mm = global_bbox.Max.Z * _MM_PER_FT
+    return z_min_mm, z_max_mm
+
+
+def _footing_bottom_target_z_mm(bottom_hooks, z_min_mm, z_max_mm, effective_top_cover_mm,
+                                bottom_cover_mm):
+    """Return the bottom mat's leg target Z (or None without hooks), checking it fits."""
+    bottom_target_z_mm = None
+    if bottom_hooks:
+        bottom_target_z_mm = z_max_mm - effective_top_cover_mm
+        if bottom_target_z_mm <= z_min_mm + bottom_cover_mm:
+            raise ValueError(u'No usable internal height for the bottom mat\'s '
+                              u'full-depth U-bar legs — covers exceed this '
+                              u'footing\'s thickness.')
+    return bottom_target_z_mm
+
+
+def _footing_bottom_mat(doc, host, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+                        bottom_spacing_mm, bottom_hooks, bottom_target_z_mm,
+                        include_side_rebar, side_diameter_mm, max_stock_length_mm):
+    """Build the bottom mat topology and apply the column band to it."""
+    # IStructE SMDSC 4th ed. MD PC1 (user 2026-10-12): the lacers run round the outside of the bent-up legs, the
+    # cover to them; the main bars stand in by the lacer's diameter
+    side_inset = bottom_cover_mm + side_diameter_mm if include_side_rebar and side_diameter_mm else None
+    bottom_mat = build_mat_bars_topology(
+        doc, host, is_top=False, cover_mm=bottom_cover_mm,
+        dia_x_mm=bottom_dia_x_mm, dia_y_mm=bottom_dia_y_mm,
+        spacing_x_mm=bottom_spacing_mm, spacing_y_mm=bottom_spacing_mm,
+        max_stock_length_mm=max_stock_length_mm,
+        target_z_mm=bottom_target_z_mm,
+        leg_direction=DB.XYZ.BasisZ if bottom_hooks else None, side_inset_mm=side_inset)
+
+    apply_column_band(doc, host, bottom_mat, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm)
+    return bottom_mat
+
+
+def _footing_dowels(doc, host, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+                    dowel_count, dowel_diameter_mm, dowel_anchor_length_mm,
+                    dowel_splice_length_mm, dowel_column_width_mm, dowel_column_depth_mm,
+                    dowel_column_bar_count, dowel_column_bar_dia_mm, dowel_column_link_dia_mm):
+    """Build the footing's dowel cage."""
+    return build_dowel_curves(
+        doc, host, bottom_cover_mm, dowel_count, dowel_anchor_length_mm,
+        dowel_splice_length_mm, bar_diameter_mm=dowel_diameter_mm,
+        column_width_mm=dowel_column_width_mm, column_depth_mm=dowel_column_depth_mm,
+        mat_dias_mm=(bottom_dia_x_mm, bottom_dia_y_mm),
+        link_diameter_mm=dowel_column_link_dia_mm or 10.0,
+        column_bar_count=dowel_column_bar_count, column_bar_dia_mm=dowel_column_bar_dia_mm)
+
+
+def _footing_side_rebar(doc, host, include_top_mat, bottom_cover_mm, bottom_dia_x_mm,
+                        bottom_dia_y_mm, top_cover_mm, top_dia_x_mm, top_dia_y_mm,
+                        side_diameter_mm, side_spacing_mm):
+    """Validate the side rebar inputs and build the perimeter side/skin set."""
+    if None in (side_diameter_mm, side_spacing_mm):
+        raise ValueError(u'include_side_rebar requires side_diameter_mm and '
+                          u'side_spacing_mm to both be given.')
+    effective_top_cover_mm = top_cover_mm if include_top_mat else bottom_cover_mm
+    half_side = side_diameter_mm / 2.0
+    bottom_clear = bottom_cover_mm + bottom_dia_x_mm + bottom_dia_y_mm + half_side
+    top_clear = (top_cover_mm + (top_dia_x_mm or 0.0) + (top_dia_y_mm or 0.0) + half_side
+                 if include_top_mat else bottom_cover_mm + half_side)
+    return build_side_rebar_set(
+        doc, host, bottom_cover_mm, effective_top_cover_mm, side_diameter_mm, side_spacing_mm,
+        bottom_clear_mm=bottom_clear, top_clear_mm=top_clear)
+
+
 def build_footing_reinforcement(doc, host,
                                  bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
                                  bottom_spacing_mm, bottom_hooks=False,
@@ -2076,40 +2205,18 @@ def build_footing_reinforcement(doc, host,
     engine = _ensure_engine()
     cover_mgr = engine.CoverGeometryManager(doc, host)
 
-    bottom_face = get_footing_bottom_face(cover_mgr)
-    if bottom_face is None:
-        raise ValueError(
-            u'Could not find a clearly downward-facing bottom face on this '
-            u'footing — is it flat-soffit? Sloped/stepped footings are not '
-            u'supported by this module yet.')
+    _footing_require_bottom_face(cover_mgr)
 
-    global_bbox = _footing_bbox(host)
-    if global_bbox is None:
-        raise ValueError(u'Could not read this footing\'s global bounding box.')
-    z_min_mm = global_bbox.Min.Z * _MM_PER_FT
-    z_max_mm = global_bbox.Max.Z * _MM_PER_FT
+    z_min_mm, z_max_mm = _footing_z_range_mm(host)
     effective_top_cover_mm = top_cover_mm if include_top_mat else bottom_cover_mm
 
-    bottom_target_z_mm = None
-    if bottom_hooks:
-        bottom_target_z_mm = z_max_mm - effective_top_cover_mm
-        if bottom_target_z_mm <= z_min_mm + bottom_cover_mm:
-            raise ValueError(u'No usable internal height for the bottom mat\'s '
-                              u'full-depth U-bar legs — covers exceed this '
-                              u'footing\'s thickness.')
+    bottom_target_z_mm = _footing_bottom_target_z_mm(
+        bottom_hooks, z_min_mm, z_max_mm, effective_top_cover_mm, bottom_cover_mm)
 
-    # IStructE SMDSC 4th ed. MD PC1 (user 2026-10-12): the lacers run round the outside of the bent-up legs, the
-    # cover to them; the main bars stand in by the lacer's diameter
-    side_inset = bottom_cover_mm + side_diameter_mm if include_side_rebar and side_diameter_mm else None
-    bottom_mat = build_mat_bars_topology(
-        doc, host, is_top=False, cover_mm=bottom_cover_mm,
-        dia_x_mm=bottom_dia_x_mm, dia_y_mm=bottom_dia_y_mm,
-        spacing_x_mm=bottom_spacing_mm, spacing_y_mm=bottom_spacing_mm,
-        max_stock_length_mm=max_stock_length_mm,
-        target_z_mm=bottom_target_z_mm,
-        leg_direction=DB.XYZ.BasisZ if bottom_hooks else None, side_inset_mm=side_inset)
-
-    apply_column_band(doc, host, bottom_mat, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm)
+    bottom_mat = _footing_bottom_mat(
+        doc, host, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm, bottom_spacing_mm,
+        bottom_hooks, bottom_target_z_mm, include_side_rebar, side_diameter_mm,
+        max_stock_length_mm)
 
     result = {'bottom_mat': bottom_mat, 'top_mat': None, 'dowels': None, 'side_rebar': None,
               'perimeter_closure_ubars': None}
@@ -2122,26 +2229,16 @@ def build_footing_reinforcement(doc, host,
         result['top_mat'] = top_mat
 
     if include_dowels:
-        result['dowels'] = build_dowel_curves(
-            doc, host, bottom_cover_mm, dowel_count, dowel_anchor_length_mm,
-            dowel_splice_length_mm, bar_diameter_mm=dowel_diameter_mm,
-            column_width_mm=dowel_column_width_mm, column_depth_mm=dowel_column_depth_mm,
-            mat_dias_mm=(bottom_dia_x_mm, bottom_dia_y_mm),
-            link_diameter_mm=dowel_column_link_dia_mm or 10.0,
-            column_bar_count=dowel_column_bar_count, column_bar_dia_mm=dowel_column_bar_dia_mm)
+        result['dowels'] = _footing_dowels(
+            doc, host, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+            dowel_count, dowel_diameter_mm, dowel_anchor_length_mm, dowel_splice_length_mm,
+            dowel_column_width_mm, dowel_column_depth_mm, dowel_column_bar_count,
+            dowel_column_bar_dia_mm, dowel_column_link_dia_mm)
 
     if include_side_rebar:
-        if None in (side_diameter_mm, side_spacing_mm):
-            raise ValueError(u'include_side_rebar requires side_diameter_mm and '
-                              u'side_spacing_mm to both be given.')
-        effective_top_cover_mm = top_cover_mm if include_top_mat else bottom_cover_mm
-        half_side = side_diameter_mm / 2.0
-        bottom_clear = bottom_cover_mm + bottom_dia_x_mm + bottom_dia_y_mm + half_side
-        top_clear = (top_cover_mm + (top_dia_x_mm or 0.0) + (top_dia_y_mm or 0.0) + half_side
-                     if include_top_mat else bottom_cover_mm + half_side)
-        result['side_rebar'] = build_side_rebar_set(
-            doc, host, bottom_cover_mm, effective_top_cover_mm, side_diameter_mm, side_spacing_mm,
-            bottom_clear_mm=bottom_clear, top_clear_mm=top_clear)
+        result['side_rebar'] = _footing_side_rebar(
+            doc, host, include_top_mat, bottom_cover_mm, bottom_dia_x_mm, bottom_dia_y_mm,
+            top_cover_mm, top_dia_x_mm, top_dia_y_mm, side_diameter_mm, side_spacing_mm)
 
     if include_perimeter_closure_ubars:
         result['perimeter_closure_ubars'] = _build_footing_closure_ubars(
