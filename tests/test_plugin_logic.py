@@ -152,6 +152,12 @@ class WaffleSlabTests(unittest.TestCase):
                 return _XYZ(radius if i == 0 else -radius, 0.0, 0.0)
         return _FakeArc()
 
+    def test_auto_zone_radius_falls_back_to_1200_mm(self):
+        class _NoBox(object):
+            def get_BoundingBox(self, view):
+                return None
+        self.assertAlmostEqual(self.m._auto_zone_radius_ft(_NoBox(), 1.5) * 304.8, 1200.0)
+
     def test_boundary_bbox_of_lines_is_the_end_point_bbox(self):
         self._fixed_curve_classes()
         pts = [(0.0, 0.0), (12.5, 0.0), (12.5, 7.0), (3.0, 9.0)]

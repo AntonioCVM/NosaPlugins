@@ -358,7 +358,11 @@ def _auto_zone_radius_ft(col, radius_factor):
         length = abs(bbox.Max.Y - bbox.Min.Y)
         dim_max = max(width, length)
         return dim_max * radius_factor
-    return 1.2 * MM_TO_FEET
+    return _AUTO_ZONE_FALLBACK_MM * MM_TO_FEET
+
+
+# solid-zone radius for a column whose size cannot be read
+_AUTO_ZONE_FALLBACK_MM = 1200.0
 
 
 def _void_layout_ft(grid_mm, rib_mm, has_curves):
