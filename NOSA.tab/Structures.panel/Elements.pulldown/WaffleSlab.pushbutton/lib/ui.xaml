@@ -131,7 +131,7 @@
                                                   Command="ScrollBar.PageUpCommand"/>
                                 </Track.DecreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Style="{StaticResource ScrollThumb}"/>
+                                    <Thumb Style="{StaticResource ScrollThumb}" MinHeight="28"/>
                                 </Track.Thumb>
                                 <Track.IncreaseRepeatButton>
                                     <RepeatButton Style="{StaticResource ScrollPageButton}"
@@ -158,7 +158,7 @@
                                                           Command="ScrollBar.PageLeftCommand"/>
                                         </Track.DecreaseRepeatButton>
                                         <Track.Thumb>
-                                            <Thumb Style="{StaticResource ScrollThumb}"/>
+                                            <Thumb Style="{StaticResource ScrollThumb}" MinWidth="28"/>
                                         </Track.Thumb>
                                         <Track.IncreaseRepeatButton>
                                             <RepeatButton Style="{StaticResource ScrollPageButton}"

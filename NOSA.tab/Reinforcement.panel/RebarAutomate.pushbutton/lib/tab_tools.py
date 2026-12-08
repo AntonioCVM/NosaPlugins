@@ -750,7 +750,8 @@ class ToolsMixin(object):
             # T12.8: the automatic review of the drawings just made, their warnings grouped
             msg += u'\n\n' + u'\n'.join(reviews)
         elif errors:
-            msg += u'\n\n{} issue(s):\n{}'.format(len(errors), u'\n'.join(errors[:10]))
+            import review
+            msg += u'\n\n' + review.issue_text(errors)
         self.TxtDetailingStatus.Text = msg
         forms.alert(msg, title=u'NOSA — Create Views')
 
@@ -922,7 +923,8 @@ class ToolsMixin(object):
                 len(report['schedules']), u', '.join(report['schedules']),
                 len(report['new_sheets']), bar_schedules.SHEET_SERIES)
         if report['errors']:
-            msg += u'\n\n{} issue(s):\n{}'.format(len(report['errors']), u'\n'.join(report['errors'][:10]))
+            import review
+            msg += u'\n\n' + review.issue_text(report['errors'])
         self.TxtScheduleSummary.Text = msg
         forms.alert(msg, title=u'NOSA — Bar Schedules')
 

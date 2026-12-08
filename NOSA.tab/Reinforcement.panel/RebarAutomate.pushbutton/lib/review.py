@@ -67,6 +67,15 @@ def group_messages(messages):
     return lines + [u'{} ({})'.format(k, u', '.join(groups[k])) if groups[k] else k for k in order]
 
 
+def issue_text(messages, limit=10):
+    """'N issue(s):' and the grouped messages, the ones past limit counted, never dropped silently."""
+    grouped = group_messages(messages)
+    lines = [u'{} issue(s):'.format(len(grouped))] + grouped[:limit]
+    if len(grouped) > limit:
+        lines.append(u'... and {} more'.format(len(grouped) - limit))
+    return u'\n'.join(lines)
+
+
 def summary(messages, issues, limit=12):
     """
     The text of the review: the grouped model warnings, then the audit's incidents counted by kind with the

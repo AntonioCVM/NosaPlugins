@@ -32,6 +32,15 @@ def test_package_problems_group_by_package_and_come_first():
     assert u'Sheets 4501, 4502: ' in text and u'Sheets 5501: ' in text
 
 
+def test_issue_text_groups_and_counts_the_rest():
+    msgs = [u'Sheet 55{:02d}: Package could not be set to X.'.format(i) for i in range(7)]
+    msgs += [u'Note {}.'.format(i) for i in range(12)]
+    lines = review.issue_text(msgs).split(u'\n')
+    assert lines[0] == u'13 issue(s):'
+    assert lines[1].startswith(u'Sheets 5500, 5501, 5502, 5503, 5504, 5505, 5506: ')
+    assert lines[-1] == u'... and 3 more'
+
+
 def test_summary_counts_the_audit_by_kind():
     issues = [{'sheet': u'4502', 'view': u'S1 Plan', 'category': u'A4', 'element': u'x', 'problem': u'crosses y'},
               {'sheet': u'4502', 'view': u'S1 Plan', 'category': u'A4', 'element': u'z', 'problem': u'crosses w'}]
