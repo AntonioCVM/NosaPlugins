@@ -331,6 +331,178 @@ def _rollback_on_error():
     return rollback_on_error()
 
 
+def _tag_view_bind_presentation(doc, report):
+    """Bind the rebar presentation parameters; a failure is reported, not raised."""
+    try:
+        _ra_presentation().bind(doc)       # the one-calling-up-per-mark parameters (SMDSC 4th ed. 4.2.1)
+    except Exception as e:
+        report['errors'].append(u'presentation parameters not bound: {}'.format(e))
+
+
+def _tag_view_transaction(doc, view, guard):
+    """The Tag All transaction of a view (not started), failures routed to the guard."""
+    from Autodesk.Revit import DB  # Lazy import
+    t = DB.Transaction(doc, u'NOSA — Tag All ({})'.format(view.Name))
+    options = t.GetFailureHandlingOptions()
+    options.SetFailuresPreprocessor(guard)
+    options.SetClearAfterRollback(True)
+    options.SetForcedModalHandling(False)
+    t.SetFailureHandlingOptions(options)
+    return t
+
+
+def _tag_view_mra_type(doc, kind, keys, type_ids):
+    """The Multi-Rebar Annotation type for rebar in plans, else None."""
+    from Autodesk.Revit import DB  # Lazy import
+    mra_type = None
+    if kind == 'plan' and 'rebar' in keys:
+        mra_type = doc.GetElement(type_ids.get('rebar_mra') or mra_type_id(doc) or DB.ElementId.InvalidElementId)
+    return mra_type
+
+
+def _tag_view_existing_tags(doc, view, mra_tags):
+    """{element id: [tag]} of the view's tags, MRA tags excluded."""
+    from Autodesk.Revit import DB  # Lazy import
+    from nosa_utils.revit_helpers import get_id_value
+    existing = {}
+    for tag in DB.FilteredElementCollector(doc, view.Id).OfClass(DB.IndependentTag):
+        if get_id_value(tag.Id) in mra_tags:
+            continue
+        tagged = _tagged_id(tag)
+        if tagged is not None:
+            existing.setdefault(tagged, []).append(tag)
+    return existing
+
+
+def _tag_view_collect(doc, view, keys, type_ids, kind, rearrange, mra_elements, existing, mra_type, report):
+    """(items, stacked): existing tags to re-arrange plus new tags / MRAs, in creation order."""
+    from nosa_utils.revit_helpers import get_id_value
+    items = []          # (tag, element, geometry)
+    stacked = []        # (MRA tag, side the head moves to)
+    for key in keys:
+        geometry = _GEOMETRY[key]
+        for el in elements(doc, view, key):
+            eid = get_id_value(el.Id)
+            if eid in mra_elements:
+                if rearrange:
+                    mra_tag, mra = mra_elements[eid]
+                    stacked.append((mra_tag, _mra_side(doc, mra, mra_tag)))
+                continue
+            if eid in existing:
+                if rearrange:
+                    items.extend((tag, el, geometry) for tag in existing[eid])
+                continue
+            type_id = type_ids.get(key) or default_type_id(doc, key, el, kind)
+            if type_id is None:
+                continue
+            if key == 'rebar' and mra_type is not None:
+                if _tag_view_create_mra(doc, view, el, mra_type, stacked, report):
+                    continue
+            try:
+                created, tag = _tag_view_create_tag(doc, view, key, el, geometry, type_id)
+                if not created:
+                    continue
+                items.append((tag, el, geometry))
+                report['created'] += 1
+            except Exception as e:
+                report['failed'] += 1
+                if len(report['errors']) < 5:
+                    report['errors'].append(u'{} {}: {}'.format(key, eid, e))
+    return items, stacked
+
+
+def _tag_view_create_mra(doc, view, el, mra_type, stacked, report):
+    """True when a Multi-Rebar Annotation was created for the rebar set (its head joins `stacked`)."""
+    det = _ra_detailing()
+    scale = max(1, int(view.Scale))
+    direction = det.set_direction_in_view(el, view, MRA_MIN_SPREAD_MM * scale)
+    if direction is not None:
+        mra = det.create_multi_rebar_annotation(doc, view, [el], mra_type, 6.0 * scale,
+                                                tag_has_leader=True, direction=direction)
+        if mra is not None:
+            report['mra'] += 1
+            mra_tag = doc.GetElement(mra.TagId)
+            if mra_tag is not None:
+                stacked.append((mra_tag, view.ViewDirection.CrossProduct(direction)))
+            return True
+    return False
+
+
+def _tag_view_create_tag(doc, view, key, el, geometry, type_id):
+    """(created, tag) for one element; (False, None) when it has no anchor. Revit errors propagate."""
+    from Autodesk.Revit import DB  # Lazy import
+    if key == 'rebar':
+        tag = _ra_detailing().create_rebar_tag(doc, view, el, (0.0, 0.0, 0.0), None, type_id, False)
+    else:
+        anchor, _r = _anchor(el, view, geometry)
+        if anchor is None:
+            return False, None
+        point = view.RightDirection.Multiply(anchor[0]) + view.UpDirection.Multiply(anchor[1]) + \
+            view.ViewDirection.Multiply(view.Origin.DotProduct(view.ViewDirection))
+        tag = DB.IndependentTag.Create(doc, type_id, view.Id, DB.Reference(el), False,
+                                       DB.TagOrientation.Horizontal, point)
+    return True, tag
+
+
+def _tag_view_obstacles(doc, view, items):
+    """(obstacles, item_rects): fixed tag heads and columns/piles; heads of the moving tags, leaders off."""
+    from Autodesk.Revit import DB  # Lazy import
+    from nosa_utils.revit_helpers import get_id_value
+    moving = set(get_id_value(it[0].Id) for it in items)
+    fixed = [tag for tag in DB.FilteredElementCollector(doc, view.Id).OfClass(DB.IndependentTag)
+             if get_id_value(tag.Id) not in moving]
+    obstacles = [r for r in head_rects(doc, view, fixed) if r is not None]
+    for tag, _el, _g in items:
+        try:
+            tag.HasLeader = False           # placed afresh; the layout decides the leader
+        except Exception:
+            continue
+    item_rects = head_rects(doc, view, [it[0] for it in items])
+    for key in ('columns', 'piles'):
+        for el in elements(doc, view, key):
+            rect = _rect(el, view)
+            if rect is not None:
+                obstacles.append(rect)
+    return obstacles, item_rects
+
+
+def _tag_view_targets(view, items, item_rects, gap):
+    """(anchors, naturals, current, kept) of the tags that can be laid out."""
+    anchors, naturals, current, kept = [], [], [], []
+    for (tag, el, geometry), rect in zip(items, item_rects):
+        anchor, el_rect = _anchor(el, view, geometry if geometry != 'rebar' else 'area')
+        if anchor is None or rect is None:
+            continue
+        if geometry == 'rebar':
+            natural = rect                        # create_rebar_tag already chose its spot
+        else:
+            natural = natural_rect(geometry, anchor, el_rect, rect, gap)
+        anchors.append(anchor)
+        naturals.append(natural)
+        current.append(rect)
+        kept.append(tag)
+    return anchors, naturals, current, kept
+
+
+def _tag_view_apply_layout(view, kept, current, naturals, anchors, obstacles, gap, leader_after, report):
+    """Move each tag head to its laid-out spot and set its leader."""
+    right, up = view.RightDirection, view.UpDirection
+    for tag, rect, natural, (dx, dy, leader) in zip(kept, current, naturals,
+                                                     layout_tags(anchors, naturals, obstacles, gap,
+                                                                 leader_after)):
+        mx = (natural[0] + natural[2]) / 2.0 + dx - (rect[0] + rect[2]) / 2.0
+        my = (natural[1] + natural[3]) / 2.0 + dy - (rect[1] + rect[3]) / 2.0
+        if abs(mx) > 1e-9 or abs(my) > 1e-9:
+            tag.TagHeadPosition = tag.TagHeadPosition + right.Multiply(mx) + up.Multiply(my)
+            report['rearranged'] += 1
+        try:
+            tag.HasLeader = bool(leader)
+        except Exception:
+            continue
+        if leader:
+            report['leaders'] += 1
+
+
 def tag_view(doc, view, keys, type_ids=None, rearrange=True, gap_paper_mm=1.5, leader_after=1.5):
     """
     Tag `keys` (tag_rules.KEYS) in one view. type_ids: {key: tag type id} overrides the NOSA
@@ -339,134 +511,31 @@ def tag_view(doc, view, keys, type_ids=None, rearrange=True, gap_paper_mm=1.5, l
     Returns {'created', 'mra', 'rearranged', 'leaders', 'failed', 'errors'}.
     """
     from Autodesk.Revit import DB  # Lazy import
-    from nosa_utils.revit_helpers import get_id_value
     report = {'created': 0, 'mra': 0, 'rearranged': 0, 'leaders': 0, 'failed': 0, 'errors': []}
     kind = tag_rules.view_kind(view.ViewType)
     if kind is None:
         return report
     type_ids = type_ids or {}
     if 'rebar' in keys:
-        try:
-            _ra_presentation().bind(doc)       # the one-calling-up-per-mark parameters (SMDSC 4th ed. 4.2.1)
-        except Exception as e:
-            report['errors'].append(u'presentation parameters not bound: {}'.format(e))
+        _tag_view_bind_presentation(doc, report)
     guard = _rollback_on_error()
-    t = DB.Transaction(doc, u'NOSA — Tag All ({})'.format(view.Name))
-    options = t.GetFailureHandlingOptions()
-    options.SetFailuresPreprocessor(guard)
-    options.SetClearAfterRollback(True)
-    options.SetForcedModalHandling(False)
-    t.SetFailureHandlingOptions(options)
+    t = _tag_view_transaction(doc, view, guard)
     t.Start()
     try:
         mra_elements, mra_tags = _mra_tagged(doc, view) if kind == 'plan' else ({}, set())
-        mra_type = None
-        if kind == 'plan' and 'rebar' in keys:
-            mra_type = doc.GetElement(type_ids.get('rebar_mra') or mra_type_id(doc) or DB.ElementId.InvalidElementId)
-        existing = {}
-        for tag in DB.FilteredElementCollector(doc, view.Id).OfClass(DB.IndependentTag):
-            if get_id_value(tag.Id) in mra_tags:
-                continue
-            tagged = _tagged_id(tag)
-            if tagged is not None:
-                existing.setdefault(tagged, []).append(tag)
-        items = []          # (tag, element, geometry)
-        stacked = []        # (MRA tag, side the head moves to)
-        for key in keys:
-            geometry = _GEOMETRY[key]
-            for el in elements(doc, view, key):
-                eid = get_id_value(el.Id)
-                if eid in mra_elements:
-                    if rearrange:
-                        mra_tag, mra = mra_elements[eid]
-                        stacked.append((mra_tag, _mra_side(doc, mra, mra_tag)))
-                    continue
-                if eid in existing:
-                    if rearrange:
-                        items.extend((tag, el, geometry) for tag in existing[eid])
-                    continue
-                type_id = type_ids.get(key) or default_type_id(doc, key, el, kind)
-                if type_id is None:
-                    continue
-                if key == 'rebar' and mra_type is not None:
-                    det = _ra_detailing()
-                    scale = max(1, int(view.Scale))
-                    direction = det.set_direction_in_view(el, view, MRA_MIN_SPREAD_MM * scale)
-                    if direction is not None:
-                        mra = det.create_multi_rebar_annotation(doc, view, [el], mra_type, 6.0 * scale,
-                                                                tag_has_leader=True, direction=direction)
-                        if mra is not None:
-                            report['mra'] += 1
-                            mra_tag = doc.GetElement(mra.TagId)
-                            if mra_tag is not None:
-                                stacked.append((mra_tag, view.ViewDirection.CrossProduct(direction)))
-                            continue
-                try:
-                    if key == 'rebar':
-                        tag = _ra_detailing().create_rebar_tag(doc, view, el, (0.0, 0.0, 0.0), None, type_id, False)
-                    else:
-                        anchor, _r = _anchor(el, view, geometry)
-                        if anchor is None:
-                            continue
-                        point = view.RightDirection.Multiply(anchor[0]) + view.UpDirection.Multiply(anchor[1]) + \
-                            view.ViewDirection.Multiply(view.Origin.DotProduct(view.ViewDirection))
-                        tag = DB.IndependentTag.Create(doc, type_id, view.Id, DB.Reference(el), False,
-                                                       DB.TagOrientation.Horizontal, point)
-                    items.append((tag, el, geometry))
-                    report['created'] += 1
-                except Exception as e:
-                    report['failed'] += 1
-                    if len(report['errors']) < 5:
-                        report['errors'].append(u'{} {}: {}'.format(key, eid, e))
+        mra_type = _tag_view_mra_type(doc, kind, keys, type_ids)
+        existing = _tag_view_existing_tags(doc, view, mra_tags)
+        items, stacked = _tag_view_collect(doc, view, keys, type_ids, kind, rearrange,
+                                           mra_elements, existing, mra_type, report)
         doc.Regenerate()
         items = [it for it in items if it[0] is not None and it[0].IsValidObject]
         scale = max(1, int(view.Scale)) if hasattr(view, 'Scale') else 50
         gap = gap_paper_mm * scale / _FT
         if stacked:
             report['rearranged'] += _stack_mra_heads(doc, view, stacked, items, keys, gap)
-        moving = set(get_id_value(it[0].Id) for it in items)
-        fixed = [tag for tag in DB.FilteredElementCollector(doc, view.Id).OfClass(DB.IndependentTag)
-                 if get_id_value(tag.Id) not in moving]
-        obstacles = [r for r in head_rects(doc, view, fixed) if r is not None]
-        for tag, _el, _g in items:
-            try:
-                tag.HasLeader = False           # placed afresh; the layout decides the leader
-            except Exception:
-                continue
-        item_rects = head_rects(doc, view, [it[0] for it in items])
-        for key in ('columns', 'piles'):
-            for el in elements(doc, view, key):
-                rect = _rect(el, view)
-                if rect is not None:
-                    obstacles.append(rect)
-        anchors, naturals, current, kept = [], [], [], []
-        for (tag, el, geometry), rect in zip(items, item_rects):
-            anchor, el_rect = _anchor(el, view, geometry if geometry != 'rebar' else 'area')
-            if anchor is None or rect is None:
-                continue
-            if geometry == 'rebar':
-                natural = rect                        # create_rebar_tag already chose its spot
-            else:
-                natural = natural_rect(geometry, anchor, el_rect, rect, gap)
-            anchors.append(anchor)
-            naturals.append(natural)
-            current.append(rect)
-            kept.append(tag)
-        right, up = view.RightDirection, view.UpDirection
-        for tag, rect, natural, (dx, dy, leader) in zip(kept, current, naturals,
-                                                         layout_tags(anchors, naturals, obstacles, gap,
-                                                                     leader_after)):
-            mx = (natural[0] + natural[2]) / 2.0 + dx - (rect[0] + rect[2]) / 2.0
-            my = (natural[1] + natural[3]) / 2.0 + dy - (rect[1] + rect[3]) / 2.0
-            if abs(mx) > 1e-9 or abs(my) > 1e-9:
-                tag.TagHeadPosition = tag.TagHeadPosition + right.Multiply(mx) + up.Multiply(my)
-                report['rearranged'] += 1
-            try:
-                tag.HasLeader = bool(leader)
-            except Exception:
-                continue
-            if leader:
-                report['leaders'] += 1
+        obstacles, item_rects = _tag_view_obstacles(doc, view, items)
+        anchors, naturals, current, kept = _tag_view_targets(view, items, item_rects, gap)
+        _tag_view_apply_layout(view, kept, current, naturals, anchors, obstacles, gap, leader_after, report)
         if 'rebar' in keys:
             present = present_rebar(doc, view, mra_type)
             report['mra'] += present.get('mra', 0) if kind != 'plan' else 0
