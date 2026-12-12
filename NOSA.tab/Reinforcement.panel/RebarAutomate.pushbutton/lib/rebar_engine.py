@@ -1178,10 +1178,11 @@ def name_auto_shape(doc, rebar, code=u'99'):
     name = DB.Element.Name.GetValue(shape)
     if not name or name.strip().isdigit():
         return name
-    for other in DB.FilteredElementCollector(doc).OfClass(DBS.RebarShape):
-        if DB.Element.Name.GetValue(other) == code:
+    for _, other_name in _type_rows(doc, DBS.RebarShape, u'shape', _read_shape_name):
+        if other_name == code:
             return name
     DB.Element.Name.SetValue(shape, code)
+    _TYPE_CACHE.pop((u'shape', id(doc)), None)
     return code
 
 
@@ -1597,14 +1598,57 @@ def create_helix(doc, host, bar_type, shape, centre, radius_mm, height_mm, pitch
     return rebar
 
 
-def find_rebar_shape(doc, name):
-    """The project's RebarShape called `name` (e.g. u'26'), or None."""
-    for shape in DB.FilteredElementCollector(doc).OfClass(DBS.RebarShape):
+_TYPE_CACHE = {}
+
+
+def clear_type_caches():
+    """Forget the cached bar types, hook types and shapes (call when a window opens)."""
+    _TYPE_CACHE.clear()
+
+
+def _type_rows(doc, cls, kind, read):
+    """[(element, value)] for every `cls` element of doc, `read(element)` run once per element.
+
+    Rebuilt when the element count changes or a cached element is no longer valid; an edit
+    that keeps the count (a type's diameter) is covered by clear_type_caches().
+    """
+    key = (kind, id(doc))
+    count = DB.FilteredElementCollector(doc).OfClass(cls).GetElementCount()
+    entry = _TYPE_CACHE.get(key)
+    if entry is not None and entry[0] is doc and entry[1] == count and \
+            all(getattr(row[0], 'IsValidObject', True) for row in entry[2]):
+        return entry[2]
+    rows = []
+    for element in DB.FilteredElementCollector(doc).OfClass(cls).ToElements():
         try:
-            if DB.Element.Name.GetValue(shape) == name:  # .Name fails on RebarShape in IronPython
-                return shape
+            rows.append((element, read(element)))
         except Exception:
             continue
+    _TYPE_CACHE[key] = (doc, count, rows)
+    return rows
+
+
+def _read_bar_diameter(bar_type):
+    try:
+        return bar_type.BarDiameter
+    except Exception:
+        p = bar_type.get_Parameter(DB.BuiltInParameter.REBAR_BAR_DIAMETER)
+        return p.AsDouble() if p else None
+
+
+def _read_hook(hook_type):
+    return (hook_type.HookAngle, hook_type.Style)
+
+
+def _read_shape_name(shape):
+    return DB.Element.Name.GetValue(shape)  # .Name fails on RebarShape in IronPython
+
+
+def find_rebar_shape(doc, name):
+    """The project's RebarShape called `name` (e.g. u'26'), or None."""
+    for shape, shape_name in _type_rows(doc, DBS.RebarShape, u'shape', _read_shape_name):
+        if shape_name == name:
+            return shape
     return None
 
 
@@ -1643,7 +1687,7 @@ def _create_rebar(wrapper, style, bar_type, host, normal, curve_list, shape_name
 def find_lapped_circle_shape(doc):
     """The project's closed lapped circular link RebarShape (BS 8666 / ISO 3766 code 75), or None."""
     fallback = None
-    for shape in DB.FilteredElementCollector(doc).OfClass(DBS.RebarShape):
+    for shape, shape_name in _type_rows(doc, DBS.RebarShape, u'shape', _read_shape_name):
         try:
             definition = shape.GetRebarShapeDefinition()
             if not isinstance(definition, DBS.RebarShapeDefinitionByArc):
@@ -1652,7 +1696,7 @@ def find_lapped_circle_shape(doc):
                 continue
         except Exception:
             continue
-        if DB.Element.Name.GetValue(shape) == u'75':  # .Name fails on RebarShape in IronPython
+        if shape_name == u'75':
             return shape
         fallback = fallback or shape
     return fallback
@@ -1718,16 +1762,7 @@ def get_bar_type_by_diameter(doc, diameter_mm, tolerance_mm=0.5):
     tol_ft = tolerance_mm / _MM_PER_FT
     best, best_diff = None, 1e9
 
-    for bt in DB.FilteredElementCollector(doc).OfClass(DBS.RebarBarType).ToElements():
-        dia = None
-        try:
-            dia = bt.BarDiameter
-        except Exception:
-            try:
-                p = bt.get_Parameter(DB.BuiltInParameter.REBAR_BAR_DIAMETER)
-                dia = p.AsDouble() if p else None
-            except Exception:
-                dia = None
+    for bt, dia in _type_rows(doc, DBS.RebarBarType, u'bar_type', _read_bar_diameter):
         if dia is None:
             continue
         diff = abs(dia - target_ft)
@@ -1753,13 +1788,9 @@ def get_rebar_shape_by_name(doc, name):
     name_lo = (name or u'').strip().lower()
     if not name_lo:
         return None
-    from nosa_utils.revit_helpers import element_name
-    for rs in DB.FilteredElementCollector(doc).OfClass(DBS.RebarShape).ToElements():
-        try:
-            if element_name(rs).strip().lower() == name_lo:
-                return rs
-        except Exception:
-            continue
+    for rs, shape_name in _type_rows(doc, DBS.RebarShape, u'shape', _read_shape_name):
+        if (shape_name or u'').strip().lower() == name_lo:
+            return rs
     return None
 
 
@@ -1804,12 +1835,8 @@ def get_hook_type_by_angle(doc, angle_deg=90.0, tolerance_deg=1.0, style=None):
         style = DBS.RebarStyle.Standard
     best, best_diff = None, 1e9
 
-    for ht in DB.FilteredElementCollector(doc).OfClass(DBS.RebarHookType).ToElements():
-        try:
-            angle = ht.HookAngle
-            if ht.Style != style:
-                continue
-        except Exception:
+    for ht, (angle, ht_style) in _type_rows(doc, DBS.RebarHookType, u'hook', _read_hook):
+        if ht_style != style:
             continue
         diff = abs(angle - target_rad)
         if diff < best_diff:
@@ -1822,15 +1849,12 @@ def get_link_hook_type(doc, angle_deg=135.0):
     """The Stirrup/Tie RebarHookType of angle_deg (a link's anchorage), else any of that angle."""
     target = math.radians(angle_deg)
     fallback = None
-    for ht in DB.FilteredElementCollector(doc).OfClass(DBS.RebarHookType).ToElements():
-        try:
-            if abs(ht.HookAngle - target) > math.radians(1.0):
-                continue
-            if ht.Style == DBS.RebarStyle.StirrupTie:
-                return ht
-            fallback = fallback or ht
-        except Exception:
+    for ht, (angle, ht_style) in _type_rows(doc, DBS.RebarHookType, u'hook', _read_hook):
+        if abs(angle - target) > math.radians(1.0):
             continue
+        if ht_style == DBS.RebarStyle.StirrupTie:
+            return ht
+        fallback = fallback or ht
     return fallback
 
 

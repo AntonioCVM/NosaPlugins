@@ -470,6 +470,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         xaml = os.path.join(os.path.dirname(__file__), 'ui.xaml')
         NOSAWindow.__init__(self, xaml, 'rebar_automate')
         self.doc = doc
+        re_engine.clear_type_caches()
         self.uidoc = revit.uidoc
 
         # PHASE 3.5.7 item 4 — anchored on self so .NET's GC doesn't
