@@ -526,6 +526,8 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         cfg = self.LoadConfig()
         self.ApplyTheme(cfg.get('dark_mode', False))
         self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkAdvanced.IsChecked = cfg.get('advanced', True)
+        self._show_advanced(cfg.get('advanced', True))
 
         # Defaults + event wiring for every ComboBox, done in code —
         # see the Phase 3.6 note above for why this can never be a
