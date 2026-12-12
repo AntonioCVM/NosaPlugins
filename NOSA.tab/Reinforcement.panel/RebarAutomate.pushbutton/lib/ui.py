@@ -58,6 +58,7 @@ rebar_modify = load_module('rebar_modify', os.path.join(_HERE, 'rebar_modify.py'
 rebar_partitions = load_module('rebar_partitions', os.path.join(_HERE, 'rebar_partitions.py'))
 stair_rebar = load_module('stair_rebar', os.path.join(_HERE, 'stair_rebar.py'))
 stair_host = load_module('stair_host', os.path.join(_HERE, 'stair_host.py'))
+rebar_preflight = load_module('rebar_preflight', os.path.join(_HERE, 'rebar_preflight.py'))
 view_plan = load_module('view_plan', os.path.join(_HERE, 'view_plan.py'))
 varying_sets = load_module('varying_sets', os.path.join(_HERE, 'varying_sets.py'))
 rebar_views = load_module('rebar_views', os.path.join(_HERE, 'rebar_views.py'))
@@ -199,11 +200,30 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                           u'foundation slab, tick "Structural" and give it a concrete '
                           u'structural layer.')
             forms.alert(u'{} selected element(s) cannot host rebar and were skipped: {}. '.format(
-                len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)) + advice)
+                len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)) + advice +
+                u' They are selected in Revit when this closes.')
+            try:
+                uidoc.Selection.SetElementIds(List[DB.ElementId]([e.Id for e in invalid]))
+            except Exception:
+                log_swallowed(_LOG, u'_pick_valid_hosts: select the skipped hosts')
             elements = [e for e in elements if e not in invalid]
         if elements and not window._ensure_shared_params():
             return None
         return elements
+
+    @staticmethod
+    def _bar_types_ready(window, values):
+        """True when every bar size the form asks for has a bar type, or the user goes on without."""
+        try:
+            missing = rebar_preflight.missing_bar_diameters(
+                window.doc, values, re_engine.get_bar_type_by_diameter)
+        except Exception:
+            log_swallowed(_LOG, u'_bar_types_ready')
+            return True
+        if not missing:
+            return True
+        return bool(forms.alert(rebar_preflight.missing_message(missing), yes=True, no=True,
+                                title=u'NOSA — Bar types missing'))
 
     @staticmethod
     def _generate_columns(window, elements, values):
@@ -382,6 +402,8 @@ class _ReinforcementEventHandler(IExternalEventHandler):
 
             elements = self._pick_valid_hosts(window, uidoc, sel_filter, prompt, mode)
             if elements is None:
+                return
+            if elements and not self._bar_types_ready(window, values):
                 return
 
             if mode == 'columns':
