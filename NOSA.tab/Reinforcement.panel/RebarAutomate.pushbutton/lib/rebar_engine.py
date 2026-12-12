@@ -1094,7 +1094,7 @@ def nosa_bars_in_footprint(doc, element, layers):
     if bbox is None:
         return []
     found = []
-    for rebar in DB.FilteredElementCollector(doc).OfClass(DBS.Rebar):
+    for rebar in _rebars_over_footprint(doc, bbox):
         param = rebar.LookupParameter(u'NOSA_Rebar_Layer')
         if param is None or param.AsString() not in layers:
             continue
@@ -1104,12 +1104,32 @@ def nosa_bars_in_footprint(doc, element, layers):
     return found
 
 
+def _rebars_over_footprint(doc, bbox):
+    """Rebar whose own box overlaps the plan footprint of bbox (a superset of the bars rising inside it)."""
+    collector = DB.FilteredElementCollector(doc).OfClass(DBS.Rebar)
+    try:
+        outline = DB.Outline(DB.XYZ(bbox.Min.X, bbox.Min.Y, -1.0e5), DB.XYZ(bbox.Max.X, bbox.Max.Y, 1.0e5))
+        return collector.WherePasses(DB.BoundingBoxIntersectsFilter(outline))
+    except Exception:
+        log_swallowed(_LOG, u'_rebars_over_footprint')
+        return DB.FilteredElementCollector(doc).OfClass(DBS.Rebar)
+
+
+def _rebars_in_host(doc, host):
+    """The Rebar hosted by `host`: its own list from RebarHostData, else the document scan."""
+    try:
+        data = DBS.RebarHostData.GetRebarHostData(host)
+        if data is not None:
+            return list(data.GetRebarsInHost())
+    except Exception:
+        log_swallowed(_LOG, u'_rebars_in_host')
+    return [r for r in DB.FilteredElementCollector(doc).OfClass(DBS.Rebar) if r.GetHostId() == host.Id]
+
+
 def bottom_mat_top_z(doc, foundation):
     """Z (ft) of the top face of the NOSA bottom mat already in this foundation, or None."""
     top = None
-    for rebar in DB.FilteredElementCollector(doc).OfClass(DBS.Rebar):
-        if rebar.GetHostId() != foundation.Id:
-            continue
+    for rebar in _rebars_in_host(doc, foundation):
         param = rebar.LookupParameter(u'NOSA_Rebar_Layer')
         if param is None or param.AsString() not in (u'bottom_x', u'bottom_y'):
             continue
