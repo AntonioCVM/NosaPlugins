@@ -172,6 +172,9 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Standard" Style="{StaticResource RA_FieldLabel}" Margin="0,0,8,0" Opacity="0.7"/>
                     <ComboBox Name="CmbStandard" Width="170" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                    <CheckBox Name="ChkAdvanced" Content="Advanced options" Click="Advanced_Toggled" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,16,0" Foreground="{DynamicResource TextColor}"
+                              ToolTip="Untick to hide the Advanced sections and fold the detailing rules; the values stay as they are."/>
                     <CheckBox Name="ChkDarkMode" Content="Dark mode" Click="Theme_Toggled" VerticalAlignment="Center"
                               Foreground="{DynamicResource TextColor}"/>
                 </StackPanel>
