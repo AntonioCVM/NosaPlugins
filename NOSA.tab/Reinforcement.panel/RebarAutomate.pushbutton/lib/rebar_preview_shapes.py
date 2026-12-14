@@ -397,3 +397,55 @@ def stair_section_shapes(run, cover, main_dia, main_spacing, top_dia, top_spacin
     for y, text in labels:
         shapes.append(_text(x_max, y, text))
     return shapes
+
+
+def _span_at(polygon, axis, value):
+    """The extent of a polygon along the other axis at this coordinate (convex outlines), None when it misses."""
+    hits = []
+    n = len(polygon)
+    for i in range(n):
+        a, b = polygon[i], polygon[(i + 1) % n]
+        lo, hi = sorted((a[axis], b[axis]))
+        if lo == hi or not lo <= value <= hi:
+            continue
+        t = (value - a[axis]) / float(b[axis] - a[axis])
+        hits.append(a[1 - axis] + t * (b[1 - axis] - a[1 - axis]))
+    return (min(hits), max(hits)) if len(hits) >= 2 else None
+
+
+def pile_cap_plan_shapes(outline_mm, piles_mm, pile_size_mm, spacing_mm, dia_x_mm, dia_y_mm, cover_mm):
+    """Plan of a pile cap: its outline, the piles and the bottom mat clipped to the outline less the cover."""
+    shapes = [{'kind': 'outline', 'points': [tuple(p) for p in outline_mm]}]
+    for x, y in piles_mm:
+        shapes.append({'kind': 'circle', 'x': x, 'y': y, 'r': pile_size_mm / 2.0})
+    xs = [p[0] for p in outline_mm]
+    ys = [p[1] for p in outline_mm]
+    for axis, dia, role, lo, hi in ((1, dia_x_mm, 'main', min(ys), max(ys)),
+                                    (0, dia_y_mm, 'ubar', min(xs), max(xs))):
+        for value in _spaced(lo + cover_mm, hi - cover_mm, spacing_mm):
+            span = _span_at(outline_mm, axis, value)
+            if span is None or span[1] - span[0] <= 2.0 * cover_mm:
+                continue
+            a, b = span[0] + cover_mm, span[1] - cover_mm
+            points = [(a, value), (b, value)] if axis == 1 else [(value, a), (value, b)]
+            shapes.append(_bar(points, dia, role))
+    shapes.append(_text(max(xs), max(ys), u'{} piles, bottom mat shown'.format(len(piles_mm))))
+    return shapes
+
+
+def mark_clashes(shapes, notes):
+    """The main bars of a preview turn 'clash' (red) and say why, when the checks have notes for them."""
+    if not notes:
+        return shapes
+    marked = []
+    for sh in shapes:
+        if sh['kind'] in ('bar', 'dot') and sh.get('role') in ('main', 'ubar'):
+            sh = dict(sh, role='clash')
+        marked.append(sh)
+    xs = [x for sh in shapes if sh['kind'] == 'bar' for x, _y in sh['points']] + \
+         [sh['x'] for sh in shapes if sh['kind'] == 'dot']
+    ys = [y for sh in shapes if sh['kind'] == 'bar' for _x, y in sh['points']] + \
+         [sh['y'] for sh in shapes if sh['kind'] == 'dot']
+    if xs and ys:
+        marked.append(_text(max(xs), max(ys), u'Clash: ' + notes[0].split(u' (SMDSC')[0]))
+    return marked

@@ -1638,6 +1638,20 @@ def pile_size_mm(host, default_mm=300.0):
     return min(sizes) if sizes else default_mm
 
 
+def pile_cap_plan_mm(doc, host):
+    """{'outline': [(x, y)], 'piles': [(x, y)], 'pile_size_mm'} of a pile cap, mm; None when it cannot be read."""
+    piles = pile_centres_ft(host)
+    engine = _ensure_engine()
+    topo = _ensure_topology()
+    face = get_footing_bottom_face(engine.CoverGeometryManager(doc, host))
+    if not piles or face is None:
+        return None
+    outer, _holes, _n = topo.classify_loops(topo.extract_loops_mm(face.face))
+    return {'outline': [tuple(p) for p in outer],
+            'piles': [(x * _MM_PER_FT, y * _MM_PER_FT) for x, y in piles],
+            'pile_size_mm': pile_size_mm(host)}
+
+
 def build_pile_cap_bands(doc, host, bottom_cover_mm, side_cover_mm, top_cover_mm, bar_dia_mm, pitch_mm,
                          lacer_dia_mm, lacer_spacing_mm):
     """

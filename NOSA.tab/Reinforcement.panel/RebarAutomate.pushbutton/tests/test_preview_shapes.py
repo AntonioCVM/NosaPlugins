@@ -98,4 +98,29 @@ assert shapes.beam_interior_ties(400, 700, 40, 20, 2, 2, 10) == []
 beam = shapes.beam_section_shapes(400, 700, 40, 20, 5, 3, 10, ties=ties5)
 assert len(_bars(beam, 'link')) == 1 + len(ties5)
 print('beam_section_shapes: interior links / crossties drawn for a 5-bar row: OK')
+# Pile cap plan: the outline, one circle per pile, the mat clipped inside the cover (convex outlines).
+square = [(0, 0), (1500, 0), (1500, 1500), (0, 1500)]
+plan = shapes.pile_cap_plan_shapes(square, [(375, 375), (1125, 375), (375, 1125), (1125, 1125)], 300, 200, 16, 16, 50)
+assert [s['kind'] for s in plan].count('outline') == 1
+assert [s['kind'] for s in plan].count('circle') == 4
+xbars = _bars(plan, 'main')
+assert xbars and all(50 - 1e-6 <= p[0] <= 1450 + 1e-6 and 50 - 1e-6 <= p[1] <= 1450 + 1e-6
+                     for b in xbars for p in b['points'])
+assert len(_bars(plan, 'ubar')) == len(xbars)
+triangle = [(0, 0), (1200, 0), (600, 1000)]
+tri = shapes.pile_cap_plan_shapes(triangle, [(200, 200), (1000, 200), (600, 800)], 300, 200, 16, 16, 50)
+rows = sorted(b['points'] for b in _bars(tri, 'main'))
+assert rows[0][1][0] - rows[0][0][0] > rows[-1][1][0] - rows[-1][0][0]       # the bars shorten towards the apex
+print('pile_cap_plan_shapes: outline, piles and mat clipped to the outline: OK')
+
+# Clashes: with notes the main bars go red and say why; without, nothing changes.
+section = shapes.mat_section_shapes(1500, 500, 40, 16, 16, 150)
+assert shapes.mark_clashes(section, []) is section
+marked = shapes.mark_clashes(section, [u'Bottom mat X H16 at 20 mm leave 4 mm clear, under the 25 mm minimum (SMDSC 4th ed. 5.2).'])
+assert not [s for s in marked if s['kind'] in ('bar', 'dot') and s['role'] == 'main']
+assert [s for s in marked if s['kind'] in ('bar', 'dot') and s['role'] == 'clash']
+assert marked[-1]['kind'] == 'text' and marked[-1]['text'].startswith(u'Clash: Bottom mat X')
+assert section[0] is not None and [s for s in section if s.get('role') == 'main']      # the input is untouched
+print('mark_clashes: red bars and the reason: OK')
+
 print('\nALL PREVIEW SHAPES CHECKS PASSED')
