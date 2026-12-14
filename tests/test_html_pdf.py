@@ -53,6 +53,22 @@ class HtmlPdfTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(calls, [self.exe, second])
 
+    def test_html_target_is_not_printed(self):
+        called = []
+        html_target = os.path.join(self.dir, u'report.html')
+        path, ok = html_pdf.html_to_pdf(u'x', html_target, [self.exe], lambda *a: called.append(a) or True)
+        self.assertFalse(ok)
+        self.assertFalse(called)
+        self.assertTrue(path.endswith(u'.html'))
+        self.assertTrue(os.path.exists(path))
+
+    def test_html_removed_after_pdf(self):
+        def fake(browser, html, pdf, timeout):
+            io.open(pdf, 'wb').write(b'%PDF')
+            return True
+        html_pdf.html_to_pdf(u'x', self.pdf, [self.exe], fake)
+        self.assertFalse(os.path.exists(html_pdf.html_path_for(self.pdf)))
+
 
 if __name__ == '__main__':
     unittest.main()

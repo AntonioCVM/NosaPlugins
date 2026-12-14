@@ -195,7 +195,7 @@ class ScheduleProWindow(NOSAWindow):
                 import subprocess
                 subprocess.Popen(['start', out_path], shell=True)
                 forms.alert(
-                    u'Chrome not found — schedule saved as HTML:\n{}\n\n'
+                    u'No PDF was created (Chrome or Edge missing, timed out, or HTML chosen) — schedule saved as HTML:\n{}\n\n'
                     u'Open in a browser and use File > Print to save as PDF.'.format(out_path))
         except Exception as e:
             forms.alert(u'PDF export error:\n{}'.format(e))
