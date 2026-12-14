@@ -353,22 +353,25 @@ def identical_members(doc, source, candidates=None):
 def copy_bars(doc, source, targets):
     """
     The source's free bars copied onto each target with the transform from one member to the other, and
-    hosted by it. In a transaction. Returns {'members': n, 'bars': n, 'errors': [text]}.
+    hosted by it. In a transaction. Returns {'members': n, 'bars': n, 'errors': [text], 'targets': [the members copied]}.
     """
     from Autodesk.Revit import DB
     from Autodesk.Revit.DB.Structure import Rebar, RebarHostData
     from System.Collections.Generic import List
     data = RebarHostData.GetRebarHostData(source)
     bars = [r for r in data.GetRebarsInHost() if isinstance(r, Rebar)] if data is not None else []
-    report = {'members': 0, 'bars': 0, 'errors': []}
+    report = {'members': 0, 'bars': 0, 'errors': [], 'targets': []}
     if not bars:
         report['errors'].append(u'The source member has no bars to copy.')
         return report
     ids = List[DB.ElementId]([r.Id for r in bars])
     options = DB.CopyPasteOptions()
     for target in targets:
+        sub = DB.SubTransaction(doc)
+        sub.Start()
         try:
             new = DB.ElementTransformUtils.CopyElements(doc, ids, doc, _transform(source, target), options)
+            copied = 0
             for eid in new:
                 bar = doc.GetElement(eid)
                 if not isinstance(bar, Rebar):
@@ -378,8 +381,13 @@ def copy_bars(doc, source, targets):
                 p = bar.LookupParameter(u'NOSA_Rebar_Finalized')
                 if p is not None and not p.IsReadOnly:
                     p.Set(0)
+                copied += 1
+            sub.Commit()
             report['members'] += 1
-            report['bars'] += new.Count
+            report['bars'] += copied
+            report['targets'].append(target)
         except Exception as e:
+            if sub.HasStarted():
+                sub.RollBack()                  # a member half copied leaves no stray bars
             report['errors'].append(u'{}: {}'.format(target.Id, e))
     return report

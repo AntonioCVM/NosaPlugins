@@ -484,6 +484,27 @@ class ToolsMixin(object):
             msg += u'\n' + u'\n'.join(report['errors'][:6])
         self._manage_status(msg)
         self._refresh_batch_list()
+        if report['targets'] and forms.alert(
+                u'Create the views, tags and sheets of the {} copied member(s) too?'.format(len(report['targets'])),
+                title=u'RebarAutomate — Copy to identical members', yes=True, no=True):
+            self._draw_copied(report['targets'])
+
+    def _draw_copied(self, targets):
+        """The copied members selected and drawn with the Create Views settings: their views, tags and sheets."""
+        import drawing_registry
+        from System.Collections.Generic import List
+        kinds = sorted(set(rebar_views.host_kind(t) for t in targets if rebar_views.host_kind(t)))
+        if self.ChkViewsSheets.IsChecked == True and drawing_registry.own_views(self.doc, kinds):
+            if not forms.alert(u'Drawings of this kind already exist. Drawing the copies updates (or regenerates) '
+                               u'them, and the views of members that are not among the copies may be replaced. '
+                               u'Continue?', title=u'RebarAutomate — Copy to identical members', yes=True, no=True):
+                return
+        previous = list(self.uidoc.Selection.GetElementIds())
+        try:
+            self.uidoc.Selection.SetElementIds(List[DB.ElementId]([t.Id for t in targets]))
+            self._create_views()
+        finally:
+            self.uidoc.Selection.SetElementIds(List[DB.ElementId](previous))
 
     def _refresh_drawings(self):
         current = self._issue_drawing()
