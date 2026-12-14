@@ -2055,9 +2055,14 @@
                         ToolTip="Buildability of the selection from the reinforcement QA (SMDSC 4th ed. 4.4 / 4.6): A+ ready to issue, A minor points, B to review, C not buildable as drawn.">
                     <TextBlock Name="TxtQAGrade" Text="QA" Foreground="White" FontWeight="Bold" FontSize="12"/>
                 </Border>
-                <Button Grid.Column="3" Name="BtnNextStep" Content="Create drawings  ▸" Height="38" Padding="16,0"
-                        Margin="0,0,10,0" Visibility="Collapsed"
-                        ToolTip="Next step: the reinforcement drawings of the selection."/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <Button Name="BtnReport" Content="Report" Height="38" Padding="16,0"
+                            Margin="0,0,10,0" Visibility="Collapsed"
+                            ToolTip="Open the last run as a report: the issues grouped, each element a link to the model."/>
+                    <Button Name="BtnNextStep" Content="Create drawings  ▸" Height="38" Padding="16,0"
+                            Margin="0,0,10,0" Visibility="Collapsed"
+                            ToolTip="Next step: the reinforcement drawings of the selection."/>
+                </StackPanel>
                 <Button Grid.Column="4" Name="BtnGenerate" Content="GENERATE" Style="{DynamicResource ActionButton}"
                         Height="38" Width="190" FontSize="14" FontWeight="Bold" Padding="16,0"
                         ToolTip="Generate the reinforcement of the selected elements with this tab's values."/>
