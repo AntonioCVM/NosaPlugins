@@ -21,6 +21,16 @@ FT2MM   = _uc10.FT_TO_MM
 STEEL_DENSITY_KG_M3 = 7850.0
 
 # ── structural categories ──────────────────────────────────────────────────────
+def _is_structural_wall(el):
+    """A wall whose Structural Usage is set; architectural partitions are not quantified here."""
+    try:
+        p = el.get_Parameter(DB.BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT)
+        return True if p is None else p.AsInteger() == 1
+    except Exception:
+        log_swallowed(_LOG, u'_is_structural_wall')
+        return True   # cannot tell: keep it rather than drop quantities
+
+
 CATEGORIES = [
     (u'Structural Columns',      'OST_StructuralColumns'),
     (u'Structural Framing',      'OST_StructuralFraming'),
@@ -344,6 +354,8 @@ def collect_bom(doc, options):
 
         for el in _collect(doc, bic):
             try:
+                if bic_name == 'OST_Walls' and not _is_structural_wall(el):
+                    continue
                 # Phase filter
                 if exclude_phase_id is not None:
                     try:
@@ -372,7 +384,7 @@ def collect_bom(doc, options):
                 # Steel weight from volume × 7850; only for steel elements
                 steel_kg = vol * STEEL_DENSITY_KG_M3 if steel else 0.0
                 # Estimated total weight from user density
-                est_kg   = vol * cat_density if vol > 0 else 0.0
+                est_kg   = vol * cat_density if (vol > 0 and not steel) else 0.0   # steel weighs steel_kg, not concrete density
 
                 k = _key(cat_name, fam_name, t_name, lv_name, mat_name, el_type)
                 if k not in rows_by_key:
@@ -475,7 +487,7 @@ def export_xlsx(rows, totals, path, project_name=''):
     body   = style(size=9, font=font, border=True)
     headers = [u'Group', u'Category', u'Family', u'Type', u'Level', u'Material',
                u'Mat. Type', u'No.', u'Vol. (m³)', u'Area (m²)',
-               u'Length (m)', u'Rebar (kg)', u'Steel (kg)', u'Est. Wt.']
+               u'Length (m)', u'Rebar (kg)', u'Steel (kg)', u'Est. concrete wt.']
     table = [[StyledCell(u'STRUCTURAL BOM — {}'.format(project_name or 'PROJECT'), title)], [],
              [StyledCell(h, head) for h in headers]]
     for row_num, r in enumerate(rows, 4):
