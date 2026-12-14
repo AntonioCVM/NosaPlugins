@@ -21,14 +21,7 @@ FT2MM   = _uc10.FT_TO_MM
 STEEL_DENSITY_KG_M3 = 7850.0
 
 # ── structural categories ──────────────────────────────────────────────────────
-def _is_structural_wall(el):
-    """A wall whose Structural Usage is set; architectural partitions are not quantified here."""
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT)
-        return True if p is None else p.AsInteger() == 1
-    except Exception:
-        log_swallowed(_LOG, u'_is_structural_wall')
-        return True   # cannot tell: keep it rather than drop quantities
+from nosa_utils.structural_filters import is_structural_wall as _is_structural_wall
 
 
 CATEGORIES = [
