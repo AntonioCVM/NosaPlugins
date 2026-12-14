@@ -1194,6 +1194,7 @@ class SheetExportHubWindow(NOSAWindow):
                 'sheet_column_preset': self.sheet_column_preset,
                 'view_column_preset': self.view_column_preset,
                 'dwg_setup_name': self.dwg_setup_name,
+                'naming': self.naming_builder.to_dict(),
             })
             cfg.pop('combined_pdf_name', None)
             self.SaveConfig(cfg)
@@ -1240,6 +1241,12 @@ class SheetExportHubWindow(NOSAWindow):
         self.view_column_preset = cfg.get('view_column_preset', column_presets.DEFAULT_VIEW_PRESET_NAME)
 
         self.TxtSearch.Text = cfg.get('search_text', '')
+
+        naming = cfg.get('naming')
+        if isinstance(naming, dict) and naming.get('template'):
+            self.naming_builder.from_dict(naming)
+            self.TxtSeparator.Text = self.naming_builder.separator
+            self.UpdateTemplateList()
 
     # =========================================================================
     # SMALL HELPERS

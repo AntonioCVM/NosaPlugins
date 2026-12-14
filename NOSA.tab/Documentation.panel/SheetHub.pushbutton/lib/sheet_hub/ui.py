@@ -19,7 +19,7 @@ from System.Windows import FontWeights
 from nosa_utils.base_window import NOSAWindow
 from nosa_utils.json_io import read_json
 from nosa_utils import sheet_protocol as _sp
-from nosa_utils.revit_helpers import coerce_element_id, get_id_value
+from nosa_utils.revit_helpers import coerce_element_id, get_id_value, element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 _HERE      = os.path.dirname(__file__)
@@ -498,10 +498,32 @@ class SheetHubWindow(NOSAWindow):
         return row.has_field_changes() or (
             row.ProposedNumber and row.ProposedNumber != row.CurrentNumber)
 
+    def _sheet_filter_text(self):
+        if not hasattr(self, 'TxtSheetsFilter'):
+            return u''
+        return (self.TxtSheetsFilter.Text or u'').strip().lower()
+
+    def _row_passes_text_filter(self, row):
+        needle = self._sheet_filter_text()
+        if not needle:
+            return True
+        el = row._element
+        try:
+            number = el.SheetNumber if el is not None else u''
+        except Exception:
+            number = u''
+        name = element_name(el) if el is not None else u''
+        hay = u'{} {} {} {}'.format(number or u'', name or u'', row.CurrentNumber or u'', row.F9 or u'')
+        return needle in hay.lower()
+
+    def _visible_rows(self):
+        return list(self._sheets_rows)
+
     def _rebind_sheets_grid(self):
         self._sheets_rows.Clear()
         for row in self._all_sheet_rows:
-            if self._row_passes_changes_filter(row) and self._row_passes_package_filter(row):
+            if (self._row_passes_changes_filter(row) and self._row_passes_package_filter(row)
+                    and self._row_passes_text_filter(row)):
                 self._sheets_rows.Add(row)
         self.SheetsGrid.Items.Refresh()
 
@@ -586,8 +608,10 @@ class SheetHubWindow(NOSAWindow):
         self._update_sheets_status_text(review, approved, err, ok)
 
     def SheetsFilter_Changed(self, sender, args):
-        txt = self.TxtSheetsFilter.Text.strip() if hasattr(self, 'TxtSheetsFilter') else u''
-        self._sheets_load(txt)
+        if not self._all_sheet_rows:
+            return
+        self._rebind_sheets_grid()
+        self._update_sheets_toolbar()
 
     def SheetsGrid_Interaction(self, sender, args):
         self._update_sheets_toolbar()
@@ -682,7 +706,7 @@ class SheetHubWindow(NOSAWindow):
             self.TxtSheetsStatus.Text = u'Run Suggest from Protocol first.'
             return
         n = 0
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Selected and row.Status not in ('error', 'approved'):
                 row.Approved = True
                 n += 1
@@ -696,7 +720,7 @@ class SheetHubWindow(NOSAWindow):
             self.TxtSheetsStatus.Text = u'Run Suggest from Protocol first.'
             return
         n = 0
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Status == 'change':
                 row.Selected = True
                 row.Approved = True
@@ -765,7 +789,7 @@ class SheetHubWindow(NOSAWindow):
         from pyrevit import forms
         _, sn, _ = _hub_logics()
         cfg = self._merge_namer_config(self.LoadConfig())
-        rows = [r for r in self._all_sheet_rows if self._row_apply_ready(r)]
+        rows = [r for r in self._visible_rows() if self._row_apply_ready(r)]
         if not rows:
             self.TxtSheetsStatus.Text = (
                 u'No rows ready — tick rows with edited values, then apply.')
