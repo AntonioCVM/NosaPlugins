@@ -20,9 +20,8 @@ if _lib not in sys.path:
 
 from nosa_utils import shared_params
 from nosa_utils.compat import text_type
-import csv
 
-_FT_TO_MM = 304.8
+from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
 
 
 # BUG FIX (2026-09-02) — same signature mismatch found in rebar_marking.py

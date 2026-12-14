@@ -20,10 +20,8 @@ writes to the ONE shared hub footer / overlay instead of a per-tool one,
 which is exactly the "shared footer written by whichever tab is active"
 pattern used by the FootingDesigner pilot merge.
 """
-import io
 import os
 import sys
-import csv
 import System.Windows
 import System.Windows.Controls as WpfCtrl
 import System.Windows.Forms   as WinForms
@@ -40,6 +38,7 @@ from nosa_utils.revit_helpers import element_id_from_int
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.export_io import open_csv
 _LOG = u'DataToolsHub'
 _es_logic = load_module('dth_es_logic', os.path.join(_here, 'logic_excel_sync.py'))
 _wh_logic = load_module('dth_wh_logic', os.path.join(_here, 'logic_workset_health.py'))
@@ -903,9 +902,7 @@ class DataToolsHubWindow(NOSAWindow):
         path = forms.save_file(file_ext='csv')
         if not path: return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['=== ORPHAN VIEWS ==='])
                 w.writerow(['Type', 'Name', 'ID'])
                 for r in self._mc_orphan_rows: w.writerow([r.VType, r.Name, r.Id])

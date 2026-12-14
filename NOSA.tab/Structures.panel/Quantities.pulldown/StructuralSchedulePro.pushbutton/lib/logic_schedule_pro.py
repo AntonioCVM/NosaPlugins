@@ -11,6 +11,7 @@ if _lib not in sys.path:
 from nosa_utils.revit_helpers import get_id_value, level_id_of, element_name
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.structural_filters import is_structural_wall
+from nosa_utils.export_io import open_csv
 
 FT2M = _uc10.FT_TO_M
 
@@ -288,9 +289,7 @@ def export_csv(rows, path, project_name='', extra_params=None):
     for pname in extra_params:
         cols.append(pname)
         keys.append('ep_' + pname)
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['NOSA STRUCTURAL SCHEDULE PRO'])
         w.writerow([project_name, '', '', '', '', now])
         w.writerow([])

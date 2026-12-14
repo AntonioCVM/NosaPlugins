@@ -23,8 +23,8 @@ from nosa_utils.compat import text_type
 import math
 from nosa_utils.telemetry import log_info as _log_info
 
-_FT_TO_MM = 304.8
-_MM_TO_FT = 1.0 / 304.8
+from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
+from nosa_utils.unit_conversion import MM_TO_FT as _MM_TO_FT
 
 
 def _analyze_curves(curves):

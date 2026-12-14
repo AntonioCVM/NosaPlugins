@@ -12,6 +12,7 @@ if _lib not in sys.path:
 from nosa_utils.base_window import NOSAWindow
 
 from nosa_utils.bootstrap import load_module
+from nosa_utils.export_io import open_csv
 _st_logic = load_module('st_logic', os.path.join(os.path.dirname(__file__), 'logic.py'))
 
 
@@ -129,9 +130,7 @@ class SiteToolkitWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(header)
                 for row in rows:
                     w.writerow(list(row))

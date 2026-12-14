@@ -7,7 +7,7 @@ from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarautomate'
 
 _PARALLEL_TOL = 1e-6
-_FT_TO_MM = 304.8
+from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
 
 
 def line_segment(length_mm, direction):

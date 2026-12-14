@@ -23,6 +23,7 @@ _HERE    = os.path.dirname(__file__)
 
 from nosa_utils.bootstrap import load_module
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _bs_logic    = load_module('rebarhub_bslogic',
     os.path.join(_HERE, 'logic_rebar_manager.py'))
 _sched_logic = load_module('rebarhub_schedlogic',
@@ -517,9 +518,7 @@ class RebarHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 for label, rows in [(u'=== COVER ===', self._aud_cover_rows),
                                     (u'=== REBAR RATIO ===', self._aud_ratio_rows),
                                     (u'=== UNREINFORCED ===', self._aud_unrein_rows)]:

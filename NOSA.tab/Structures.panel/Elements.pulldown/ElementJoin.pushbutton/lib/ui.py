@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
-import io
 import os
 import sys
-import csv
 
 import System.Windows
 from System.Collections.ObjectModel import ObservableCollection
@@ -19,6 +17,7 @@ from nosa_utils.base_window import NOSAWindow
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.bootstrap import load_module
+from nosa_utils.export_io import open_csv
 _logic = load_module('elemjoin_logic', os.path.join(os.path.dirname(__file__), 'logic.py'))
 
 
@@ -409,9 +408,7 @@ class ElementJoinWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Status', 'Category A', 'Element A', 'Category B', 'Element B', 'Note'])
                 for r in self._rows:
                     w.writerow([r.Status, r.Cat1, r.Name1, r.Cat2, r.Name2, r.Msg])

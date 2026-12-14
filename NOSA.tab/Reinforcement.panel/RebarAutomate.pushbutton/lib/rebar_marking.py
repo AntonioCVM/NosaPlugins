@@ -22,7 +22,7 @@ if _lib not in sys.path:
 from nosa_utils import compat, shared_params, standards
 from nosa_utils.compat import text_type
 
-_FT_TO_MM = 304.8
+from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
 
 
 # BUG FIX (2026-09-01) — every call site in this file called
