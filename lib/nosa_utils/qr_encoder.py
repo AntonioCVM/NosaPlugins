@@ -387,27 +387,27 @@ def _finder_like(history):
 
 
 _SHARE_HOSTS = (u'sharepoint.com', u'onedrive.live.com', u'1drv.ms', u'sharepoint.us')
-_KEEP_PARAMS = (u'id', u'file', u'source', u'action', u'e', u'cid')
+_KEEP_PARAMS = (u'id', u'file', u'source', u'action', u'e', u'cid', u'sourcedoc')
 
 
 def clean_share_url(url):
     """Drop tracking parameters from SharePoint/OneDrive links only: (url, shortened). Other URLs are untouched."""
     try:
         try:
-            from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+            from urllib.parse import urlparse, urlunparse
         except ImportError:
-            from urlparse import urlparse, parse_qs, urlunparse  # noqa: F821
-            from urllib import urlencode                         # noqa: F821
+            from urlparse import urlparse, urlunparse  # noqa: F821
         parsed = urlparse(url)
-        host = (parsed.netloc or u'').lower().split(u':')[0]
+        host = (parsed.hostname or u'').lower()
         if not parsed.scheme or not any(host == h or host.endswith(u'.' + h) for h in _SHARE_HOSTS):
             return url, False
-        qs = parse_qs(parsed.query, keep_blank_values=True)
-        if not qs:
+        if not parsed.query:
             return url, False
-        kept = dict((k, v) for k, v in qs.items() if k.lower() in _KEEP_PARAMS)
+        # keep the raw pieces: decoding and re-encoding corrupts accents on IronPython 2.7
+        kept = [piece for piece in parsed.query.split(u'&')
+                if piece.split(u'=', 1)[0].lower() in _KEEP_PARAMS]
         cleaned = urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params,
-                              urlencode(kept, doseq=True), u''))
+                              u'&'.join(kept), u''))
         if len(cleaned) < len(url):
             return cleaned, True
     except Exception:  # nosa-lint: disable=NOSA006 - a URL that cannot be parsed is encoded as typed

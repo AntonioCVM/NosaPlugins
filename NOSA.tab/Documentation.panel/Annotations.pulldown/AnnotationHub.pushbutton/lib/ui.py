@@ -168,6 +168,24 @@ class AnnotationHubWindow(NOSAWindow):
         self.GA_TxtGridCount.Text = u'{} H-grids + {} V-grids'.format(
             len(grids['h']), len(grids['v']))
 
+    def _ga_view_usable(self):
+        try:
+            v = self._ga_view
+            return v is not None and not v.IsTemplate and v.ViewType in (
+                DB.ViewType.FloorPlan, DB.ViewType.CeilingPlan, DB.ViewType.EngineeringPlan,
+                DB.ViewType.AreaPlan, DB.ViewType.Section, DB.ViewType.Elevation, DB.ViewType.Detail)
+        except Exception:
+            log_swallowed(_LOG, u'_ga_view_usable')
+            return False
+
+    def _ga_first_errors(self, results):
+        notes = []
+        for key in ('mod1', 'mod2', 'mod3', 'mod4'):
+            r = results.get(key)
+            if r and r.get('errors'):
+                notes.append(u'{}: {}'.format(key.upper().replace(u'MOD', u'M'), r['errors'][0]))
+        return notes
+
     def _ga_options(self, dry_run=False):
         try:
             tol = float(self.GA_TxtTolerance.Text.strip())
@@ -202,6 +220,10 @@ class AnnotationHubWindow(NOSAWindow):
             forms.alert(u'Enable at least one module.')
             return
 
+        if not self._ga_view_usable():
+            forms.alert(u'Open a plan, section or elevation view first: dimensions cannot be created on this view.')
+            return
+
         self._ga_show_status(u'Analysing model…', running=True)
         self.GA_BtnDryRun.IsEnabled = False
         self.GA_BtnRun.IsEnabled    = False
@@ -229,11 +251,18 @@ class AnnotationHubWindow(NOSAWindow):
             u'Preview: ~{} dimensions across {} H-grids + {} V-grids. '
             u'Press CREATE DIMENSIONS to apply.'.format(
                 total, results['grids_h'], results['grids_v']))
+        notes = self._ga_first_errors(results)
+        if notes:
+            self.GA_TxtResult.Text += u'\n' + u'\n'.join(notes)
 
     def GA_Run_Click(self, sender, args):
         opts = self._ga_options(dry_run=False)
         if not any([opts['mod1'], opts['mod2'], opts['mod3'], opts['mod4']]):
             forms.alert(u'Enable at least one module.')
+            return
+
+        if not self._ga_view_usable():
+            forms.alert(u'Open a plan, section or elevation view first: dimensions cannot be created on this view.')
             return
 
         mods = [u'M{}'.format(i) for i, k in enumerate(
@@ -274,8 +303,11 @@ class AnnotationHubWindow(NOSAWindow):
                 label, r['created'], r['skipped']))
 
         self.GA_TxtResult.Text = u'{} dimensions created, {} skipped.'.format(total_c, total_s)
+        notes = self._ga_first_errors(results)
+        if total_c == 0 and not notes:
+            notes = [u'Nothing found in this view: check the view template (hidden categories) and the crop region.']
         forms.alert(
-            u'{} dimensions created.\n{}'.format(total_c, u'\n'.join(lines)),
+            u'{} dimensions created.\n{}'.format(total_c, u'\n'.join(lines + notes)),
             title=u'GA Auto-Dimension — Result')
 
     # ──────────────────────────────────────────────────────────────────

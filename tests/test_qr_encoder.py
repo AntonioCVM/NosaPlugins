@@ -67,6 +67,18 @@ class CleanShareUrlTests(unittest.TestCase):
         self.assertIn(u'id=', cleaned)
         self.assertNotIn(u'xsdata', cleaned)
 
+    def test_accents_and_order_of_kept_parameters_survive(self):
+        from nosa_utils.qr_encoder import clean_share_url
+        url = u'https://acme.sharepoint.com/x/doc.aspx?id=%2Fsites%2FCaf%C3%A9&xsdata=TOKENTOKENTOKEN&e=abc'
+        cleaned, short = clean_share_url(url)
+        self.assertTrue(short)
+        self.assertEqual(cleaned, u'https://acme.sharepoint.com/x/doc.aspx?id=%2Fsites%2FCaf%C3%A9&e=abc')
+
+    def test_userinfo_does_not_hide_the_host(self):
+        from nosa_utils.qr_encoder import clean_share_url
+        self.assertTrue(clean_share_url(u'https://u:pw@a.sharepoint.com/x?id=1&xsdata=AAAAAAAAAAAA')[1])
+        self.assertEqual(clean_share_url(u'https://sharepoint.com@evil.com/x?a=1&b=2')[1], False)
+
     def test_other_sites_are_left_alone(self):
         from nosa_utils.qr_encoder import clean_share_url
         for url in (u'https://example.com/page?q=1&token=abc', u'https://maps.example.org/?lat=1&lon=2&z=9',
