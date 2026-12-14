@@ -115,3 +115,18 @@ class DirectPathUrlTests(unittest.TestCase):
                     u'https://a.sharepoint.com/Forms/AllItems.aspx?id=relative',
                     u'plain text'):
             self.assertEqual(direct_path_url(url), (url, False))
+
+    def test_lowercase_escapes_and_other_hosts(self):
+        from nosa_utils.qr_encoder import direct_path_url
+        url = u'https://c-my.sharepoint.com/personal/a/_layouts/15/onedrive.aspx?p=1&id=%2fpersonal%2fa%2fDocs%2fPlanos'
+        self.assertEqual(direct_path_url(url), (u'https://c-my.sharepoint.com/personal/a/Docs/Planos', True))
+
+    def test_file_link_drops_the_parent(self):
+        from nosa_utils.qr_encoder import direct_path_url
+        url = u'https://c.sharepoint.com/sites/x/Forms/AllItems.aspx?id=%2Fsites%2Fx%2FDocs%2Ff%2Epdf&parent=%2Fsites%2Fx%2FDocs'
+        self.assertEqual(direct_path_url(url), (u'https://c.sharepoint.com/sites/x/Docs/f.pdf', True))
+
+    def test_literal_space_in_id_is_refused(self):
+        from nosa_utils.qr_encoder import direct_path_url
+        url = u'https://c.sharepoint.com/Forms/AllItems.aspx?id=/Shared Documents/a b/longer/than/the/direct/path/is'
+        self.assertEqual(direct_path_url(url), (url, False))

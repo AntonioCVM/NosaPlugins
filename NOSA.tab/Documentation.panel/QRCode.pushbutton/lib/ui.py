@@ -169,7 +169,7 @@ class QRCodeWindow(NOSAWindow):
                     url, was_shortened = direct, True
                     direct_note = u'  \u2022  direct folder path (opens only for people with access)'
                 else:
-                    direct_note = u'  \u2022  not a SharePoint library link: direct path not applied'
+                    direct_note = u'  \u2022  no SharePoint library link found: direct path not applied'
             if self.ChkStripE.IsChecked:
                 without_id = qr_generator.strip_link_id(url)
                 if without_id != url:

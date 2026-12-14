@@ -422,7 +422,7 @@ _NEEDLESS_ESCAPES = ((u'%2F', u'/'), (u'%2E', u'.'), (u'%2D', u'-'), (u'%5F', u'
 
 
 def direct_path_url(url):
-    """SharePoint library-view link (...AllItems.aspx?id=<path>) as the plain folder path: (url, converted).
+    """SharePoint library-view link (...AllItems.aspx?id=<path>) as the plain folder or file path: (url, converted).
 
     The result carries no sharing token, so it opens only for people who already have access to the folder.
     """
@@ -448,7 +448,7 @@ def direct_path_url(url):
         # raw pieces only: decoding and re-encoding corrupts accents on IronPython 2.7
         for escaped, plain in _NEEDLESS_ESCAPES:
             raw = re.sub(re.escape(escaped), plain, raw, flags=re.IGNORECASE)
-        if not raw.startswith(u'/'):
+        if not raw.startswith(u'/') or u' ' in raw:
             return url, False
         direct = u'{}://{}{}'.format(parsed.scheme, parsed.netloc, raw)
         if len(direct) < len(url):
