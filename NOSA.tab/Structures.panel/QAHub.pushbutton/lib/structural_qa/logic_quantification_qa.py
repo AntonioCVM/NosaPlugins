@@ -109,17 +109,6 @@ from nosa_utils.quantity_engine import (volume_m3 as _volume_m3, area_m2 as _are
                                         is_steel as _is_steel, is_structural_wall)
 
 
-def _has_material(el):
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
-        if p and p.AsElementId() != DB.ElementId.InvalidElementId:
-            return True
-        mids = list(el.GetMaterialIds(False)) if hasattr(el, 'GetMaterialIds') else []
-        return bool(mids)
-    except Exception:
-        return False
-
-
 def _is_existing_phase(doc, el):
     """Return True if element was created in an Existing/Demolition phase."""
     try:
@@ -217,8 +206,8 @@ def collect_concrete_quantities_v2(doc, selected_cats=None, selected_levels=None
                 if cat_name == 'Walls' and not is_structural_wall(el):
                     continue  # architectural partitions are not quantified (same as the BOM)
                 mat_name = _get_element_material_name(doc, el)
-                if _is_steel(doc, el):
-                    continue  # reported in the steel table
+                if cat_name in (u'Structural Columns', u'Structural Framing') and _is_steel(doc, el):
+                    continue  # reported in the steel table (only these two categories are collected there)
 
                 rows.append({
                     'id':            get_id_value(el.Id),

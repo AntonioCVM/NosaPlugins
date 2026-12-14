@@ -14,7 +14,6 @@ from nosa_utils import unit_conversion as _uc10
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'structuralschedulepro'
 # ── unit conversions ───────────────────────────────────────────────────────────
-FT3_M3  = 0.0283168
 FT2_M2  = 0.0929030
 FT_M    = _uc10.FT_TO_M
 FT2MM   = _uc10.FT_TO_MM

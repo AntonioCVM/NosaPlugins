@@ -44,7 +44,9 @@ def _material(doc, el):
     try:
         p = el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
         if p and p.HasValue and p.AsElementId() != DB.ElementId.InvalidElementId:
-            return doc.GetElement(p.AsElementId())
+            mat = doc.GetElement(p.AsElementId())
+            if mat is not None:
+                return mat
     except Exception:
         log_swallowed(_LOG, u'_material')
     try:
@@ -58,11 +60,13 @@ def _material(doc, el):
 
 def is_steel(doc, el):
     """Steel by structural material type, material class or material name: one rule for QA and the BOM."""
+    declared_concrete = False
     try:
         if isinstance(el, DB.FamilyInstance):
             from Autodesk.Revit.DB.Structure import StructuralMaterialType
             if el.StructuralMaterialType == StructuralMaterialType.Steel:
                 return True
+            declared_concrete = el.StructuralMaterialType == StructuralMaterialType.Concrete
     except Exception:
         log_swallowed(_LOG, u'is_steel')
     mat = _material(doc, el)
@@ -72,7 +76,7 @@ def is_steel(doc, el):
         if any(k in (getattr(mat, 'MaterialClass', None) or u'').lower() for k in _STEEL_CLASSES):
             return True
         from nosa_utils.revit_helpers import element_name
-        return steel_name_hint(element_name(mat))
+        return (not declared_concrete) and steel_name_hint(element_name(mat))
     except Exception:
         log_swallowed(_LOG, u'is_steel#2')
         return False
