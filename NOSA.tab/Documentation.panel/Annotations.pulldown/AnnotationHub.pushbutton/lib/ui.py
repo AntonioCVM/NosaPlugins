@@ -60,15 +60,27 @@ class AnnotationHubWindow(NOSAWindow):
         ('ga_mod3', 'GA_ChkMod3'), ('ga_mod4', 'GA_ChkMod4'),
     )
 
+    @staticmethod
+    def _finite_number_text(text):
+        try:
+            value = float(unicode(text).strip())
+        except (ValueError, TypeError):
+            return None
+        if value != value or value in (float('inf'), float('-inf')):
+            return None
+        return unicode(text).strip()
+
     def _restore_settings(self, cfg):
         try:
             for key, ctrl in self._CHECK_KEYS:
                 if key in cfg:
                     getattr(self, ctrl).IsChecked = bool(cfg[key])
-            if cfg.get('dw_offset'):
-                self.DW_TxtOffset.Text = unicode(cfg['dw_offset'])
-            if cfg.get('ga_tolerance'):
-                self.GA_TxtTolerance.Text = unicode(cfg['ga_tolerance'])
+            offset = self._finite_number_text(cfg.get('dw_offset', u''))
+            if offset:
+                self.DW_TxtOffset.Text = offset
+            tolerance = self._finite_number_text(cfg.get('ga_tolerance', u''))
+            if tolerance:
+                self.GA_TxtTolerance.Text = tolerance
             wanted = cfg.get('dw_dim_type')
             if wanted:
                 for i, t in enumerate(self.DW_ComboDimTypes.ItemsSource or []):
@@ -83,8 +95,10 @@ class AnnotationHubWindow(NOSAWindow):
             cfg = self.LoadConfig()
             for key, ctrl in self._CHECK_KEYS:
                 cfg[key] = bool(getattr(self, ctrl).IsChecked)
-            cfg['dw_offset'] = unicode(self.DW_TxtOffset.Text).strip()
-            cfg['ga_tolerance'] = unicode(self.GA_TxtTolerance.Text).strip()
+            for key, ctrl in (('dw_offset', self.DW_TxtOffset), ('ga_tolerance', self.GA_TxtTolerance)):
+                text = self._finite_number_text(ctrl.Text)
+                if text:
+                    cfg[key] = text
             item = self.DW_ComboDimTypes.SelectedItem
             if item is not None:
                 cfg['dw_dim_type'] = element_name(item) or u''
