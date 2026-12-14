@@ -206,6 +206,7 @@ class AnnotationHubWindow(NOSAWindow):
         self.GA_StatusPanel.Visibility = vis
         self.GA_ProgBar.Visibility     = Vis.Visible if running else Vis.Collapsed
         self.GA_TxtStatus.Text         = text or u''
+        self.SetLoading(bool(running), text)
 
     def _ga_show_count(self, tb, count):
         if count and count > 0:

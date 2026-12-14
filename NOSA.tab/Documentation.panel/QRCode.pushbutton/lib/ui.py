@@ -145,7 +145,6 @@ class QRCodeWindow(NOSAWindow):
             return
 
         self._set_status(u'Generating\u2026')
-        self._paint_now()
         self.BtnGenerate.IsEnabled = False
         self.BtnSave.IsEnabled = False
         self.BtnPlaceTB.IsEnabled = False
@@ -155,6 +154,7 @@ class QRCodeWindow(NOSAWindow):
         self.RectChecker.Visibility    = System.Windows.Visibility.Collapsed
         self.TxtPlaceholder.Visibility = System.Windows.Visibility.Visible
 
+        self.SetLoading(True, u'Generating the QR code\u2026')
         try:
             # Clean the URL locally (strip SharePoint tracking params)
             url, was_shortened = _clean_url(url)
@@ -192,6 +192,7 @@ class QRCodeWindow(NOSAWindow):
             self._set_status(u'The QR code could not be generated: {} '
                              u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
+            self.SetLoading(False)
             self.BtnGenerate.IsEnabled = True
 
     def PlaceTitleblocks_Click(self, sender, args):
@@ -201,7 +202,7 @@ class QRCodeWindow(NOSAWindow):
 
         self.BtnPlaceTB.IsEnabled = False
         self._set_tb_status(u'Updating titleblock families\u2026', ok=False)
-        self._paint_now()
+        self.SetLoading(True, u'Updating titleblock families\u2026')
 
         try:
             tb_logic = _load_tb_logic()
@@ -232,6 +233,7 @@ class QRCodeWindow(NOSAWindow):
             self._set_tb_status(u'The titleblocks could not be updated: {} '
                                 u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
+            self.SetLoading(False)
             self.BtnPlaceTB.IsEnabled = True
 
     # ------------------------------------------------------------------
