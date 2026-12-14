@@ -271,7 +271,8 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                 lambda: window._run_beam_reinforcement(elements, values))
             summary = dict(batch_result.summary)
             summary['errors'] = list(batch_result.errors)
-            summary['joints'] = window._resolve_joints(elements, summary['errors'])
+            summary['joints'] = (None if window._cancel_requested
+                                 else window._resolve_joints(elements, summary['errors']))
         except Exception as e:
             forms.alert(u'Beam reinforcement generation failed:\n{}'.format(e))
             return
@@ -395,6 +396,7 @@ class _ReinforcementEventHandler(IExternalEventHandler):
         uidoc = uiapp.ActiveUIDocument
         mode = ctx['mode']
         values = ctx['values']
+        window._run_active = True
         try:
             if not window._same_document(uiapp):
                 return
@@ -419,7 +421,12 @@ class _ReinforcementEventHandler(IExternalEventHandler):
             else:
                 self._generate_footings_floors(window, elements, values)
         finally:
-            window.Show()
+            window._run_active = False
+            window._progress_end()
+            try:
+                window.Show()
+            except Exception:       # the window was closed meanwhile
+                log_swallowed(_LOG, u'Execute: window.Show after the run')
 
     def GetName(self):
         return u'NOSA RebarAutomate — Reinforcement Generation'
@@ -538,6 +545,10 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self.CboCrosstieLayout.SelectedIndex = 0
         self.CboCrosstieLayout.SelectionChanged += self.ColumnPreview_Changed
         self.MainTabControl.SelectionChanged += self.MainTabControl_SelectionChanged
+        self.Closing += self._window_closing
+        self._cancel_requested = False
+        self._cancel_reported = False
+        self._run_active = False
         self.CmbStandard.SelectionChanged += self.CmbStandard_SelectionChanged
 
         self._update_preview()
@@ -567,6 +578,11 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             return
         self._update_column_preview()
 
+    def _window_closing(self, sender, args):
+        if getattr(self, '_run_active', False):         # closing mid-run would leave the batch half done
+            args.Cancel = True
+            self._cancel_requested = True
+
     def MainTabControl_SelectionChanged(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
@@ -588,10 +604,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         # the ComboBox for a combo change) — the correct check here.
         if args.Source is not self.MainTabControl:
             return
-        self._update_column_preview()
-        self._update_beam_preview()
-        self._update_wall_preview()
-        self._update_stair_preview()
+        self._refresh_active_previews()
 
     # ── normativa (rebar standard) — PHASE F2 ───────────────────────────
 
@@ -694,8 +707,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self.ra_standard = self._load_standard(code)
         self.ra_project['standard_code'] = code
         rebar_project.save(self.doc, self.ra_project)
-        self._update_preview()
-        self._update_column_preview()
+        self._refresh_active_previews()
 
     # ── project marking header — PHASE F3 ───────────────────────────────
 
@@ -1112,16 +1124,12 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
     def _all_previews_changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_preview()
-        self._update_column_preview()
-        self._update_beam_preview()
-        self._update_wall_preview()
-        self._update_stair_preview()
+        self._queue_previews()
 
     def Preview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_preview()
+        self._queue_previews()
 
     def _standard_default_cover_mm(self, element_kind):
         """
@@ -2789,7 +2797,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
                 self._process_floor(host, values, wrapper, bar_types, errors, created_rebars)
             except Exception as e:
                 errors.append(u'Floor {}: {}'.format(get_id_value(host.Id), e))
-        if values.get('punching') and floors:
+        if values.get('punching') and floors and not self._cancel_requested:
             self._place_punching_studs(floors, values, errors)
 
         created = len(created_rebars)

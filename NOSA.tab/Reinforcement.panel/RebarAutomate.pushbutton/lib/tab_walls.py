@@ -104,7 +104,7 @@ class WallsMixin(object):
     def WallPreview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_wall_preview()
+        self._queue_previews()
 
     def RunWallReinforcement_Click(self, sender, args):
         if not getattr(self, '_is_loaded', False):

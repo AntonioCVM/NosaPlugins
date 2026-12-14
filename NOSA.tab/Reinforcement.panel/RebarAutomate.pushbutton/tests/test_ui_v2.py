@@ -76,8 +76,32 @@ def test_xaml_rules():
     assert XAML.count(u'Name="BtnGenerate"') == 1
 
 
+def test_each_element_tab_redraws_only_its_own_preview():
+    assert sh.previews_for_tab('TabColumns') == ('_update_column_preview',)
+    assert sh.previews_for_tab('TabBeams') == ('_update_beam_preview',)
+    assert sh.previews_for_tab('TabSlabs') == sh.previews_for_tab('TabBases')
+
+
+def test_tabs_without_a_preview_redraw_nothing():
+    for tab in ('TabProject', 'TabDrawings', 'TabSchedules', 'TabCheck', u''):
+        assert sh.previews_for_tab(tab) == (), tab
+
+
+def test_every_redraw_named_exists_on_the_window():
+    libdir = os.path.join(os.path.dirname(__file__), '..', 'lib')
+    src = u''
+    for name in os.listdir(libdir):
+        if name in ('ui.py',) or (name.startswith('tab_') and name.endswith('.py')):
+            with io.open(os.path.join(libdir, name), encoding='utf-8') as f:
+                src += f.read()
+    for names in sh.PREVIEWS.values():
+        for n in names:
+            assert re.search(r'def %s\(self' % n, src), n
+
+
 if __name__ == '__main__':
     for _name, _fn in sorted(globals().items()):
         if _name.startswith('test_'):
             _fn()
     print('test_ui_v2: OK')
+
