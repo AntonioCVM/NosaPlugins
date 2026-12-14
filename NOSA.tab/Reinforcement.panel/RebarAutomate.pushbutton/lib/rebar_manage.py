@@ -367,8 +367,11 @@ def copy_bars(doc, source, targets):
     ids = List[DB.ElementId]([r.Id for r in bars])
     options = DB.CopyPasteOptions()
     for target in targets:
+        sub = DB.SubTransaction(doc)
+        sub.Start()
         try:
             new = DB.ElementTransformUtils.CopyElements(doc, ids, doc, _transform(source, target), options)
+            copied = 0
             for eid in new:
                 bar = doc.GetElement(eid)
                 if not isinstance(bar, Rebar):
@@ -378,9 +381,13 @@ def copy_bars(doc, source, targets):
                 p = bar.LookupParameter(u'NOSA_Rebar_Finalized')
                 if p is not None and not p.IsReadOnly:
                     p.Set(0)
+                copied += 1
+            sub.Commit()
             report['members'] += 1
-            report['bars'] += new.Count
+            report['bars'] += copied
             report['targets'].append(target)
         except Exception as e:
+            if sub.HasStarted():
+                sub.RollBack()                  # a member half copied leaves no stray bars
             report['errors'].append(u'{}: {}'.format(target.Id, e))
     return report
