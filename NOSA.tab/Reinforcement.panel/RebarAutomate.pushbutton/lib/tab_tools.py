@@ -537,6 +537,33 @@ class ToolsMixin(object):
         self._manage_status(u'{} shifted, {} left for review, {} failed.{}{}'.format(
             counts['R1'], counts['R3'], counts['failed'], u' ' + failures[-1] if failures else u'', note))
 
+    def SelectUntagged_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._select_untagged)
+
+    def _select_untagged(self):
+        view = self.doc.ActiveView
+        bars = rebar_manage.untagged_bars(self.doc, view)
+        if not bars:
+            self._manage_status(u'Every NOSA bar shown in "{}" has a tag.'.format(view.Name))
+            return
+        self._select_bars(bars, u'"{}" without a tag'.format(view.Name))
+
+    def SelectByParameter_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._select_by_parameter)
+
+    def _select_by_parameter(self):
+        parsed = rebar_manage.parse_parameter_filter(self.TxtParamFilter.Text)
+        if parsed is None:
+            self._manage_status(u'Type a filter such as Partition = S1* or NOSA_Rebar_Layer != stirrup.')
+            return
+        name, negate, value = parsed
+        whole = bool(self.ChkParamWholeModel.IsChecked)
+        bars = rebar_manage.bars_with_parameter(
+            rebar_manage.model_rebars(self.doc, None if whole else self.doc.ActiveView), name, negate, value)
+        self._select_bars(bars, u'{} {} {}'.format(name, u'!=' if negate else u'=', value))
+
     def MakeCages_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._make_cages)

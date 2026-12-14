@@ -2001,6 +2001,18 @@
                 </Border>
                 <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
                     <StackPanel>
+                        <TextBlock Text="Select bars by what they lack or carry" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Untagged: the NOSA bars shown in the active view that no tag or multi-rebar annotation points at. By parameter: Name = value or Name != value, with * at the end for a prefix." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnSelectUntagged" Content="Select bars without a tag (active view)"
+                                Click="SelectUntagged_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        <TextBox Name="TxtParamFilter" Text="" Margin="0,8,0,0"/>
+                        <CheckBox Name="ChkParamWholeModel" Content="Whole model, not only the active view" Margin="0,6,0,0"/>
+                        <Button Name="BtnSelectByParameter" Content="Select bars by parameter"
+                                Click="SelectByParameter_Click" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
                         <TextBlock Text="Cages as assemblies" Style="{StaticResource RA_SectionTitle}"/>
                         <TextBlock Text="Group the NOSA bars of each selected element into one Revit assembly (a cage), so it can be scheduled, dimensioned and issued as a unit from Revit's assembly views. Bars already in an assembly are left alone." Style="{StaticResource RA_Hint}"/>
                         <Button Name="BtnMakeCages" Content="Make a cage of each selected element"
