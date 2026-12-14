@@ -101,6 +101,61 @@ def snapshot_changes(before, after):
     return out
 
 
+def steel_kg(size_mm, length_mm, number):
+    """Nominal mass of bars: d squared over 162.2 kg per metre (BS 8666 / EN 10080 densities)."""
+    return float(size_mm) ** 2 / 162.2 * float(length_mm) / 1000.0 * float(number)
+
+
+def size_table(snapshot):
+    """{size mm: [bars, metres, kg]} of one issue's {mark: [number, size, length mm]}."""
+    out = {}
+    for number, size, length in snapshot.values():
+        row = out.setdefault(int(size), [0, 0.0, 0.0])
+        row[0] += int(number)
+        row[1] += number * length / 1000.0
+        row[2] += steel_kg(size, length, number)
+    return out
+
+
+def revisions_of(issues):
+    """The revision letters of a drawing's issue log, oldest first."""
+    return [i.get('revision', u'') for i in issues or [] if i.get('revision')]
+
+
+def compare_revisions(issues, rev_a, rev_b):
+    """Two issues of a drawing side by side: what changed by mark, the bars, metres and kg of each size in both."""
+    by_rev = dict((i.get('revision'), i) for i in issues or [])
+    a, b = by_rev.get(rev_a), by_rev.get(rev_b)
+    if a is None or b is None:
+        return None
+    sa, sb = size_table(a.get('bars') or {}), size_table(b.get('bars') or {})
+    sizes = [(s, sa.get(s, [0, 0.0, 0.0]), sb.get(s, [0, 0.0, 0.0])) for s in sorted(set(sa) | set(sb))]
+    total = lambda table: [sum(r[k] for r in table.values()) for k in range(3)]
+    return {'a': rev_a, 'b': rev_b, 'dates': (a.get('date', u''), b.get('date', u'')),
+            'changes': snapshot_changes(a.get('bars') or {}, b.get('bars') or {}),
+            'sizes': sizes, 'total_a': total(sa), 'total_b': total(sb)}
+
+
+def comparison_markdown(drawing, cmp):
+    """The comparison as markdown: the changed marks, then the sizes with the difference of each column."""
+    lines = [u'### {} - revision {} to {}'.format(drawing, cmp['a'], cmp['b']), u'']
+    lines.append(u'Issued {} and {}.'.format(*cmp['dates']))
+    lines.append(u'')
+    if cmp['changes']:
+        lines.extend(u'- ' + c for c in cmp['changes'])
+    else:
+        lines.append(u'No mark changed.')
+    lines.extend([u'', u'| Size | Bars {a} | Bars {b} | Diff | Metres {a} | Metres {b} | Diff | kg {a} | kg {b} | Diff |'
+                  .format(a=cmp['a'], b=cmp['b']), u'|---|---|---|---|---|---|---|---|---|---|'])
+    rows = [(u'H{}'.format(s), ra, rb) for s, ra, rb in cmp['sizes']] + \
+           [(u'Total', cmp['total_a'], cmp['total_b'])]
+    for name, ra, rb in rows:
+        lines.append(u'| {} | {} | {} | {:+d} | {:.1f} | {:.1f} | {:+.1f} | {:.1f} | {:.1f} | {:+.1f} |'.format(
+            name, ra[0], rb[0], int(rb[0] - ra[0]), ra[1], rb[1], rb[1] - ra[1], ra[2], rb[2], rb[2] - ra[2]))
+    lines.extend([u'', u'Nominal mass, d squared / 162.2 kg per metre; the issued schedules carry Revit\'s own weights.'])
+    return u'\n'.join(lines)
+
+
 def history_text(issues):
     """The issue log of one drawing, newest first, for the window."""
     lines = []
