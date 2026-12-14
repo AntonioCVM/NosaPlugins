@@ -9,7 +9,7 @@ _LOG = u'materialmanager'
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
-from nosa_utils.revit_helpers import get_id_value, get_element_type_name
+from nosa_utils.revit_helpers import get_id_value, get_element_type_name, element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 
@@ -641,7 +641,6 @@ def replace_material(doc, from_id, to_id, category_label=None, level_name=None):
                         continue
                     seen_types.add(get_id_value(el_type.Id))
                     if _replace_in_type(doc, el_type, from_id, to_id):
-                        from nosa_utils.revit_helpers import element_name
                         report['types'].append(u'{}: {}'.format(_cat_name(el), element_name(el_type)))
                 except Exception as e:
                     if len(report['errors']) < 5:

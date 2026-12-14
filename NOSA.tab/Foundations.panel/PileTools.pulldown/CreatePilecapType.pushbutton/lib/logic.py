@@ -4,6 +4,7 @@ from Autodesk.Revit import DB
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils.pilecap_utils import point_in_polygon, distance_to_polygon_edge
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'createpilecaptype'
 
@@ -261,7 +262,6 @@ def _floor_thickness_mm(doc, floor_type_id):
 
 def create_pilecap_family(doc, config, center_pt, grid):
     """Place a pile cap family type for a regular grid. Returns (created, errors)."""
-    from nosa_utils.revit_helpers import element_name
     family_name, template_type, rotate = grid
     values = grid_type_values(config['n_h'], config['n_v'], config['spacing_mm'], config['clearance_mm'], rotate)
     thickness = _floor_thickness_mm(doc, config['cap_type_id'])
