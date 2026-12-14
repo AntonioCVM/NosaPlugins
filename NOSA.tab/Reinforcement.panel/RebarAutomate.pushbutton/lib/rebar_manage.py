@@ -274,6 +274,115 @@ def reinforced_hosts(doc):
     return hosts
 
 
+def parse_required(text):
+    """
+    The required steel of a calculation, one row per member and layer: 'member;layer;as_mm2' (',' also separates;
+    with ';' the decimal comma is read). member: an element id or its Mark. layer: top, bottom or any.
+    Returns ([(member, layer, as_mm2)], [problem text]); a first row that is a header is skipped.
+    """
+    rows, problems = [], []
+    for n, line in enumerate((text or u'').splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        semicolon = u';' in line
+        cells = [c.strip() for c in line.split(u';' if semicolon else u',')]
+        if len(cells) < 3:
+            problems.append(u'Line {}: expected member, layer and required As (mm2).'.format(n))
+            continue
+        try:
+            value = float(cells[2].replace(u',', u'.') if semicolon else cells[2])
+        except ValueError:
+            if not rows and n == 1:
+                continue                                   # the header
+            problems.append(u'Line {}: "{}" is not a number.'.format(n, cells[2]))
+            continue
+        layer = cells[1].lower() or u'any'
+        if layer not in (u'top', u'bottom', u'any'):
+            problems.append(u'Line {}: layer "{}" is not top, bottom or any.'.format(n, cells[1]))
+            continue
+        if not cells[0] or value < 0:
+            problems.append(u'Line {}: a member and a positive As are needed.'.format(n))
+            continue
+        rows.append((cells[0], layer, value))
+    return rows, problems
+
+
+def bar_area_mm2(size_mm, number):
+    import math
+    return math.pi * float(size_mm) ** 2 / 4.0 * float(number)
+
+
+def check_required(required, provided):
+    """
+    required: [(member, layer, as mm2)]; provided: {member: {layer: as mm2 or None}} (None: the member was not found).
+    Returns [{'member','layer','required','provided','status'}]: OK, SHORT (under the requirement), NO BARS, NOT FOUND.
+    """
+    out = []
+    for member, layer, need in required:
+        have = provided.get(member)
+        if have is None:
+            out.append({'member': member, 'layer': layer, 'required': need, 'provided': 0.0, 'status': u'NOT FOUND'})
+            continue
+        got = sum(have.values()) if layer == u'any' else have.get(layer, 0.0)
+        status = u'NO BARS' if got <= 0.0 else (u'OK' if got + 1e-6 >= need else u'SHORT')
+        out.append({'member': member, 'layer': layer, 'required': need, 'provided': got, 'status': status})
+    return out
+
+
+def required_markdown(results):
+    """The comparison as markdown: the members short of steel first."""
+    order = {u'SHORT': 0, u'NO BARS': 1, u'NOT FOUND': 2, u'OK': 3}
+    ordered = sorted(results, key=lambda r: (order.get(r['status'], 9), r['member'], r['layer']))
+    bad = len([r for r in results if r['status'] != u'OK'])
+    lines = [u'### Provided steel against the calculation', u'',
+             u'{} of {} requirement(s) are not met.'.format(bad, len(results)), u'',
+             u'| Member | Layer | Required mm2 | Provided mm2 | Provided / required | Status |', u'|---|---|---|---|---|---|']
+    for r in ordered:
+        ratio = u'{:.0%}'.format(r['provided'] / r['required']) if r['required'] > 0 else u'-'
+        lines.append(u'| {} | {} | {:.0f} | {:.0f} | {} | {} |'.format(
+            r['member'], r['layer'], r['required'], r['provided'], ratio, r['status']))
+    lines.extend([u'', u'Provided steel is the nominal area of the NOSA bars of each member and layer.'])
+    return u'\n'.join(lines)
+
+
+def provided_steel(doc, members):
+    """
+    {member: {layer: as mm2} or None} for the member names (element ids or Marks) in the model: the area of the NOSA
+    bars of each host by their layer (top, bottom, or other). None for a member that is not a reinforced host.
+    """
+    from Autodesk.Revit import DB
+    from nosa_utils.revit_helpers import get_id_value
+    hosts = reinforced_hosts(doc)
+    by_mark = {}
+    for hid, host in hosts.items():
+        p = host.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
+        mark = (p.AsString() or u'').strip() if p is not None else u''
+        if mark:
+            by_mark.setdefault(mark, hid)
+    from Autodesk.Revit.DB.Structure import RebarHostData
+    out = {}
+    for member in members:
+        hid = int(member) if member.isdigit() and int(member) in hosts else by_mark.get(member)
+        if hid is None:
+            out[member] = None
+            continue
+        layers = {}
+        data = RebarHostData.GetRebarHostData(hosts[hid])
+        for r in (data.GetRebarsInHost() if data is not None else []):
+            layer = _text(r, u'NOSA_Rebar_Layer').lower()
+            if not layer:
+                continue
+            key = u'top' if layer.startswith(u'top') else (u'bottom' if layer.startswith(u'bottom') else layer)
+            try:
+                n = int(r.Quantity)
+            except Exception:  # nosa-lint: disable=NOSA006 - a bar without a quantity counts once
+                n = 1
+            layers[key] = layers.get(key, 0.0) + bar_area_mm2(_diameter_mm(doc, r), n)
+        out[member] = layers
+    return out
+
+
 def history_text(issues):
     """The issue log of one drawing, newest first, for the window."""
     lines = []

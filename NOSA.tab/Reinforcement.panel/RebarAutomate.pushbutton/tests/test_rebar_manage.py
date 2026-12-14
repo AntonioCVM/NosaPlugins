@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 11: layer groups, issue log and identical members (no Revit)."""
 from __future__ import absolute_import, division, print_function, unicode_literals
+import math
 import os
 import sys
 
@@ -99,12 +100,28 @@ def test_compare_prints_finds_changed_new_and_same():
     assert sorted(rm.regenerated_hosts({1: {10, 11}, 2: {20}}, {1: {10, 11}, 2: {21}, 3: {30}})) == [2, 3]
 
 
+def test_required_steel_parse_check_and_report():
+    rows, problems = rm.parse_required('member,layer,as\n10,bottom,1000\nB1,top,800\nX,side,5\nC2,any,abc')
+    assert rows == [('10', 'bottom', 1000.0), ('B1', 'top', 800.0)], rows
+    assert len(problems) == 2 and 'side' in problems[0] and 'abc' in problems[1], problems
+    assert rm.parse_required('a;top;1,5')[0] == [('a', 'top', 1.5)]
+    assert abs(rm.bar_area_mm2(16, 5) - 5 * math.pi * 64) < 1e-9
+    assert rm.parse_required('member;layer;as\n7;bottom;1200,5')[0] == [('7', 'bottom', 1200.5)]
+    provided = {'10': {'bottom': 1005.0, 'top': 0.0}, 'B1': {}, 'Z': None}
+    res = rm.check_required([('10', 'bottom', 1000.0), ('10', 'any', 2000.0), ('B1', 'top', 800.0), ('Y', 'top', 5.0),
+                             ('Z', 'top', 5.0)], provided)
+    assert [r['status'] for r in res] == ['OK', 'SHORT', 'NO BARS', 'NOT FOUND', 'NOT FOUND'], res
+    text = rm.required_markdown(res)
+    assert '4 of 5 requirement(s) are not met' in text and text.index('SHORT') < text.index('NOT FOUND') < text.index('| OK |')
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
     test_revisions_and_changes()
     test_same_member()
     test_partition_matching()
+    test_required_steel_parse_check_and_report()
     test_compare_prints_finds_changed_new_and_same()
     test_clash_summary_counts_and_orders_shifts_first()
     test_compare_revisions_sizes_totals_and_changes()
