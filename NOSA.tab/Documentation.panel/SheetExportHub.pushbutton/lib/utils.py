@@ -78,14 +78,14 @@ class Utils:
                     if param.StorageType == DB.StorageType.String:
                         value = param.AsString()
                     elif param.StorageType == DB.StorageType.Integer:
-                        value = str(param.AsInteger())
+                        value = u'{}'.format(param.AsInteger())
                     elif param.StorageType == DB.StorageType.Double:
-                        value = str(param.AsDouble())
+                        value = param.AsValueString() or u'{}'.format(param.AsDouble())
                     else:
                         value = param.AsValueString()
-                    
+
                     if value:
-                        params[name] = str(value).strip()
+                        params[name] = u'{}'.format(value).strip()
                 else:
                     params[name] = ""
             except Exception:
