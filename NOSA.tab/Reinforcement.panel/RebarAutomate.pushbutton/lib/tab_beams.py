@@ -1424,7 +1424,9 @@ class BeamsMixin(object):
                                   u'as one (IStructE SMDSC 6.3).'.format(
                                       u', '.join(str(get_id_value(h.Id)) for h in line)))
             lines = [[b] for b in beams]
-        for line in lines:
+        for n, line in enumerate(lines):
+            if not self._step(n, len(lines), u'Beam line', errors):
+                break
             switched = self._full_depth(line, errors)
             try:
                 self._process_line_or_spans(line, values, wrapper, bar_types, errors, created_rebars)

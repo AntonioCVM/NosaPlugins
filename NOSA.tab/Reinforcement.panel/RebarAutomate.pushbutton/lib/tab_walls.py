@@ -461,7 +461,9 @@ class WallsMixin(object):
         wrapper = re_engine.RebarWrapper(self.doc)
         created_rebars = []
         values = dict(values, _wall_joints=self._wall_joints(walls))
-        for host in walls:
+        for n, host in enumerate(walls):
+            if not self._step(n, len(walls), u'Wall', errors):
+                break
             try:
                 import coupler_rebar
                 coupler_rebar.couplers_or_laps(
