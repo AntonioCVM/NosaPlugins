@@ -123,8 +123,7 @@ class AddPileToPilecapWindow(NOSAWindow):
         self.TxtEmbedment.Text  = str(last['embedment_mm'])
         self.TxtClearance.Text  = str(last['clearance_mm'])
 
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._load_pile_types(last.get('pile_type'))
         self.LogLine(u'Configure piles, select a foundation slab, then create.')

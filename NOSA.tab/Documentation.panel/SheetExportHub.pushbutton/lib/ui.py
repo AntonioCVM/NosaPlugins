@@ -124,7 +124,7 @@ class SheetExportHubWindow(NOSAWindow):
         # NOSAWindow.ApplyTheme() applies colors but doesn't touch this
         # checkbox itself (each subclass is expected to sync it, same as
         # Drawing Index does).
-        self.ChkDarkMode.IsChecked = self.dark_mode
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self.naming_builder = NamingBuilder()
         self.output_folder = ""

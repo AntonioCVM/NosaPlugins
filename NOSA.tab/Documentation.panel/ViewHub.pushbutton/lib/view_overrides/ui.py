@@ -70,8 +70,7 @@ class ViewOverridesWindow(NOSAWindow):
         self.uidoc = revit.uidoc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._vf_init()
         self._cp_init(cfg)

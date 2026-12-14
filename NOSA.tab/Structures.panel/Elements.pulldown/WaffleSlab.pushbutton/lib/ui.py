@@ -38,8 +38,7 @@ class WaffleSlabWindow(NOSAWindow):
             cfg.get('radio_macizado_factor', _logic.DEFAULT_CONFIG['radio_macizado_factor']))
 
         saved = self.LoadConfig()
-        self.ApplyTheme(saved.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = saved.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self.LogLine(u'Waffle Slab ready — enter parameters and click Create.')
 

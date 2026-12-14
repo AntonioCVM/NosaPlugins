@@ -19,9 +19,3 @@ _ui = load_module('nosa_dashboard_ui',
 
 launch_nosa_window(_ui.NOSADashboardWindow)
 
-# -- usage tracking --
-try:
-    import nosa_utils.usage as _ut
-    _ut.record('nosa')
-except Exception:  # nosa-lint: disable=NOSA006 - usage stats must never break the tool
-    pass

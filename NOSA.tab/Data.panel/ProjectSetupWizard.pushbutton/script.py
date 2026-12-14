@@ -45,9 +45,3 @@ ui_module = _lm('projsetup_ui', os.path.join(lib_path, 'ui.py'))
 
 launch_nosa_window(ui_module.ProjectSetupWindow, revit.doc)
 
-# -- usage tracking --
-try:
-    import nosa_utils.usage as _ut
-    _ut.record('projectsetupwizard')
-except Exception:  # nosa-lint: disable=NOSA006 - usage stats must never break the tool
-    pass

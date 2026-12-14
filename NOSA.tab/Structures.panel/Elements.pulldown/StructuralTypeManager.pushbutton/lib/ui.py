@@ -169,7 +169,7 @@ class StructuralTypeManagerWindow(NOSAWindow):
         except Exception:
             log_swallowed(_LOG, u'StructuralTypeManagerWindow.__init__')
         cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get(u'dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self._reload_presets_combo()
         self.ComboCategory.SelectionChanged += self.Category_Changed
         self.Loaded += self._on_first_shown

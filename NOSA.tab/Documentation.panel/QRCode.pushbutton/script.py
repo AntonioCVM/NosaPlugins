@@ -30,9 +30,3 @@ _ui = load_module('qrcode_ui', os.path.join(_lib, 'ui.py'))
 _doc   = getattr(revit, 'doc',   None)
 _uidoc = getattr(revit, 'uidoc', None)
 launch_nosa_window(_ui.QRCodeWindow, _doc, _uidoc)
-
-try:
-    import nosa_utils.usage as _ut
-    _ut.record('qrcode')
-except Exception:  # nosa-lint: disable=NOSA006 - usage stats must never break the tool
-    pass

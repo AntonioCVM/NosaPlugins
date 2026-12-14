@@ -38,9 +38,7 @@ class SharedParamManagerWindow(NOSAWindow):
         self._rows = ObservableCollection[SPM_Row]()
         self.GridResults.ItemsSource = self._rows
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._refresh_file_label()
         self._run_audit()

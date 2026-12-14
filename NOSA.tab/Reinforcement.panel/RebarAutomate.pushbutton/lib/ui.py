@@ -546,8 +546,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self._refresh_content_status()
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self.ChkAdvanced.IsChecked = cfg.get('advanced', True)
         self._show_advanced(cfg.get('advanced', True))
 

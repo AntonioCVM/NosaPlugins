@@ -93,7 +93,7 @@ class NOSADashboardWindow(NOSAWindow):
 
         self._populate()
         cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
     # ------------------------------------------------------------------
     # Data gathering

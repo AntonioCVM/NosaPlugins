@@ -362,8 +362,8 @@ class SheetHubWindow(NOSAWindow):
         try:
             _hub_logics()
             cfg = self.LoadConfig()
-            self.ApplyTheme(cfg.get('dark_mode', False))
-            self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+            self.ApplyTheme(self.dark_mode)
+            self.ChkDarkMode.IsChecked = bool(self.dark_mode)
             self.ChkAllowRenumber.IsChecked = cfg.get('allow_renumber', False)
             self._sn_populate_combos(cfg)
             self._sn_update_preview()

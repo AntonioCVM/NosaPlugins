@@ -202,8 +202,7 @@ class IssueWorkflowHubWindow(NOSAWindow):
         self.proceed_to_export = False
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # PC state
         self._pc_rows = ObservableCollection[PCResultRow]()
