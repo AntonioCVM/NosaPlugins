@@ -41,11 +41,6 @@ DEFAULT_DENSITIES = {
     u'Structural Walls':       2500.0,
 }
 
-_STEEL_NAME_KEYS = ['steel', 'acero', 's355', 's275', 's235', 's460',
-                    's275jr', 's355jr', 'structural steel', 'chs', 'rhs',
-                    'hea', 'heb', 'ipe', ' uc', ' ub', ' pfc']
-_STEEL_MAT_CLASSES = ['metal', 'steel', 'acero']
-
 # ── helpers ────────────────────────────────────────────────────────────────────
 
 
@@ -81,30 +76,9 @@ def _collect(doc, bic):
 # ── steel detection ────────────────────────────────────────────────────────────
 
 def _is_steel(el, doc):
-    """Return True if the element is made of steel (not concrete)."""
-    # 1. StructuralMaterialType property on FamilyInstance
-    try:
-        if isinstance(el, DB.FamilyInstance):
-            from Autodesk.Revit.DB.Structure import StructuralMaterialType
-            if el.StructuralMaterialType == StructuralMaterialType.Steel:
-                return True
-    except Exception:
-        log_swallowed(_LOG, u'_is_steel')
-    # 2. Structural material parameter → material class / name
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
-        if p and p.HasValue:
-            mat = doc.GetElement(p.AsElementId())
-            if mat:
-                cls = (getattr(mat, 'MaterialClass', None) or u'').lower()
-                if any(k in cls for k in _STEEL_MAT_CLASSES):
-                    return True
-                name = (mat.Name or u'').lower()
-                if any(k in name for k in _STEEL_NAME_KEYS):
-                    return True
-    except Exception:
-        log_swallowed(_LOG, u'_is_steel')
-    return False
+    """Return True if the element is made of steel (not concrete); same rule as Quantification QA."""
+    from nosa_utils.quantity_engine import is_steel
+    return is_steel(doc, el)
 
 
 # ── level & material helpers ───────────────────────────────────────────────────
@@ -164,29 +138,7 @@ def _family_type_names(el, doc):
 
 # ── quantity extraction ────────────────────────────────────────────────────────
 
-def _volume_m3(el):
-    v = _pd(el, DB.BuiltInParameter.HOST_VOLUME_COMPUTED)
-    if v > 0:
-        return v * FT3_M3
-    try:
-        length_ft = _pd(el, DB.BuiltInParameter.CURVE_ELEM_LENGTH)
-        if length_ft <= 0:
-            length_ft = _pd(el, DB.BuiltInParameter.INSTANCE_LENGTH_PARAM)
-        if length_ft > 0:
-            # Try section area from geometry bounding box as rough estimate
-            try:
-                bb = el.get_BoundingBox(None)
-                if bb:
-                    dx = abs(bb.Max.X - bb.Min.X)
-                    dy = abs(bb.Max.Y - bb.Min.Y)
-                    area_ft2 = dx * dy
-                    if area_ft2 > 0:
-                        return length_ft * area_ft2 * FT3_M3
-            except Exception:
-                log_swallowed(_LOG, u'_volume_m3')
-    except Exception:
-        log_swallowed(_LOG, u'_volume_m3')
-    return 0.0
+from nosa_utils.quantity_engine import volume_m3 as _volume_m3
 
 
 def _area_m2(el):
