@@ -2001,6 +2001,14 @@
                 </Border>
                 <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
                     <StackPanel>
+                        <TextBlock Text="Resolve beam and column clashes" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Select reinforced beams: top and bottom bars that hit a column's bars at the joint are listed, and the shifts that meet every check can be applied. The rest stay for review." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnResolveClashes" Content="Resolve clashes of the selected beams..."
+                                Click="ResolveClashes_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
                         <TextBlock Text="Issue drawings" Style="{StaticResource RA_SectionTitle}"/>
                         <TextBlock Text="Issuing a drawing freezes its bars (Finalized: not renumbered, deleted or generated over), gives its bar schedules the next revision and logs what changed since the last issue." Style="{StaticResource RA_Hint}"/>
                         <Grid Margin="0,8,0,0">

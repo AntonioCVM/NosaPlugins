@@ -359,19 +359,21 @@ class ToolsMixin(object):
     def _manage_status(self, msg):
         self.TxtManageStatus.Text = msg
 
-    def _frozen_selection(self):
-        """Generating on issued hosts would double their bars: say so and stop."""
+    def _frozen_selection(self, hosts=None, moving=False):
+        """Generating on issued hosts would double their bars (moving them would change an issued drawing): say so and stop."""
         try:
-            hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+            if hosts is None:
+                hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
             frozen = rebar_manage.frozen_hosts(self.doc, [h for h in hosts if h is not None])
         except Exception:
             return False
         if not frozen:
             return False
-        forms.alert(u'{} selected element(s) carry issued (Finalized) bars: {}.\nReopen their drawing for revision '
-                    u'in Check & manage, delete the old bars, then generate again.'.format(
-                        len(frozen), u', '.join(str(get_id_value(h.Id)) for h in frozen[:8])),
-                    title=u'RebarAutomate — Issued bars')
+        what = (u'Moving their bars would change an issued drawing.\nReopen the drawing for revision in Check & manage first.'
+                if moving else u'Reopen their drawing for revision in Check & manage, delete the old bars, then generate again.')
+        forms.alert(u'{} element(s) carry issued (Finalized) bars: {}.\n{}'.format(
+            len(frozen), u', '.join(str(get_id_value(h.Id)) for h in frozen[:8]), what),
+            title=u'RebarAutomate — Issued bars')
         return True
 
     def _layer_key(self):
@@ -491,6 +493,46 @@ class ToolsMixin(object):
         with nosa_tx.revit_transaction(u'NOSA — Reset temporary view'):
             view.DisableTemporaryViewMode(DB.TemporaryViewMode.TemporaryHideIsolate)
         self._manage_status(u'"{}" shows every bar again.'.format(element_name(view)))
+
+    def ResolveClashes_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._resolve_clashes)
+
+    def _resolve_clashes(self):
+        import joint_apply
+        beams = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+        beams = [b for b in beams if b is not None and b.Category is not None
+                 and b.Category.BuiltInCategory == DB.BuiltInCategory.OST_StructuralFraming]
+        if not beams:
+            self._manage_status(u'Select the reinforced beams to check first.')
+            return
+        if self._frozen_selection(beams, moving=True):
+            return
+        rows, unreadable = [], 0
+        for beam in beams:
+            try:
+                rows.extend(joint_apply.analyse(self.doc, beam))
+            except Exception:
+                unreadable += 1
+        note = u' {} beam(s) could not be checked.'.format(unreadable) if unreadable else u''
+        if not rows:
+            self._manage_status(u'No beam bars of the {} selected beam(s) clash with column bars.{}'.format(len(beams), note))
+            return
+        if not any(r.get('rule') == u'R1' for r in rows):
+            forms.alert(rebar_manage.clash_summary(rows) + u'\n\nNone can be shifted automatically: review them by hand.',
+                        title=u'RebarAutomate — Resolve beam and column clashes')
+            self._manage_status(u'{} clash(es) need review by hand; nothing to apply.{}'.format(len(rows), note))
+            return
+        if not forms.alert(rebar_manage.clash_summary(rows) + u'\n\nApply the shifts? The others stay for you to review.',
+                           title=u'RebarAutomate — Resolve beam and column clashes', yes=True, no=True):
+            self._manage_status(u'{} clash(es) found; nothing changed.'.format(len(rows)))
+            return
+        errors, log = [], []
+        with nosa_tx.revit_transaction(u'NOSA — Resolve beam and column clashes'):
+            counts = joint_apply.resolve(self.doc, beams, errors, log)
+        failures = [e for e in errors if u'not applied' in e or u'check failed' in e]
+        self._manage_status(u'{} shifted, {} left for review, {} failed.{}{}'.format(
+            counts['R1'], counts['R3'], counts['failed'], u' ' + failures[-1] if failures else u'', note))
 
     def CopyIdentical_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
