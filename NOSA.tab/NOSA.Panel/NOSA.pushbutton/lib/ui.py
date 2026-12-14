@@ -238,18 +238,17 @@ class NOSADashboardWindow(NOSAWindow):
                      (' (+{} more)'.format(len(bad_db) - 5) if len(bad_db) > 5 else '')))
 
         # DMU checks (D2)
-        _dmu_file = os.path.join(self._root, 'NOSA.tab', 'Foundations.panel',
+        _dmu_file = os.path.join(self._root, 'NOSA.tab', 'Foundations.panel', 'PileTools.pulldown',
                                   'PileMaster.pushbutton', 'lib', 'logic_dmu.py')
         rows.append(('DMU — logic file',
                      os.path.isfile(_dmu_file),
-                     'Foundations/PileMaster/lib/logic_dmu.py'))
+                     'Foundations/PileTools/PileMaster/lib/logic_dmu.py'))
         _dmu_active = False
         _dmu_detail = 'live_coords.json not found (open PileMaster first)'
         try:
             from nosa_utils.json_io import read_json
-            _cfg = os.path.join(os.getenv('APPDATA', ''),
-                                'pyRevit', 'Extensions', 'NOSA.extension',
-                                'NOSA_Configs', 'live_coords.json')
+            from nosa_utils.paths import configs_dir
+            _cfg = os.path.join(configs_dir(), 'live_coords.json')
             if os.path.exists(_cfg):
                 _dmu_active = read_json(_cfg).get('active', False)
                 _dmu_detail = 'active={} (live_coords.json)'.format(_dmu_active)

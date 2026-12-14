@@ -219,7 +219,7 @@
                                     <CheckBox Name="SP_ChkColumns"     Content="Structural Columns" IsChecked="True"/>
                                     <CheckBox Name="SP_ChkBeams"       Content="Beams / Framing"    IsChecked="True"/>
                                     <CheckBox Name="SP_ChkFoundations" Content="Foundations"        IsChecked="True"/>
-                                    <CheckBox Name="SP_ChkWalls"       Content="Walls"              IsChecked="False"/>
+                                    <CheckBox Name="SP_ChkWalls"       Content="Structural walls"       IsChecked="False"/>
                                     <CheckBox Name="SP_ChkFloors"      Content="Floors"             IsChecked="False"/>
                                 </StackPanel>
                             </Border>

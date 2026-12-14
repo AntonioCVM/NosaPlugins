@@ -10,6 +10,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value, level_id_of, element_name
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.structural_filters import is_structural_wall
 
 FT2M = _uc10.FT_TO_M
 
@@ -122,6 +123,8 @@ def collect_schedule(doc, categories, extra_params=None):
 
         for el in elements:
             try:
+                if cat_key == 'walls' and not is_structural_wall(el):
+                    continue
                 mark  = _param_str(el, BuiltInParameter.ALL_MODEL_MARK) or u'—'
                 tname = (element_name(el) or u'—') or u'—'
                 level = _level_name(doc, el)
