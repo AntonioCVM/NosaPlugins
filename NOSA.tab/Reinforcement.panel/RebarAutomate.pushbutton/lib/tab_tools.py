@@ -537,6 +537,41 @@ class ToolsMixin(object):
         self._manage_status(u'{} shifted, {} left for review, {} failed.{}{}'.format(
             counts['R1'], counts['R3'], counts['failed'], u' ' + failures[-1] if failures else u'', note))
 
+    def CheckRequired_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._check_required)
+
+    def _check_required(self):
+        import io
+        path = forms.pick_file(file_ext='csv', title=u'Required steel (CSV: member; layer; As mm2)')
+        if not path:
+            return
+        try:
+            try:
+                with io.open(path, encoding='utf-8-sig') as f:
+                    text = f.read()
+            except UnicodeDecodeError:                      # a CSV saved by Excel in the Windows code page
+                with io.open(path, encoding='cp1252') as f:
+                    text = f.read()
+        except (IOError, OSError) as e:
+            self._manage_status(u'The file could not be read: {}.'.format(e))
+            return
+        required, problems = rebar_manage.parse_required(text)
+        if not required:
+            self._manage_status(u'No requirements read from the file.{}'.format(
+                u' ' + problems[0] if problems else u''))
+            return
+        provided = rebar_manage.provided_steel(self.doc, sorted(set(r[0] for r in required)))
+        results = rebar_manage.check_required(required, provided)
+        from pyrevit import script
+        text = rebar_manage.required_markdown(results)
+        if problems:
+            text += u'\n\nNot read:\n\n' + u'\n'.join(u'- ' + rebar_manage._md(p) for p in problems[:20])
+        script.get_output().print_md(text)
+        short = len([r for r in results if r['status'] != u'OK'])
+        self._manage_status(u'{} of {} requirement(s) not met; the table is in the output window.{}'.format(
+            short, len(results), u' {} line(s) could not be read.'.format(len(problems)) if problems else u''))
+
     def FindChangedHosts_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._find_changed_hosts)
