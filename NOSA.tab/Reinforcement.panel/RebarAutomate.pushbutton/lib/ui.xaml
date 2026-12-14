@@ -1976,7 +1976,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="Partitions:" VerticalAlignment="Center" Foreground="{DynamicResource TextColor}"/>
                             <TextBox Grid.Column="1" Name="TxtVisPartitions" Text=""
-                                     ToolTip="One or more partitions of the bars, e.g. S1 C2. S1* finds every partition starting with S1."/>
+                                     ToolTip="One or more partitions of the bars, separated by ; or a comma, e.g. S1; Pile Cap 1. S1* finds every partition starting with S1."/>
                         </Grid>
                         <UniformGrid Columns="3" Margin="0,8,0,0">
                             <Button Name="BtnHideMarks" Content="Hide marks" Click="HideMarks_Click" Margin="0,0,4,0"

@@ -75,7 +75,8 @@ def test_compare_revisions_sizes_totals_and_changes():
 def test_partition_matching():
     assert rm.partition_matches('S1', ['s1']) and rm.partition_matches(' c2-f ', ['C2-F'])
     assert rm.partition_matches('S12', ['S1*']) and not rm.partition_matches('S12', ['S1'])
-    assert not rm.partition_matches('', ['S1', '*']) and not rm.partition_matches('S1', ['*'])
+    assert not rm.partition_matches('', ['S1', '*']) and rm.partition_matches('S1', ['*'])
+    assert rm.parse_partitions('Pile Cap 1; S1*, C2\nW 3') == ['Pile Cap 1', 'S1*', 'C2', 'W 3']
 
 
 if __name__ == '__main__':

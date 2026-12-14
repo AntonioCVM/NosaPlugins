@@ -60,6 +60,11 @@ def mark_matches(mark, wanted):
     return False
 
 
+def parse_partitions(text):
+    """'Pile Cap 1; S1*' -> ['Pile Cap 1', 'S1*']: partitions are separated by ; , or a new line, so names keep their spaces."""
+    return [p.strip() for p in (text or u'').replace(u'\n', u';').replace(u',', u';').split(u';') if p.strip()]
+
+
 def partition_matches(partition, wanted):
     """A bar's Partition is one of the typed ones, ignoring case; a typed 'S1*' matches every partition starting S1."""
     p = (partition or u'').strip().upper()
@@ -68,7 +73,7 @@ def partition_matches(partition, wanted):
     for w in wanted:
         w = w.strip().upper()
         if w.endswith(u'*'):
-            if w[:-1] and p.startswith(w[:-1]):
+            if p.startswith(w[:-1]):                # a lone * is every named partition
                 return True
         elif w == p:
             return True

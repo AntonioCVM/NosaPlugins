@@ -393,11 +393,16 @@ class ToolsMixin(object):
             self._manage_status(u'No bars of {} in "{}".'.format(what, element_name(view)))
             return
         ids = List[DB.ElementId]([b.Id for b in bars])
-        with nosa_tx.revit_transaction(u'NOSA — Bars by layer or mark'):
-            if action == 'isolate':
-                view.IsolateElementsTemporary(ids)
-            else:
-                view.HideElementsTemporary(ids)
+        try:
+            with nosa_tx.revit_transaction(u'NOSA — Bars by layer or mark'):
+                if action == 'isolate':
+                    view.IsolateElementsTemporary(ids)
+                else:
+                    view.HideElementsTemporary(ids)
+        except Exception:
+            self._manage_status(u'"{}" does not allow a temporary hide or isolate (view template or view type).'.format(
+                element_name(view)))
+            return
         self._manage_status(u'{} bar element(s) of {} {} in "{}" (temporary).'.format(
             len(bars), what, u'isolated' if action == 'isolate' else u'hidden', element_name(view)))
 
@@ -452,7 +457,7 @@ class ToolsMixin(object):
                                                    u'mark(s) ' + u', '.join(marks)))
 
     def _partitions(self):
-        wanted = rebar_manage.parse_marks(self.TxtVisPartitions.Text)
+        wanted = rebar_manage.parse_partitions(self.TxtVisPartitions.Text)
         if not wanted:
             names = rebar_manage.partitions_of(self._view_bars()[1])
             self._manage_status(u'Type one or more partitions first, e.g. S1 or S1*.{}'.format(
@@ -470,7 +475,11 @@ class ToolsMixin(object):
     def _by_partitions(self, action):
         wanted = self._partitions()
         if wanted:
-            bars = rebar_manage.bars_in_partitions(self._view_bars()[1], wanted)
+            view_bars = self._view_bars()[1]
+            bars = rebar_manage.bars_in_partitions(view_bars, wanted)
+            if not bars and any(u' ' in w for w in wanted):          # S1 C2 typed with spaces
+                wanted = rebar_manage.parse_marks(self.TxtVisPartitions.Text)
+                bars = rebar_manage.bars_in_partitions(view_bars, wanted)
             self._temporary(action, bars, u'partition(s) ' + u', '.join(wanted))
 
     def ResetVisibility_Click(self, sender, args):
