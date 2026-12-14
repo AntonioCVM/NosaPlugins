@@ -149,33 +149,40 @@ def collect_schedule(doc, categories, extra_params=None):
     return rows
 
 
+def _subtotal_row(key, count, length):
+    return {
+        'mark': u'\u2014 {} \u2014'.format(key),
+        'etype': u'Count: {}'.format(count),
+        'level': u'', 'length_m': u'{:.2f}'.format(length) if length else u'', 'material': u'', 'category': u'',
+        'id': 0, 'is_subtotal': True,
+    }
+
+
+def _length_value(row):
+    try:
+        return float(row.get('length_m'))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def subtotals(rows, group_by):
+    """Rows sorted by the chosen group, each group closed by a count and total length."""
     if not rows or group_by not in ('level', 'category', 'material'):
         return rows
+    ordered = sorted(rows, key=lambda r: (r.get(group_by, u'\u2014'), r.get('level', u''), r.get('category', u''), r.get('mark', u'')))
     result = []
-    current_group = None
-    group_count   = 0
-    for row in rows:
-        key = row.get(group_by, u'—')
+    current_group, group_count, group_length = None, 0, 0.0
+    for row in ordered:
+        key = row.get(group_by, u'\u2014')
         if key != current_group:
             if current_group is not None:
-                result.append({
-                    'mark': u'— {} —'.format(current_group),
-                    'etype': u'Count: {}'.format(group_count),
-                    'level': u'', 'length_m': u'', 'material': u'', 'category': u'',
-                    'id': 0, 'is_subtotal': True,
-                })
-            current_group = key
-            group_count   = 0
+                result.append(_subtotal_row(current_group, group_count, group_length))
+            current_group, group_count, group_length = key, 0, 0.0
         result.append(row)
         group_count += 1
+        group_length += _length_value(row)
     if current_group is not None:
-        result.append({
-            'mark': u'— {} —'.format(current_group),
-            'etype': u'Count: {}'.format(group_count),
-            'level': u'', 'length_m': u'', 'material': u'', 'category': u'',
-            'id': 0, 'is_subtotal': True,
-        })
+        result.append(_subtotal_row(current_group, group_count, group_length))
     return result
 
 
