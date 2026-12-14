@@ -41,5 +41,4 @@ def _lm(n, p):
 ui_module = _lm('materialmanager_ui_local', os.path.join(lib_path, 'ui.py'))
 MaterialManagerWindow = ui_module.MaterialManagerWindow
 
-# -- usage tracking --
 launch_nosa_window(MaterialManagerWindow, revit.doc)

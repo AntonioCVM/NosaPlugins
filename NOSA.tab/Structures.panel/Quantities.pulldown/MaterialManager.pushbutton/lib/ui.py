@@ -91,7 +91,6 @@ class MaterialManagerWindow(NOSAWindow):
 
         self._fill_replace_box()
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # Wired here, not in XAML: the initial tab selection fires during

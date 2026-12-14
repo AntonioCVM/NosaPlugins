@@ -53,7 +53,6 @@ class ViewTemplateManagerWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'view_template_manager')
         self.doc = doc
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._tg_init()

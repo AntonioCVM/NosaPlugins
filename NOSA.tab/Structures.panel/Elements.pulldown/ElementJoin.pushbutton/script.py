@@ -41,5 +41,4 @@ except (ImportError, AttributeError):
 
 ui_module = _lm('elemjoin_ui', os.path.join(lib_path, 'ui.py'))
 
-# -- usage tracking --
 launch_nosa_window(ui_module.ElementJoinWindow, revit.doc)

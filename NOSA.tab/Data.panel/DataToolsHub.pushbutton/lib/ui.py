@@ -144,7 +144,6 @@ class DataToolsHubWindow(NOSAWindow):
         self.TR_CboCategory.SelectionChanged += self.TR_Category_Changed
         self.doc = doc
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._tabs = {

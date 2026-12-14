@@ -23,7 +23,6 @@ class ProjectSetupWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'project_setup')
         self.doc = doc
         self._prefill()
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
     def _prefill(self):

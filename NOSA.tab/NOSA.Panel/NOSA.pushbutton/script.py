@@ -19,4 +19,3 @@ _ui = load_module('nosa_dashboard_ui',
 
 launch_nosa_window(_ui.NOSADashboardWindow)
 
-# -- usage tracking --

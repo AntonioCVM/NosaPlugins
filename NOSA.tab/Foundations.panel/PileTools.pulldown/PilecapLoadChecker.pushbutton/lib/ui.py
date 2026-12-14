@@ -66,7 +66,6 @@ class PilecapLoadCheckerWindow(NOSAWindow):
         self._edit_rows = ObservableCollection[ParamEditRow]()
         self.GridResults.ItemsSource   = self._rows
         self.GridEditParams.ItemsSource = self._edit_rows
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self._load_phases()
         self._load_rules_to_ui()

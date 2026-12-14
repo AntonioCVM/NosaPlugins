@@ -23,7 +23,6 @@ class PourSequencePlannerWindow(NOSAWindow):
         self.doc = doc
         self._load_levels()
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self.TxtPhase.Text = _logic._DEFAULT_PHASES[0]
 

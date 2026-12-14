@@ -64,7 +64,6 @@ class ScheduleProWindow(NOSAWindow):
         except Exception:
             log_swallowed(_LOG, u'ScheduleProWindow.__init__')
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._bom_init()

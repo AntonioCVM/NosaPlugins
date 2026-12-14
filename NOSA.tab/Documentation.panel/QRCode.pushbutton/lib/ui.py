@@ -79,7 +79,6 @@ class QRCodeWindow(NOSAWindow):
         self._doc      = doc    # Revit Document (may be None outside Revit context)
         self._result   = None   # temporary PNG of the last generated code
         self.Closed   += self._discard_result
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
     # ------------------------------------------------------------------

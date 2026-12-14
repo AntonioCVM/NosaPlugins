@@ -43,5 +43,4 @@ ui_module = _lm(
 StructuralTypeManagerWindow = ui_module.StructuralTypeManagerWindow
 
 
-# -- usage tracking --
 launch_nosa_window(StructuralTypeManagerWindow, revit.doc, getattr(revit, 'uidoc', None))

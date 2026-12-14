@@ -64,7 +64,6 @@ class TextToolsWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'text_tools')
         self.doc = doc
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._br_rows = ObservableCollection[_PreviewRow]()

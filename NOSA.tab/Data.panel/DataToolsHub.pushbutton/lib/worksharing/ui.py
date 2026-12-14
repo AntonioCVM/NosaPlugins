@@ -40,7 +40,6 @@ class WorksharingAuditWindow(NOSAWindow):
         self._rows = ObservableCollection[WA_Row]()
         self.GridResults.ItemsSource = self._rows
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         if not _wa_logic.is_workshared(doc):

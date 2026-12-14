@@ -206,7 +206,6 @@ class StructuralQAWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'structural_qa_hub')
         self.doc = doc
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._cr_init()
