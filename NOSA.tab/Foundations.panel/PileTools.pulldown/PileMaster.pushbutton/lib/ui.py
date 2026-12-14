@@ -513,6 +513,7 @@ class PileMasterWindow(NOSAWindow):
         try:
             raw_rows = collect_report(self.doc, opts)
         except Exception as e:
+            self.SetLoading(False)
             forms.alert(u'Error collecting piles:\n{}'.format(e))
             return
 

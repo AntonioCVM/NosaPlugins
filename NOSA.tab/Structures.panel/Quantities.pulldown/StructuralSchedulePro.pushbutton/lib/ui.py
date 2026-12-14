@@ -144,6 +144,7 @@ class ScheduleProWindow(NOSAWindow):
             self.SP_ProgBar.Visibility = Vis.Collapsed
             self.SP_BtnRun.IsEnabled   = True
             self.SP_TxtStatus.Text     = u'Error: {}'.format(e)
+            self.SetLoading(False)
             forms.alert(u'Schedule error:\n{}'.format(e))
             return
 

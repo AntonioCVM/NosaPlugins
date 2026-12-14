@@ -145,7 +145,6 @@ class QRCodeWindow(NOSAWindow):
             return
 
         self._set_status(u'Generating\u2026')
-        self.SetLoading(True, u'Generating the QR code\u2026')
         self.BtnGenerate.IsEnabled = False
         self.BtnSave.IsEnabled = False
         self.BtnPlaceTB.IsEnabled = False
@@ -155,6 +154,7 @@ class QRCodeWindow(NOSAWindow):
         self.RectChecker.Visibility    = System.Windows.Visibility.Collapsed
         self.TxtPlaceholder.Visibility = System.Windows.Visibility.Visible
 
+        self.SetLoading(True, u'Generating the QR code\u2026')
         try:
             # Clean the URL locally (strip SharePoint tracking params)
             url, was_shortened = _clean_url(url)
