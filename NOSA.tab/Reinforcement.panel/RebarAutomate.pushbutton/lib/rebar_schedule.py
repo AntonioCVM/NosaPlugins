@@ -20,7 +20,6 @@ if _lib not in sys.path:
 
 from nosa_utils import shared_params
 from nosa_utils.compat import text_type
-import csv
 
 from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
 

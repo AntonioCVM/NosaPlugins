@@ -769,7 +769,6 @@ class IssueWorkflowHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            import io
             with open_csv(path) as w:
                 w.writerow([u'Change', u'Category', u'Name', u'ID', u'Detail'])
                 for r in self._rt_delta_rows:
