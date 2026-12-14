@@ -171,6 +171,12 @@ class StructuralTypeManagerWindow(NOSAWindow):
         cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = cfg.get(u'dark_mode', self.dark_mode)
         self._reload_presets_combo()
+        self.ComboCategory.SelectionChanged += self.Category_Changed
+        self.Loaded += self._on_first_shown
+
+    def _on_first_shown(self, sender, args):
+        self.Loaded -= self._on_first_shown
+        self._scan(quiet=True)
 
     def _set_loading(self, on, msg=u''):
         try:
@@ -257,8 +263,14 @@ class StructuralTypeManagerWindow(NOSAWindow):
                     if getattr(pk, 'Code', None) == cc:
                         self.ComboCategory.SelectedIndex = idx
                         break
-            self.TxtFamFilter.Text = hit.get(u'fam_filter', u'') or u''
-            self.TxtTypeFilter.Text = hit.get(u'type_filter', u'') or u''
+            fam_txt = hit.get(u'fam_filter', u'') or u''
+            typ_txt = hit.get(u'type_filter', u'') or u''
+            for combined in (fam_txt, typ_txt):
+                if u' — ' in combined:  # older presets typed "Family — Type" in one box
+                    fam_txt, typ_txt = [p.strip() for p in combined.split(u' — ', 1)]
+                    break
+            self.TxtFamFilter.Text = fam_txt
+            self.TxtTypeFilter.Text = typ_txt
             self.TxtParamFilter.Text = hit.get(u'txt_param_filter', u'') or u''
             try:
                 self.ComboParamScope.SelectedIndex = min(
@@ -344,11 +356,30 @@ class StructuralTypeManagerWindow(NOSAWindow):
         self._refresh_lists()
 
     def Scan_Click(self, sender, args):
+        self._scan(quiet=False)
+
+    def Category_Changed(self, sender, args):
+        if not self._preset_loading:
+            self._scan(quiet=True)
+
+    def _scan(self, quiet=False):
         if self._preset_loading:
             return
+        self._set_loading(True, u'Scanning types…')
+        try:
+            self._scan_types(quiet)
+        except Exception as ex:
+            log_swallowed(_LOG, u'StructuralTypeManagerWindow._scan')
+            if not quiet:
+                forms.alert(u'Scan failed: {}'.format(ex))
+        finally:
+            self._set_loading(False)
+
+    def _scan_types(self, quiet):
         ci = self.ComboCategory.SelectedItem
         if not ci:
-            forms.alert(u'Pick category.')
+            if not quiet:
+                forms.alert(u'Pick category.')
             return
         elems, hint = _logic.gather_element_types(
             self.doc, ci.Code,
@@ -359,8 +390,9 @@ class StructuralTypeManagerWindow(NOSAWindow):
             only_open_worksets=self.ChkOpenWorksetsOnly.IsChecked == True)
         self._types = elems
         if not elems:
-            forms.alert(u'No matching types.')
-            self.TxtRowCount.Text = u'0 types'
+            if not quiet:
+                forms.alert(hint or u'No matching types.')
+            self.TxtRowCount.Text = hint or u'0 types'
             self._types = []
             self._raw_param_specs = []
             self._rows.Clear()
@@ -511,6 +543,8 @@ class StructuralTypeManagerWindow(NOSAWindow):
             lines = _logic.preview_apply_strings(tup)
             block = u'Dry-run — {} cell(s).\n{}'.format(len(tup), u'-' * 28)
             block += u'\n' + u'\n'.join(lines[:18])
+            if len(lines) > 18:
+                block += u'\n... and {} more'.format(len(lines) - 18)
             if not forms.alert(block + u'\n\nApply?', yes=True, no=True):
                 return
         elif not forms.alert(u'Confirm {} edits?'.format(len(tup)), yes=True, no=True):

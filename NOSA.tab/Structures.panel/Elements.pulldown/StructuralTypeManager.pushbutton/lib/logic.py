@@ -14,6 +14,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils.revit_helpers import get_id_value, element_name
+from nosa_utils.name_filters import name_filters_match
 from nosa_utils.worksharing_quick import element_workset_is_open
 
 try:
@@ -67,6 +68,19 @@ def type_family_type_label(el_type):
         return unicode(get_id_value(el_type.Id))
     except Exception:
         return u''
+
+
+def type_family_and_name(el_type):
+    """(family name, type name) as lower-case text; either may be empty."""
+    fam = u''
+    try:
+        if isinstance(el_type, DB.FamilySymbol):
+            fam = element_name(el_type.Family) or u''
+        else:
+            fam = getattr(el_type, 'FamilyName', None) or u''
+    except Exception:
+        log_swallowed(_LOG, u'type_family_and_name')
+    return unicode(fam).strip().lower(), unicode(element_name(el_type) or u'').strip().lower()
 
 
 def _selected_type_ids(doc, uidoc):
@@ -127,13 +141,13 @@ def gather_element_types(doc, bic_name, family_subs, type_subs,
                     continue
                 if only_open_worksets and not element_workset_is_open(doc, et):
                     continue
-                lbl = type_family_type_label(et).lower()
-                if fam_f and fam_f not in lbl:
-                    continue
-                if typ_f and typ_f not in lbl:
-                    continue
+                if fam_f or typ_f:
+                    fam_name, typ_name = type_family_and_name(et)
+                    if not name_filters_match(fam_name, typ_name, fam_f, typ_f):
+                        continue
             except Exception:
                 log_swallowed(_LOG, u'gather_element_types')
+                continue
             types_list.append(et)
             if len(types_list) >= _TYPE_CAP:
                 break

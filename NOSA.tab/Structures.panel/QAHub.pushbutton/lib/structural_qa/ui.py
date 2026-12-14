@@ -219,6 +219,16 @@ class StructuralQAWindow(NOSAWindow):
         self._qq_init()
 
         self._is_loaded = True
+        self.Loaded += self._on_first_shown
+
+    def _on_first_shown(self, sender, args):
+        # the category counts walk the whole model: do it after the window is on screen
+        self.Loaded -= self._on_first_shown
+        self.SetLoading(True, u'Counting elements...')
+        try:
+            self._cr_load_categories()
+        finally:
+            self.SetLoading(False)
 
     # ══════════════════════════════════════════════════════════════════
     # TAB 1: CLASH REPORT
@@ -230,13 +240,21 @@ class StructuralQAWindow(NOSAWindow):
         self._cr_results    = ObservableCollection[CR_ClashResultItem]()
         self.CR_ListCategories.ItemsSource = self._cr_categories
         self.CR_GridResults.ItemsSource    = self._cr_results
-        self._cr_load_categories()
+        self._cr_categories_loaded = False
 
     def _cr_load_categories(self):
-        for name, cat in _cr_structural_cats():
-            elements = self._cr_engine.collect_elements_by_category(cat)
-            if elements:
-                self._cr_categories.Add(CR_CategoryItem(name, cat, len(elements)))
+        if self._cr_categories_loaded:
+            return
+        try:
+            for name, cat in _cr_structural_cats():
+                elements = self._cr_engine.collect_elements_by_category(cat)
+                if elements:
+                    self._cr_categories.Add(CR_CategoryItem(name, cat, len(elements)))
+            self._cr_categories_loaded = True
+        except Exception as ex:
+            self._cr_categories.Clear()
+            log_swallowed(_LOG, u'_cr_load_categories')
+            forms.alert(u'The category list could not be loaded: {}'.format(ex))
 
     def CR_Run_Click(self, sender, args):
         selected = list(self.CR_ListCategories.SelectedItems) if self.CR_ListCategories.SelectedItems else []
