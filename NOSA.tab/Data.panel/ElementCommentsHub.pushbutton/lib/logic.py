@@ -12,13 +12,13 @@ so it can safely cover every structural category including piles and
 pilecaps without colliding with PileMaster's own Mark numbering.
 """
 import re
-from collections import defaultdict
 
 from Autodesk.Revit import DB
 
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.pile_classify import is_pile_name, is_pilecap_name
+from nosa_utils.code_numbering import assign_sequential_codes
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'elementcommentshub'
 
@@ -338,19 +338,11 @@ def compute_group_values(groups, config_map, only_empty=False):
     always being exact-Type (group_by_type), not from the numbering
     scheme itself.
     """
-    values = {}
-    seq = defaultdict(int)
+    items = []
     for key in sorted(groups.keys(), key=lambda k: (k[0], k[1], k[2])):
-        grp = groups[key]
-        if only_empty and grp.current_comment:
-            values[key] = grp.current_comment
-            continue
         prefix, suffix = config_map.get(key, (u'', u''))
-        prefix = prefix or u''
-        suffix = suffix or u''
-        seq[prefix] += 1
-        values[key] = u'{}{}{}'.format(prefix, seq[prefix], suffix)
-    return values
+        items.append((key, prefix or u'', suffix or u'', groups[key].current_comment))
+    return assign_sequential_codes(items, only_empty=only_empty)
 
 
 def next_code_for_new_type(doc, prefix):
