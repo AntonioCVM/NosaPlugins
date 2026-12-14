@@ -258,6 +258,21 @@ def move_pilecap_to_column(doc, pilecap, column):
     return True, None, {'distance_mm': ft_to_mm(distance)}
 
 
+def _move_isolated(doc, move, *args):
+    """Run one move in its own SubTransaction: a rejected element is reported, the rest still move."""
+    sub = DB.SubTransaction(doc)
+    sub.Start()
+    try:
+        ok, warning, info = move(doc, *args)
+    except Exception as exc:  # nosa-lint: disable=NOSA006 - reported to the user as this element's failure
+        ok, warning, info = False, u'{}'.format(exc), {}
+    if ok:
+        sub.Commit()
+    else:
+        sub.RollBack()
+    return ok, warning, info
+
+
 def execute_alignments(doc, beam_alignments, pilecap_alignments):
     """Apply every planned alignment in one transaction; returns a result dict."""
     res = {'beams': 0, 'ground_beams': 0, 'pilecaps': 0, 'failed': 0,
@@ -272,7 +287,7 @@ def execute_alignments(doc, beam_alignments, pilecap_alignments):
             if not centre:
                 res['failed'] += 1
                 continue
-            ok, warning, _info = move_beam_end_keep_level(doc, beam, a['end_index'], centre)
+            ok, warning, _info = _move_isolated(doc, move_beam_end_keep_level, beam, a['end_index'], centre)
             if ok:
                 if is_ground_beam(beam):
                     res['ground_beams'] += 1
@@ -287,7 +302,7 @@ def execute_alignments(doc, beam_alignments, pilecap_alignments):
 
         for a in pilecap_alignments:
             pilecap = a['pilecap']
-            ok, warning, info = move_pilecap_to_column(doc, pilecap, a['column'])
+            ok, warning, info = _move_isolated(doc, move_pilecap_to_column, pilecap, a['column'])
             if ok:
                 res['pilecaps'] += 1
                 res['log'].append(u"✓ Pilecap {} aligned ({:.0f}mm)".format(

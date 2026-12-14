@@ -245,11 +245,11 @@ class PilecapLoadCheckerWindow(NOSAWindow):
             with io.open(path, 'w', encoding='utf-8', newline='') as f:
                 f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
                 w = csv.writer(f)
-                w.writerow(['Status', 'Type', 'Name', 'Piles',
-                            'N (kN)', 'Mx (kN·m)', 'My (kN·m)',
-                            'Utilisation', 'Load Check', 'Issues'])
+                w.writerow([u'Status', u'Type', u'Name', u'Piles',
+                            u'N (kN)', u'Mx (kN·m)', u'My (kN·m)',
+                            u'Utilisation', u'Load Check', u'Issues'])
                 for r in self._rows:
-                    w.writerow([r.Status, r.Type, r.Name, r.PileCount,
+                    w.writerow([r.Status, r.Etype, r.Name, r.PileCount,
                                 r.N_kN, r.Mx_kNm, r.My_kNm,
                                 r.Util, r.Semaphore, r.IssueText])
             forms.alert("Exported:\n{}".format(path))

@@ -53,14 +53,26 @@ def check_protocol(doc):
         return {'status': 'error', 'count': 0, 'items': [], 'error': str(e)}
 
 
+def _sheet_text(sheet, builtin, name):
+    """A sheet parameter's text: by BuiltInParameter first (language-proof), then by name."""
+    p = None
+    try:
+        bip = getattr(DB.BuiltInParameter, builtin, None)
+        p = sheet.get_Parameter(bip) if bip is not None else None
+    except Exception:  # nosa-lint: disable=NOSA006 - falls back to the name lookup
+        p = None
+    if p is None:
+        p = sheet.LookupParameter(name)
+    return (p.AsString() or u'').strip() if (p and p.HasValue) else u''
+
+
 def check_revisions(doc):
     """Sheets with no current revision set."""
     items = []
     try:
         for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet).ToElements():
             try:
-                p = sheet.LookupParameter(u'Current Revision')
-                val = (p.AsString() or u'').strip() if (p and p.HasValue) else u''
+                val = _sheet_text(sheet, 'SHEET_CURRENT_REVISION', u'Current Revision')
                 if not val or val in (u'-', u'—', u'--'):
                     items.append({
                         'number':   sheet.SheetNumber,
@@ -78,16 +90,15 @@ def check_revisions(doc):
 def check_titleblock(doc):
     """Sheets missing Drawn By or Checked By parameters."""
     params_to_check = [
-        (u'Drawn by',   u'WARN'),
-        (u'Checked by', u'WARN'),
+        (u'Drawn By',   u'WARN', 'SHEET_DRAWN_BY'),
+        (u'Checked By', u'WARN', 'SHEET_CHECKED_BY'),
     ]
     items = []
     try:
         for sheet in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet).ToElements():
-            for param_name, severity in params_to_check:
+            for param_name, severity, builtin in params_to_check:
                 try:
-                    p = sheet.LookupParameter(param_name)
-                    val = (p.AsString() or u'').strip() if (p and p.HasValue) else u''
+                    val = _sheet_text(sheet, builtin, param_name)
                     if not val:
                         items.append({
                             'number':   sheet.SheetNumber,

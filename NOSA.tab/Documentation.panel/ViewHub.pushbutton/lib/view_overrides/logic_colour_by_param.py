@@ -39,6 +39,13 @@ def get_categories_in_view(doc, view):
     return sorted(cats, key=lambda x: x[1])
 
 
+def _key(doc, view, eid):
+    return (doc.Title, get_id_value(view.Id), get_id_value(eid))
+
+
+_ORIGINAL_OVERRIDES = {}   # (view id, element id) -> overrides before this tool coloured it
+
+
 def get_instance_params_for_category(doc, view, category_id):
     """Return sorted list of parameter names available on elements in a category."""
     col = DB.FilteredElementCollector(doc, view.Id) \
@@ -88,12 +95,12 @@ def collect_values_for_param(doc, view, category_id, param_name):
 
 def apply_overrides(doc, view, value_map, color_assignments):
     """Apply solid fill colour overrides per value group. Returns (ok, cleared)."""
-    ogs_reset = DB.OverrideGraphicSettings()
     ok = 0
-    # First clear all elements in view for the selected categories
-    for ids in value_map.values():
+    for ids in value_map.values():          # remember what the elements looked like before we colour them
         for eid in ids:
-            view.SetElementOverrides(eid, ogs_reset)
+            key = _key(doc, view, eid)
+            if key not in _ORIGINAL_OVERRIDES:
+                _ORIGINAL_OVERRIDES[key] = view.GetElementOverrides(eid)
 
     solid_fill = []     # looked up once, on first use, instead of one collector per value
     for val_str, ids in value_map.items():
@@ -101,23 +108,16 @@ def apply_overrides(doc, view, value_map, color_assignments):
         if rgb is None:
             continue
         r, g, b = rgb
-        ogs = DB.OverrideGraphicSettings()
         col = _color(r, g, b)
-        try:
+        if not solid_fill:
+            solid_fill.append(_get_solid_fill_pattern_id(doc))
+        for eid in ids:
+            ogs = view.GetElementOverrides(eid)
+            ogs.SetProjectionLineColor(col)
             ogs.SetSurfaceForegroundPatternColor(col)
             ogs.SetSurfaceForegroundPatternVisible(True)
-            if not solid_fill:
-                solid_fill.append(_get_solid_fill_pattern_id(doc))
-            pat_id = solid_fill[0]
-            if pat_id:
-                ogs.SetSurfaceForegroundPatternId(pat_id)
-        except Exception:
-            log_swallowed(_LOG, u'apply_overrides')
-        try:
-            ogs.SetProjectionLineColor(col)
-        except Exception:
-            log_swallowed(_LOG, u'apply_overrides')
-        for eid in ids:
+            if solid_fill and solid_fill[0]:
+                ogs.SetSurfaceForegroundPatternId(solid_fill[0])
             view.SetElementOverrides(eid, ogs)
             ok += 1
     return ok
@@ -128,11 +128,16 @@ def _get_solid_fill_pattern_id(doc):
     return fp.Id if fp is not None else None
 
 
-def clear_overrides(doc, view, value_map):
-    ogs_reset = DB.OverrideGraphicSettings()
-    for ids in value_map.values():
-        for eid in ids:
-            view.SetElementOverrides(eid, ogs_reset)
+def clear_overrides(doc, view, value_map=None):
+    """Put back what every element this window coloured in the view looked like; others are left alone."""
+    prefix = (doc.Title, get_id_value(view.Id))
+    for key in [k for k in _ORIGINAL_OVERRIDES if k[:2] == prefix]:
+        eid = element_id_from_int(key[2])
+        try:
+            view.SetElementOverrides(eid, _ORIGINAL_OVERRIDES.pop(key))
+        except Exception:
+            log_swallowed(_LOG, u'clear_overrides')
+            _ORIGINAL_OVERRIDES.pop(key, None)
 
 
 def assign_colors(values):

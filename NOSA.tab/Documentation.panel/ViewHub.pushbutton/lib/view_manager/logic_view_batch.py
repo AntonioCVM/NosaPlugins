@@ -6,6 +6,7 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils import transactions as nosa_tx
 _LOG = u'viewmanager.logic_view_batch'
 
 _INCLUDE_VIEW_TYPES = None
@@ -122,7 +123,9 @@ def rename_views(doc, renames):
         for eid, new_name in renames:
             try:
                 v = doc.GetElement(eid)
-                if v and new_name and new_name != v.Name:
+                if v is None:
+                    failed += 1
+                elif new_name and new_name != v.Name:
                     v.Name = new_name
                     ok += 1
                 else:
