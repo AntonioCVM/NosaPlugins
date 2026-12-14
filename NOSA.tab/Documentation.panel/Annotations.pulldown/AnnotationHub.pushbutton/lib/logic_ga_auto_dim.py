@@ -37,8 +37,10 @@ def dim_offset_ft(view, paper_mm=DEFAULT_OFFSET_PAPER_MM):
 
 # ── helpers ────────────────────────────────────────────────────────────────────
 
-def _col(doc, bic):
-    return list(DB.FilteredElementCollector(doc)
+def _col(doc, bic, view=None):
+    """Elements of a category; only those shown in `view` when it is given."""
+    scope = DB.FilteredElementCollector(doc, view.Id) if view is not None else DB.FilteredElementCollector(doc)
+    return list(scope
                 .OfCategory(bic)
                 .WhereElementIsNotElementType()
                 .ToElements())
@@ -308,7 +310,7 @@ def run_module1(doc, view, grids, tolerance_mm=50, dry_run=False, offset_ft=None
     bics = [DB.BuiltInCategory.OST_StructuralColumns, DB.BuiltInCategory.OST_StructuralFoundation]
     elements = []
     for bic in bics:
-        elements.extend(_col(doc, bic))
+        elements.extend(_col(doc, bic, view))
 
     dims_created = 0
     skipped      = 0
@@ -450,12 +452,12 @@ def run_module2(doc, view, grids, dry_run=False, offset_ft=None):
     if offset_ft is None:
         offset_ft = dim_offset_ft(view)
     existing_sigs = _existing_dim_signatures(view)
-    walls = [w for w in _col(doc, DB.BuiltInCategory.OST_Walls)
+    walls = [w for w in _col(doc, DB.BuiltInCategory.OST_Walls, view)
              if w.StructuralUsage != DB.Structure.StructuralWallUsage.NonBearing
              or w.get_Parameter(DB.BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT) is not None]
     # Fallback: all walls in view
     if not walls:
-        walls = _col(doc, DB.BuiltInCategory.OST_Walls)
+        walls = _col(doc, DB.BuiltInCategory.OST_Walls, view)
 
     dims_created = 0
     skipped      = 0
@@ -586,7 +588,7 @@ def run_module3(doc, view, grids, dry_run=False, offset_ft=None):
     if offset_ft is None:
         offset_ft = dim_offset_ft(view)
     existing_sigs = _existing_dim_signatures(view)
-    floors   = _col(doc, DB.BuiltInCategory.OST_Floors)
+    floors   = _col(doc, DB.BuiltInCategory.OST_Floors, view)
     grids_h  = grids['h']
     grids_v  = grids['v']
 

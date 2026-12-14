@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 __title__ = "QR\nCode"
-__version__ = '1.2'
+__version__ = '1.4'
 __doc__ = """Generate branded NOSA QR codes and place them in titleblock families.
 
 Creates 24 x 24 mm PNG images at 1200 dpi with 2x supersampling:
