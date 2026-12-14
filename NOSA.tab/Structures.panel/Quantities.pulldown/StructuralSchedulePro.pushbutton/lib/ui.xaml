@@ -521,7 +521,7 @@
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="Est. Wt."   Binding="{Binding est_str}"    Width="85">
+                                <DataGridTextColumn Header="Est. concrete wt."   Binding="{Binding est_str}"    Width="85">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="HorizontalAlignment" Value="Right"/>
@@ -585,7 +585,7 @@
                                            Foreground="White" FontWeight="Bold"/>
                             </StackPanel>
                             <StackPanel Grid.Column="6" Orientation="Horizontal">
-                                <TextBlock Text="Est. Wt.: " FontSize="11" Foreground="White" Opacity="0.75"/>
+                                <TextBlock Text="Est. concrete wt.: " FontSize="11" Foreground="White" Opacity="0.75"/>
                                 <TextBlock Name="BOM_TxtTotalEst" Text="—" FontSize="11"
                                            Foreground="White" FontWeight="Bold"/>
                             </StackPanel>

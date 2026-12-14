@@ -149,6 +149,10 @@ def collect_schedule(doc, categories, extra_params=None):
     return rows
 
 
+def _html_escape(text):
+    return (u'{}'.format(text)).replace(u'&', u'&amp;').replace(u'<', u'&lt;').replace(u'>', u'&gt;')
+
+
 def _subtotal_row(key, count, length):
     return {
         'mark': u'\u2014 {} \u2014'.format(key),
@@ -205,7 +209,7 @@ def export_pdf(rows, path, project_name='', extra_params=None):
     for row in rows:
         if row.get('is_subtotal'):
             cells = u''.join(
-                u'<td colspan="{}"><strong>{}</strong></td>'.format(len(cols), row.get('mark', ''))
+                u'<td colspan="{}"><strong>{}</strong></td>'.format(len(cols), _html_escape(row.get('mark', u'')))
             )
             tbody += u'<tr class="subtotal">{}</tr>\n'.format(cells)
         else:
@@ -215,7 +219,7 @@ def export_pdf(rows, path, project_name='', extra_params=None):
     thead = u''.join(u'<th>{}</th>'.format(c) for c in cols)
 
     total_elements = sum(1 for r in rows if not r.get('is_subtotal'))
-    total_length   = sum(float(r.get('length_m') or 0) for r in rows if not r.get('is_subtotal'))
+    total_length   = sum(_length_value(r) for r in rows if not r.get('is_subtotal'))
 
     html = u"""<!DOCTYPE html>
 <html>
