@@ -484,6 +484,17 @@ class ToolsMixin(object):
             msg += u'\n' + u'\n'.join(report['errors'][:6])
         self._manage_status(msg)
         self._refresh_batch_list()
+        if report['targets'] and forms.alert(
+                u'Create the views, tags and sheets of the {} copied member(s) too, as for the source?'.format(
+                    len(report['targets'])),
+                title=u'RebarAutomate — Copy to identical members', yes=True, no=True):
+            self._draw_copied(report['targets'])
+
+    def _draw_copied(self, targets):
+        """The copied members selected and drawn with the Create Views settings: their views, tags and sheets."""
+        from System.Collections.Generic import List
+        self.uidoc.Selection.SetElementIds(List[DB.ElementId]([t.Id for t in targets]))
+        self._create_views()
 
     def _refresh_drawings(self):
         current = self._issue_drawing()
