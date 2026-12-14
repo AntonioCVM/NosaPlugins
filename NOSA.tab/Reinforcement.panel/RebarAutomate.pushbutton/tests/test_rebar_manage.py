@@ -96,6 +96,7 @@ def test_compare_prints_finds_changed_new_and_same():
     out = rm.compare_prints(stored, current)
     assert out == {'changed': ['11'], 'new': ['12'], 'same': 1}, out
     assert rm.compare_prints(stored, {'10': [5, 0, 0]})['changed'] == ['10']       # a different shape of print
+    assert sorted(rm.regenerated_hosts({1: {10, 11}, 2: {20}}, {1: {10, 11}, 2: {21}, 3: {30}})) == [2, 3]
 
 
 if __name__ == '__main__':

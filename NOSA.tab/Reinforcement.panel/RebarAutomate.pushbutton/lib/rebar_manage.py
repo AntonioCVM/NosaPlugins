@@ -4,6 +4,7 @@ NOSA.RebarAutomate — phase 11 tools, the parts without Revit: bars grouped by 
 issue log of a drawing (T11.2) and the test for identical members (T11.3).
 """
 from __future__ import absolute_import, division, print_function, unicode_literals
+import math
 import os
 import sys
 
@@ -226,14 +227,33 @@ def host_print(host):
         vals = [float(get_id_value(host.GetTypeId()))]
         for p in (bb.Min, bb.Max):
             vals.extend(round(c * 304.8, 1) for c in (p.X, p.Y, p.Z))
-        curve = getattr(getattr(host, 'Location', None), 'Curve', None)
+        loc = getattr(host, 'Location', None)
+        curve = getattr(loc, 'Curve', None)
         if curve is not None:
             for i in (0, 1):
                 q = curve.GetEndPoint(i)
                 vals.extend(round(c * 304.8, 1) for c in (q.X, q.Y, q.Z))
+        elif hasattr(loc, 'Rotation'):                  # a column or footing turned in place keeps its box
+            vals.append(round(math.degrees(loc.Rotation), 1))
         return vals
     except Exception:  # nosa-lint: disable=NOSA006 - a host that cannot be read is never taken as changed
         return None
+
+
+def host_bar_ids(doc, hosts):
+    """{host id: set of the ids of the bars it carries} for these hosts."""
+    from Autodesk.Revit.DB.Structure import RebarHostData
+    from nosa_utils.revit_helpers import get_id_value
+    out = {}
+    for host in hosts:
+        data = RebarHostData.GetRebarHostData(host)
+        out[get_id_value(host.Id)] = set(get_id_value(r.Id) for r in data.GetRebarsInHost()) if data is not None else set()
+    return out
+
+
+def regenerated_hosts(before, after):
+    """The host ids that carry bars they did not before: the ones a run really reinforced."""
+    return [h for h, ids in after.items() if ids - before.get(h, set())]
 
 
 def reinforced_hosts(doc):

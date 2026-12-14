@@ -540,19 +540,30 @@ class ToolsMixin(object):
 
     def _record_host_prints(self, hosts):
         """The geometry of these hosts noted, to tell later whether they were edited after being reinforced."""
-        stored = dict(rebar_project.load(self.doc).get('host_prints') or {})
+        every = dict(rebar_project.load(self.doc).get('host_prints') or {})
+        stored = dict(every.get(self._prints_key()) or {})
         for host in hosts:
             print_ = rebar_manage.host_print(host)
             if print_ is not None:
                 stored[str(get_id_value(host.Id))] = print_
-        rebar_project.save(self.doc, {'host_prints': stored})
+            else:
+                stored.pop(str(get_id_value(host.Id)), None)
+        every[self._prints_key()] = stored
+        rebar_project.save(self.doc, {'host_prints': every})
+
+    def _prints_key(self):
+        """The model's own id, so documents that share a title or file name keep separate prints."""
+        try:
+            return self.doc.ProjectInformation.UniqueId
+        except Exception:
+            return self.doc.Title
 
     def _find_changed_hosts(self):
         from System.Collections.Generic import List
         hosts = rebar_manage.reinforced_hosts(self.doc)
         current = dict((str(k), p) for k, p in ((k, rebar_manage.host_print(h)) for k, h in hosts.items())
                        if p is not None)
-        stored = rebar_project.load(self.doc).get('host_prints') or {}
+        stored = (rebar_project.load(self.doc).get('host_prints') or {}).get(self._prints_key()) or {}
         result = rebar_manage.compare_prints(stored, current)
         if result['new']:                    # reinforced before prints were kept: noted now, compared next time
             self._record_host_prints([hosts[int(k)] for k in result['new']])
