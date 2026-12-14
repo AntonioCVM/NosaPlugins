@@ -274,35 +274,58 @@ def reinforced_hosts(doc):
     return hosts
 
 
+REQUIRED_LAYERS = (u'top', u'bottom', u'any', u'top_x', u'top_y', u'bottom_x', u'bottom_y', u'vertical', u'horizontal',
+                   u'side')
+_NOT_LONGITUDINAL = (u'stirrup', u'link', u'tie', u'dowel', u'ubar', u'u_bar', u'trimmer', u'starter', u'opening',
+                     u'diagonal')
+
+
+def _split_row(line, delimiter):
+    """A CSV row's cells, honouring double quotes (a quoted cell may hold the delimiter)."""
+    cells, cell, quoted = [], [], False
+    for ch in line:
+        if ch == u'"':
+            quoted = not quoted
+        elif ch == delimiter and not quoted:
+            cells.append(u''.join(cell).strip())
+            cell = []
+        else:
+            cell.append(ch)
+    cells.append(u''.join(cell).strip())
+    return cells
+
+
 def parse_required(text):
     """
     The required steel of a calculation, one row per member and layer: 'member;layer;as_mm2' (',' also separates;
-    with ';' the decimal comma is read). member: an element id or its Mark. layer: top, bottom or any.
-    Returns ([(member, layer, as_mm2)], [problem text]); a first row that is a header is skipped.
+    with ';' the decimal comma is read; a cell may be "quoted"). member: an element id or its Mark. layer: top,
+    bottom (the main bars of that face), any (every longitudinal layer together) or one layer by name (top_x,
+    bottom_y, vertical ...). A row must have exactly three cells. Returns ([(member, layer, as_mm2)], [problem]).
     """
     rows, problems = [], []
     for n, line in enumerate((text or u'').splitlines(), 1):
-        line = line.strip()
+        line = line.strip().lstrip(u'\ufeff')
         if not line:
             continue
         semicolon = u';' in line
-        cells = [c.strip() for c in line.split(u';' if semicolon else u',')]
-        if len(cells) < 3:
-            problems.append(u'Line {}: expected member, layer and required As (mm2).'.format(n))
+        cells = _split_row(line, u';' if semicolon else u',')
+        if cells[0].lower() in (u'member', u'element', u'id', u'host', u'mark') and not rows:
+            continue                                       # the header
+        if len(cells) != 3:
+            problems.append(u'Line {}: expected exactly member, layer and required As (mm2), found {} cell(s).'.format(
+                n, len(cells)))
             continue
         try:
             value = float(cells[2].replace(u',', u'.') if semicolon else cells[2])
         except ValueError:
-            if not rows and n == 1:
-                continue                                   # the header
             problems.append(u'Line {}: "{}" is not a number.'.format(n, cells[2]))
             continue
         layer = cells[1].lower() or u'any'
-        if layer not in (u'top', u'bottom', u'any'):
-            problems.append(u'Line {}: layer "{}" is not top, bottom or any.'.format(n, cells[1]))
+        if layer not in REQUIRED_LAYERS:
+            problems.append(u'Line {}: layer "{}" is not one of {}.'.format(n, cells[1], u', '.join(REQUIRED_LAYERS)))
             continue
-        if not cells[0] or value < 0:
-            problems.append(u'Line {}: a member and a positive As are needed.'.format(n))
+        if not cells[0] or value != value or value in (float('inf'), float('-inf')) or value < 0:
+            problems.append(u'Line {}: a member and a finite, non-negative As are needed.'.format(n))
             continue
         rows.append((cells[0], layer, value))
     return rows, problems
@@ -313,26 +336,50 @@ def bar_area_mm2(size_mm, number):
     return math.pi * float(size_mm) ** 2 / 4.0 * float(number)
 
 
+def layer_steel(have, layer):
+    """
+    The As of one required layer from {layer name: mm2}: top / bottom are the main bars of that face (for a mesh the
+    stronger of its two directions, never their sum); any is every longitudinal layer together (links, dowels,
+    U-bars, trimmers and diagonals are not longitudinal steel); any other name is that layer alone.
+    """
+    if layer == u'any':
+        return sum(v for k, v in have.items() if not any(t in k for t in _NOT_LONGITUDINAL))
+    if layer in (u'top', u'bottom'):
+        return have.get(layer, 0.0) + max(have.get(layer + u'_x', 0.0), have.get(layer + u'_y', 0.0))
+    return have.get(layer, 0.0)
+
+
 def check_required(required, provided):
     """
-    required: [(member, layer, as mm2)]; provided: {member: {layer: as mm2 or None}} (None: the member was not found).
-    Returns [{'member','layer','required','provided','status'}]: OK, SHORT (under the requirement), NO BARS, NOT FOUND.
+    required: [(member, layer, as mm2)]; provided: {member: {layer: as mm2}, None (not found) or u'AMBIGUOUS' (a Mark
+    carried by several members)}. Returns [{'member','layer','required','provided','status'}]: OK, SHORT, NO BARS,
+    NOT FOUND, AMBIGUOUS.
     """
     out = []
     for member, layer, need in required:
         have = provided.get(member)
-        if have is None:
-            out.append({'member': member, 'layer': layer, 'required': need, 'provided': 0.0, 'status': u'NOT FOUND'})
+        if have is None or have == u'AMBIGUOUS':
+            out.append({'member': member, 'layer': layer, 'required': need, 'provided': 0.0,
+                        'status': u'NOT FOUND' if have is None else u'AMBIGUOUS'})
             continue
-        got = sum(have.values()) if layer == u'any' else have.get(layer, 0.0)
-        status = u'NO BARS' if got <= 0.0 else (u'OK' if got + 1e-6 >= need else u'SHORT')
+        got = layer_steel(have, layer)
+        if need <= 0.0:
+            status = u'OK'
+        else:
+            status = u'NO BARS' if got <= 0.0 else (u'OK' if got + 1e-6 >= need else u'SHORT')
         out.append({'member': member, 'layer': layer, 'required': need, 'provided': got, 'status': status})
     return out
 
 
+def _md(text):
+    for ch in (u'\\', u'|', u'*', u'_', u'`'):
+        text = text.replace(ch, u'\\' + ch)
+    return text
+
+
 def required_markdown(results):
     """The comparison as markdown: the members short of steel first."""
-    order = {u'SHORT': 0, u'NO BARS': 1, u'NOT FOUND': 2, u'OK': 3}
+    order = {u'SHORT': 0, u'NO BARS': 1, u'AMBIGUOUS': 2, u'NOT FOUND': 3, u'OK': 4}
     ordered = sorted(results, key=lambda r: (order.get(r['status'], 9), r['member'], r['layer']))
     bad = len([r for r in results if r['status'] != u'OK'])
     lines = [u'### Provided steel against the calculation', u'',
@@ -341,44 +388,60 @@ def required_markdown(results):
     for r in ordered:
         ratio = u'{:.0%}'.format(r['provided'] / r['required']) if r['required'] > 0 else u'-'
         lines.append(u'| {} | {} | {:.0f} | {:.0f} | {} | {} |'.format(
-            r['member'], r['layer'], r['required'], r['provided'], ratio, r['status']))
-    lines.extend([u'', u'Provided steel is the nominal area of the NOSA bars of each member and layer.'])
+            _md(r['member']), r['layer'], r['required'], r['provided'], ratio, r['status']))
+    lines.extend([u'', u'Provided steel is the nominal area of the NOSA bars of each member and layer. AMBIGUOUS: '
+                       u'several members carry that Mark; use the element id.'])
     return u'\n'.join(lines)
 
 
 def provided_steel(doc, members):
     """
-    {member: {layer: as mm2} or None} for the member names (element ids or Marks) in the model: the area of the NOSA
-    bars of each host by their layer (top, bottom, or other). None for a member that is not a reinforced host.
+    {member: {layer name: as mm2}} for the member names (element ids or Marks) in the model: the nominal area of the
+    NOSA bars of each host by their layer. None for a member that is not in the model, u'AMBIGUOUS' for a Mark that
+    several reinforced members carry, {} for a member with no NOSA bars.
     """
     from Autodesk.Revit import DB
-    from nosa_utils.revit_helpers import get_id_value
+    from Autodesk.Revit.DB.Structure import RebarHostData
+    from nosa_utils.revit_helpers import element_id_from_int
     hosts = reinforced_hosts(doc)
     by_mark = {}
     for hid, host in hosts.items():
         p = host.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
         mark = (p.AsString() or u'').strip() if p is not None else u''
         if mark:
-            by_mark.setdefault(mark, hid)
-    from Autodesk.Revit.DB.Structure import RebarHostData
+            by_mark.setdefault(mark, []).append(hid)
     out = {}
     for member in members:
-        hid = int(member) if member.isdigit() and int(member) in hosts else by_mark.get(member)
-        if hid is None:
+        host = None
+        if member in by_mark:                               # a Mark wins over a number that happens to be an id
+            if len(by_mark[member]) > 1:
+                out[member] = u'AMBIGUOUS'
+                continue
+            host = hosts[by_mark[member][0]]
+        else:
+            try:
+                value = int(member)
+                host = hosts.get(value) or doc.GetElement(element_id_from_int(value))
+            except (ValueError, TypeError):
+                host = None
+        if host is None:
             out[member] = None
             continue
         layers = {}
-        data = RebarHostData.GetRebarHostData(hosts[hid])
+        data = RebarHostData.GetRebarHostData(host)
         for r in (data.GetRebarsInHost() if data is not None else []):
             layer = _text(r, u'NOSA_Rebar_Layer').lower()
             if not layer:
                 continue
-            key = u'top' if layer.startswith(u'top') else (u'bottom' if layer.startswith(u'bottom') else layer)
             try:
                 n = int(r.Quantity)
             except Exception:  # nosa-lint: disable=NOSA006 - a bar without a quantity counts once
                 n = 1
-            layers[key] = layers.get(key, 0.0) + bar_area_mm2(_diameter_mm(doc, r), n)
+            try:
+                size = doc.GetElement(r.GetTypeId()).BarNominalDiameter * 304.8        # exact, not rounded to mm
+            except Exception:  # nosa-lint: disable=NOSA006 - falls back to the whole-mm helper
+                size = _diameter_mm(doc, r)
+            layers[layer] = layers.get(layer, 0.0) + bar_area_mm2(size, n)
         out[member] = layers
     return out
 

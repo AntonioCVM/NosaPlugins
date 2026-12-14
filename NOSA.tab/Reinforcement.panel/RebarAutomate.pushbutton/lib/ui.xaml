@@ -2002,7 +2002,7 @@
                 <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="Steel against the calculation" Style="{StaticResource RA_SectionTitle}"/>
-                        <TextBlock Text="Read a CSV of the required steel (member id or Mark; top, bottom or any; As in mm2) and compare it with the area of the bars placed: the members that fall short are listed first." Style="{StaticResource RA_Hint}"/>
+                        <TextBlock Text="Read a CSV of the required steel (member id or Mark; top, bottom, any or one layer such as bottom_x; total As in mm2) and compare it with the area of the longitudinal bars placed: the members that fall short are listed first." Style="{StaticResource RA_Hint}"/>
                         <Button Name="BtnCheckRequired" Content="Check against a calculation (CSV)..."
                                 Click="CheckRequired_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
                     </StackPanel>

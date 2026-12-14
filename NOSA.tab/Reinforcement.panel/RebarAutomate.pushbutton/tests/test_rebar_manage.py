@@ -101,18 +101,25 @@ def test_compare_prints_finds_changed_new_and_same():
 
 
 def test_required_steel_parse_check_and_report():
-    rows, problems = rm.parse_required('member,layer,as\n10,bottom,1000\nB1,top,800\nX,side,5\nC2,any,abc')
-    assert rows == [('10', 'bottom', 1000.0), ('B1', 'top', 800.0)], rows
-    assert len(problems) == 2 and 'side' in problems[0] and 'abc' in problems[1], problems
+    rows, problems = rm.parse_required('member,layer,as\n10,bottom,1000\nB1,top,800\nX,foo,5\nC2,any,abc\nD,top,1,200\n'
+                                       '"E, 2",top,10\nF,top,nan\n')
+    assert rows == [('10', 'bottom', 1000.0), ('B1', 'top', 800.0), ('E, 2', 'top', 10.0)], rows
+    assert len(problems) == 4 and 'foo' in problems[0] and 'abc' in problems[1] and '4 cell' in problems[2], problems
     assert rm.parse_required('a;top;1,5')[0] == [('a', 'top', 1.5)]
+    assert rm.parse_required('\ufeffmember;layer;as\n7;bottom;1200,5')[0] == [('7', 'bottom', 1200.5)]
+    assert rm.parse_required('\n\nmember;layer;as\n7;top;5')[0] == [('7', 'top', 5.0)]
     assert abs(rm.bar_area_mm2(16, 5) - 5 * math.pi * 64) < 1e-9
-    assert rm.parse_required('member;layer;as\n7;bottom;1200,5')[0] == [('7', 'bottom', 1200.5)]
-    provided = {'10': {'bottom': 1005.0, 'top': 0.0}, 'B1': {}, 'Z': None}
+    slab = {'bottom_x': 800.0, 'bottom_y': 600.0, 'bottom': 100.0, 'top_x': 300.0, 'stirrup': 5000.0, 'dowel': 70.0,
+            'vertical': 40.0}
+    assert rm.layer_steel(slab, 'bottom') == 900.0 and rm.layer_steel(slab, 'bottom_y') == 600.0       # not x + y
+    assert rm.layer_steel(slab, 'any') == 800.0 + 600.0 + 100.0 + 300.0 + 40.0                          # no links, no dowels
+    provided = {'10': {'bottom': 1005.0}, 'B1': {}, 'Z': None, 'S': slab, 'M': 'AMBIGUOUS'}
     res = rm.check_required([('10', 'bottom', 1000.0), ('10', 'any', 2000.0), ('B1', 'top', 800.0), ('Y', 'top', 5.0),
-                             ('Z', 'top', 5.0)], provided)
-    assert [r['status'] for r in res] == ['OK', 'SHORT', 'NO BARS', 'NOT FOUND', 'NOT FOUND'], res
-    text = rm.required_markdown(res)
-    assert '4 of 5 requirement(s) are not met' in text and text.index('SHORT') < text.index('NOT FOUND') < text.index('| OK |')
+                             ('Z', 'top', 5.0), ('M', 'top', 5.0), ('B1', 'top', 0.0)], provided)
+    assert [r['status'] for r in res] == ['OK', 'SHORT', 'NO BARS', 'NOT FOUND', 'NOT FOUND', 'AMBIGUOUS', 'OK'], res
+    text = rm.required_markdown(res + [{'member': 'a|b_c', 'layer': 'top', 'required': 1.0, 'provided': 0.0, 'status': 'SHORT'}])
+    assert text.index('SHORT') < text.index('NO BARS') < text.index('AMBIGUOUS') < text.index('NOT FOUND') < text.index('| OK |')
+    assert 'a\\|b\\_c' in text
 
 
 if __name__ == '__main__':
