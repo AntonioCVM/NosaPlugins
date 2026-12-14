@@ -8,6 +8,7 @@ from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.pilecap_utils import ungroup_targets as _ungroup_targets
 from nosa_utils.pilecap_utils import regroup_restore as _regroup_restore
 from nosa_utils.telemetry import log_swallowed, log_info
+from nosa_utils.code_numbering import looks_like_numbering, highest_number
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'pilemaster'
 
@@ -396,9 +397,9 @@ class NumberingLogic:
                         else:
                             skipped_count += 1
 
-                        # Clear Comments for piles
+                        # Clear Comments for piles, but never free text a user wrote there
                         p_comm = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-                        if p_comm and not p_comm.IsReadOnly:
+                        if p_comm and not p_comm.IsReadOnly and looks_like_numbering(p_comm.AsString()):
                             try:
                                 p_comm.Set("")
                             except Exception:
@@ -417,6 +418,19 @@ class NumberingLogic:
 
                 # Sequential counters per PREFIX
                 cap_seq_counters = defaultdict(int)
+                if only_empty:
+                    # a new family must not reuse a code that a kept family already carries
+                    for fam_name, elems in caps_by_family.items():
+                        cfg = config_map.get(fam_name)
+                        pfx, sfx = cfg if cfg is not None else ("PC-", "")
+                        kept = []
+                        for cap_el in elems:
+                            p_kept = cap_el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+                            if p_kept:
+                                kept.append(p_kept.AsString())
+                        top = highest_number(kept, pfx, sfx)
+                        if top and top + 1 > cap_seq_counters.get(pfx, 0):
+                            cap_seq_counters[pfx] = top + 1
                 
                 for fam_name in sorted(caps_by_family.keys()):
                     elements_list = caps_by_family[fam_name]
@@ -468,9 +482,9 @@ class NumberingLogic:
                         else:
                             skipped_count += 1
 
-                        # Clear Mark for caps
+                        # Clear Mark for caps, but never free text a user wrote there
                         p_mark = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
-                        if p_mark and not p_mark.IsReadOnly:
+                        if p_mark and not p_mark.IsReadOnly and looks_like_numbering(p_mark.AsString()):
                             try:
                                 p_mark.Set("")
                             except Exception:

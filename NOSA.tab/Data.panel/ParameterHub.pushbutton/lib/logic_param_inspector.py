@@ -9,6 +9,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.param_element_ops import set_param_from_string
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 
@@ -60,7 +61,7 @@ def _param_value_str(param):
         if st == DB.StorageType.Integer:
             return str(param.AsInteger())
         if st == DB.StorageType.Double:
-            return '{:.4f}'.format(param.AsDouble())
+            return param.AsValueString() or '{:.4f}'.format(param.AsDouble())
         if st == DB.StorageType.ElementId:
             eid = param.AsElementId()
             return str(get_id_value(eid))
@@ -150,7 +151,9 @@ def set_param_value(doc, params, new_value_str):
                 elif st == DB.StorageType.Integer:
                     param.Set(int(new_value_str))
                 elif st == DB.StorageType.Double:
-                    param.Set(float(new_value_str))
+                    if not set_param_from_string(param, new_value_str):
+                        fail += 1
+                        continue
                 elif st == DB.StorageType.ElementId:
                     param.Set(element_id_from_int(new_value_str))
                 ok += 1

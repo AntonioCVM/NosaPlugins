@@ -6,6 +6,7 @@ from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.number_format import format_user_number
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 try:
@@ -124,6 +125,19 @@ def lookup_param_named(el, name):
     except Exception:
         log_swallowed(_LOG, u'lookup_param_named')
     return None
+
+
+def double_to_user_text(param):
+    """A Double parameter as a plain number in its display unit (the inverse of user_double_to_internal)."""
+    value = param.AsDouble()
+    try:
+        uid = param.GetUnitTypeId()
+        uu = getattr(DB, 'UnitUtils', None)
+        if uid is not None and uu is not None:
+            value = uu.ConvertFromInternalUnits(value, uid)
+    except Exception:
+        log_swallowed(_LOG, u'double_to_user_text')
+    return format_user_number(value)
 
 
 def user_double_to_internal(param, txt):

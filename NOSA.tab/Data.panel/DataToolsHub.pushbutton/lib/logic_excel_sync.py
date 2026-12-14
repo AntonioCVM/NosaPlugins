@@ -8,6 +8,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.param_element_ops import double_to_user_text, set_param_from_string
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'DataToolsHub'
 
@@ -149,8 +150,10 @@ def apply_mapping(doc, matched_rows, mapping):
                         p.Set(int(float(val)))
                         ok += 1
                     elif st == DB.StorageType.Double:
-                        p.Set(float(val))
-                        ok += 1
+                        if set_param_from_string(p, val):
+                            ok += 1
+                        else:
+                            failed += 1
                     else:
                         failed += 1
                 except Exception:
@@ -208,7 +211,7 @@ def export_to_csv(doc, param_names, match_by, output_path):
                         elif st == DB.StorageType.Integer:
                             row[pname] = str(p.AsInteger())
                         elif st == DB.StorageType.Double:
-                            row[pname] = str(p.AsDouble())
+                            row[pname] = double_to_user_text(p)
                         else:
                             row[pname] = ''
                 except Exception:
