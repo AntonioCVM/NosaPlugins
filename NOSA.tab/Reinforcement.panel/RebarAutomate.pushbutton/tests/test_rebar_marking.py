@@ -163,6 +163,16 @@ def test_suffix_range_names_every_bar_the_bbs_lists():
     print(u"[PASS] test_suffix_range_names_every_bar_the_bbs_lists")
 
 
+def test_locked_bars_are_found_by_a_status_function_and_never_in_a_plain_model():
+    from rebar_marking import locked_by_others
+    assert locked_by_others(None, [1, 2, 3, 4], status_of=lambda rid: rid % 2 == 0) == {2, 4}
+    assert locked_by_others(None, [], status_of=lambda rid: True) == set()
+
+    class Plain(object):
+        IsWorkshared = False
+    assert locked_by_others(Plain(), [1, 2]) == set()
+
+
 if __name__ == "__main__":
     test_format_mark_is_plain_sequential_number()
     test_variant_suffix_follows_revit_and_rolls_over()
@@ -174,4 +184,5 @@ if __name__ == "__main__":
     test_dedup_tolerance_logic()
     test_layer_translation_concept()
     test_is_variable_no_dedup_concept()
+    test_locked_bars_are_found_by_a_status_function_and_never_in_a_plain_model()
     print(u"\n[SUCCESS] All rebar_marking tests passed (6/6)")

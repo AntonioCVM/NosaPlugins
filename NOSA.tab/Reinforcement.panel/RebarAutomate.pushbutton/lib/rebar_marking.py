@@ -343,6 +343,28 @@ def assign_layers_and_lengths(doc, rebars, ctx):
             _write(doc, rebar_id, "NOSA_Rebar_Total_Length", total_length)
 
 
+def locked_by_others(doc, rebar_ids, status_of=None):
+    """
+    The ids among rebar_ids that cannot be edited now in a workshared model (checked out by another user, or in a
+    workset they own): writing their marks would fail the whole renumbering. status_of(id) -> True for a locked bar,
+    for tests. Empty for a model that is not workshared.
+    """
+    if status_of is None:
+        if not doc.IsWorkshared:
+            return set()
+        from Autodesk.Revit import DB  # Lazy import
+
+        def status_of(rid):
+            try:
+                if DB.WorksharingUtils.GetCheckoutStatus(doc, rid) == DB.CheckoutStatus.OwnedByOtherUser:
+                    return True
+                ws = doc.GetWorksetTable().GetWorkset(doc.GetElement(rid).WorksetId)
+                return not ws.IsEditable and ws.Owner not in (u'', doc.Application.Username)
+            except Exception:  # nosa-lint: disable=NOSA006 - a bar whose status cannot be read is tried, as before
+                return False
+    return set(rid for rid in rebar_ids if status_of(rid))
+
+
 def renumber_drawing(doc, rebar_ids, ctx=None, keep=False):
     """
     SMDSC 4th ed. 4.5.1 (user decision 2026-10-11): marks are unique per drawing. The bars detailed on one
@@ -354,10 +376,11 @@ def renumber_drawing(doc, rebar_ids, ctx=None, keep=False):
     ctx = dict(ctx or {})
     tolerance_mm = ((ctx.get("standard") or {}).get("marking", {}) or {}).get("dedup_tolerance_mm", 5.0)
     known, todo, marked = {}, [], []
+    others = locked_by_others(doc, rebar_ids)
     for rid in rebar_ids:
         if not _read(doc, rid, "NOSA_Rebar_Batch_Id"):
             continue
-        finalized = _read(doc, rid, "NOSA_Rebar_Finalized") in (1, u'1')
+        finalized = (_read(doc, rid, "NOSA_Rebar_Finalized") in (1, u'1')) or rid in others   # locked bars keep their marks
         if finalized or keep:
             number = mark_number(_read(doc, rid, "NOSA_Rebar_Mark"))
             varying = _read(doc, rid, "NOSA_Rebar_Is_Variable") in (1, u'1')
@@ -377,7 +400,9 @@ def renumber_drawing(doc, rebar_ids, ctx=None, keep=False):
     if not todo:
         return {"total_positions": 0, "total_bars": 0, "largest_cluster": 0}
     ctx["drawing_known"] = known
-    return deduplicate_and_mark(doc, todo, ctx)
+    result = deduplicate_and_mark(doc, todo, ctx)
+    result["locked_by_others"] = len(others)
+    return result
 
 
 def renumber_partition(doc, ctx):
@@ -396,7 +421,11 @@ def renumber_partition(doc, ctx):
         if current and current != partition:
             continue
         rebars.append(rebar.Id)
+    others = locked_by_others(doc, rebars)
+    rebars = [r for r in rebars if r not in others]       # their marks stay and the others avoid them
     if not rebars:
-        return {"total_positions": 0, "total_bars": 0, "largest_cluster": 0}
+        return {"total_positions": 0, "total_bars": 0, "largest_cluster": 0, "locked_by_others": len(others)}
     assign_layers_and_lengths(doc, rebars, ctx)
-    return deduplicate_and_mark(doc, rebars, ctx)
+    result = deduplicate_and_mark(doc, rebars, ctx)
+    result["locked_by_others"] = len(others)
+    return result
