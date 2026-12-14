@@ -534,6 +534,49 @@ class ToolsMixin(object):
         self._manage_status(u'{} shifted, {} left for review, {} failed.{}{}'.format(
             counts['R1'], counts['R3'], counts['failed'], u' ' + failures[-1] if failures else u'', note))
 
+    def FindChangedHosts_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._find_changed_hosts)
+
+    def _record_host_prints(self, hosts):
+        """The geometry of these hosts noted, to tell later whether they were edited after being reinforced."""
+        every = dict(rebar_project.load(self.doc).get('host_prints') or {})
+        stored = dict(every.get(self._prints_key()) or {})
+        for host in hosts:
+            print_ = rebar_manage.host_print(host)
+            if print_ is not None:
+                stored[str(get_id_value(host.Id))] = print_
+            else:
+                stored.pop(str(get_id_value(host.Id)), None)
+        every[self._prints_key()] = stored
+        rebar_project.save(self.doc, {'host_prints': every})
+
+    def _prints_key(self):
+        """The model's own id, so documents that share a title or file name keep separate prints."""
+        try:
+            return self.doc.ProjectInformation.UniqueId
+        except Exception:
+            return self.doc.Title
+
+    def _find_changed_hosts(self):
+        from System.Collections.Generic import List
+        hosts = rebar_manage.reinforced_hosts(self.doc)
+        current = dict((str(k), p) for k, p in ((k, rebar_manage.host_print(h)) for k, h in hosts.items())
+                       if p is not None)
+        stored = (rebar_project.load(self.doc).get('host_prints') or {}).get(self._prints_key()) or {}
+        result = rebar_manage.compare_prints(stored, current)
+        if result['new']:                    # reinforced before prints were kept: noted now, compared next time
+            self._record_host_prints([hosts[int(k)] for k in result['new']])
+        if not result['changed']:
+            self._manage_status(u'{} reinforced host(s) unchanged since their bars were generated{}.'.format(
+                result['same'], u'; {} noted for next time'.format(len(result['new'])) if result['new'] else u''))
+            return
+        ids = [hosts[int(k)].Id for k in result['changed']]
+        self.uidoc.Selection.SetElementIds(List[DB.ElementId](ids))
+        self._manage_status(u'{} host(s) edited since their bars were generated, now selected: {}. Delete their bars '
+                            u'and generate again to follow the change.'.format(
+                                len(ids), u', '.join(result['changed'][:8])))
+
     def CopyIdentical_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._copy_identical)

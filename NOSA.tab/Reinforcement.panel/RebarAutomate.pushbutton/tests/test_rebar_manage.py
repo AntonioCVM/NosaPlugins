@@ -90,12 +90,22 @@ def test_clash_summary_counts_and_orders_shifts_first():
     assert '... and 1 more.' in rm.clash_summary(rows, limit=1)
 
 
+def test_compare_prints_finds_changed_new_and_same():
+    stored = {'10': [5, 0, 0, 0, 300, 300, 3000], '11': [5, 0, 0, 0, 300, 300, 3000]}
+    current = {'10': [5, 0, 0, 0, 300.4, 300, 3000], '11': [5, 0, 0, 0, 300, 300, 3500], '12': [5, 1, 1, 1]}
+    out = rm.compare_prints(stored, current)
+    assert out == {'changed': ['11'], 'new': ['12'], 'same': 1}, out
+    assert rm.compare_prints(stored, {'10': [5, 0, 0]})['changed'] == ['10']       # a different shape of print
+    assert sorted(rm.regenerated_hosts({1: {10, 11}, 2: {20}}, {1: {10, 11}, 2: {21}, 3: {30}})) == [2, 3]
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
     test_revisions_and_changes()
     test_same_member()
     test_partition_matching()
+    test_compare_prints_finds_changed_new_and_same()
     test_clash_summary_counts_and_orders_shifts_first()
     test_compare_revisions_sizes_totals_and_changes()
     print('test_rebar_manage: OK')

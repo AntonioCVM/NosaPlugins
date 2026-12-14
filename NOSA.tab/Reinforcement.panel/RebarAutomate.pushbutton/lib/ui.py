@@ -411,6 +411,11 @@ class _ReinforcementEventHandler(IExternalEventHandler):
             if elements:
                 window.Show()           # hidden for the pick: back, so the progress and Cancel are seen
 
+            try:
+                before = rebar_manage.host_bar_ids(window.doc, elements or [])
+            except Exception:
+                log_swallowed(_LOG, u'Execute: bars of the hosts before the run')
+                before = None
             if mode == 'columns':
                 self._generate_columns(window, elements, values)
             elif mode == 'beams':
@@ -421,6 +426,13 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                 self._generate_stairs(window, elements, values)
             else:
                 self._generate_footings_floors(window, elements, values)
+            if before is not None:
+                try:                    # only the hosts that received bars in this run get a new reference geometry
+                    after = rebar_manage.host_bar_ids(window.doc, elements or [])
+                    done = set(rebar_manage.regenerated_hosts(before, after))
+                    window._record_host_prints([e for e in elements if get_id_value(e.Id) in done])
+                except Exception:
+                    log_swallowed(_LOG, u'Execute: note the hosts\' geometry after the run')
         finally:
             window._run_active = False
             window._progress_end()

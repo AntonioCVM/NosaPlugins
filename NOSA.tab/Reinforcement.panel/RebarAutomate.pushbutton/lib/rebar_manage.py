@@ -4,6 +4,7 @@ NOSA.RebarAutomate — phase 11 tools, the parts without Revit: bars grouped by 
 issue log of a drawing (T11.2) and the test for identical members (T11.3).
 """
 from __future__ import absolute_import, division, print_function, unicode_literals
+import math
 import os
 import sys
 
@@ -199,6 +200,78 @@ def clash_summary(rows, limit=12):
     if len(rows) > limit:
         lines.append(u'... and {} more.'.format(len(rows) - limit))
     return u'\n'.join(lines)
+
+
+def compare_prints(stored, current, tol_mm=1.0):
+    """
+    Host geometry prints (lists of mm and a type id) of the hosts that carry bars: stored when they were
+    reinforced / current. Returns {'changed': [ids], 'new': [ids] (no stored print), 'same': n}.
+    """
+    out = {'changed': [], 'new': [], 'same': 0}
+    for key in sorted(current, key=lambda k: (len(str(k)), str(k))):
+        old, now = (stored or {}).get(key), current[key]
+        if old is None:
+            out['new'].append(key)
+        elif len(old) != len(now) or any(abs(float(a) - float(b)) > tol_mm for a, b in zip(old, now)):
+            out['changed'].append(key)
+        else:
+            out['same'] += 1
+    return out
+
+
+def host_print(host):
+    """A host's geometry as numbers: type id, bounding box and location line ends in mm. None when unreadable."""
+    from nosa_utils.revit_helpers import get_id_value
+    try:
+        bb = host.get_BoundingBox(None)
+        vals = [float(get_id_value(host.GetTypeId()))]
+        for p in (bb.Min, bb.Max):
+            vals.extend(round(c * 304.8, 1) for c in (p.X, p.Y, p.Z))
+        loc = getattr(host, 'Location', None)
+        curve = getattr(loc, 'Curve', None)
+        if curve is not None:
+            for i in (0, 1):
+                q = curve.GetEndPoint(i)
+                vals.extend(round(c * 304.8, 1) for c in (q.X, q.Y, q.Z))
+        elif hasattr(loc, 'Rotation'):                  # a column or footing turned in place keeps its box
+            vals.append(round(math.degrees(loc.Rotation), 1))
+        return vals
+    except Exception:  # nosa-lint: disable=NOSA006 - a host that cannot be read is never taken as changed
+        return None
+
+
+def host_bar_ids(doc, hosts):
+    """{host id: set of the ids of the bars it carries} for these hosts."""
+    from Autodesk.Revit.DB.Structure import RebarHostData
+    from nosa_utils.revit_helpers import get_id_value
+    out = {}
+    for host in hosts:
+        data = RebarHostData.GetRebarHostData(host)
+        out[get_id_value(host.Id)] = set(get_id_value(r.Id) for r in data.GetRebarsInHost()) if data is not None else set()
+    return out
+
+
+def regenerated_hosts(before, after):
+    """The host ids that carry bars they did not before: the ones a run really reinforced."""
+    return [h for h, ids in after.items() if ids - before.get(h, set())]
+
+
+def reinforced_hosts(doc):
+    """{host id: element} of the hosts of the model's NOSA bars."""
+    from nosa_utils.revit_helpers import get_id_value
+    hosts = {}
+    for r in model_rebars(doc):
+        if not _text(r, u'NOSA_Rebar_Layer'):
+            continue
+        try:
+            hid = get_id_value(r.GetHostId())
+        except Exception:  # nosa-lint: disable=NOSA006 - a bar without a readable host is skipped
+            continue
+        if hid not in hosts:
+            host = doc.GetElement(r.GetHostId())
+            if host is not None:
+                hosts[hid] = host
+    return hosts
 
 
 def history_text(issues):
