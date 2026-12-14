@@ -12,7 +12,7 @@ _ext_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '
 if _ext_lib not in sys.path:
     sys.path.insert(0, _ext_lib)
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.revit_helpers import element_id_from_int, element_name
 
 # Import Logic Modules (absolute — lib_path injected by script.py)
 from logic_coords    import CoordinateLogic
@@ -303,7 +303,7 @@ class PileMasterWindow(NOSAWindow):
         self.scope_box_items = ObservableCollection[object]()
         
         for sb in sbs:
-            self.scope_box_items.Add(ScopeBoxItem(sb, getattr(sb, 'Name', None) or str(sb.Id)))
+            self.scope_box_items.Add(ScopeBoxItem(sb, element_name(sb) or str(sb.Id)))
             
         self.lbScopeBoxes.ItemsSource = self.scope_box_items
     

@@ -11,7 +11,7 @@ from Autodesk.Revit import DB
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
@@ -67,7 +67,7 @@ def check_elements_without_material(doc, categories=None):
                 if not has_material:
                     issues.append({
                         'id': get_id_value(el.Id),
-                        'name': getattr(el, 'Name', str(el.Id)),
+                        'name': (element_name(el) or str(el.Id)),
                         'category': el.Category.Name if el.Category else 'Unknown',
                     })
             except Exception:
@@ -90,7 +90,7 @@ def check_elements_without_analytical(doc, categories=None):
                 if param and param.AsInteger() == 0:
                     issues.append({
                         'id': get_id_value(el.Id),
-                        'name': getattr(el, 'Name', str(el.Id)),
+                        'name': (element_name(el) or str(el.Id)),
                         'category': el.Category.Name if el.Category else 'Unknown',
                     })
             except Exception:
@@ -139,7 +139,7 @@ def check_orphan_foundations(doc, tolerance_mm=2000.0):
             if not has_col and not _under_other_foundation(f, fp):
                 issues.append({
                     'id': get_id_value(f.Id),
-                    'name': getattr(f, 'Name', str(f.Id)),
+                    'name': (element_name(f) or str(f.Id)),
                     'category': 'Structural Foundation',
                 })
         except Exception:
@@ -182,7 +182,7 @@ def check_parameter_completeness(doc, required_params=None):
                 if missing:
                     issues.append({
                         'id': get_id_value(el.Id),
-                        'name': getattr(el, 'Name', str(el.Id)),
+                        'name': (element_name(el) or str(el.Id)),
                         'category': el.Category.Name if el.Category else 'Unknown',
                         'missing': ', '.join(missing),
                     })
@@ -212,7 +212,7 @@ def check_level_offsets(doc, max_offset_mm=3000.0):
                     if p and abs(p.AsDouble()) > limit:
                         issues.append({
                             'id': get_id_value(el.Id),
-                            'name': getattr(el, 'Name', str(el.Id)),
+                            'name': (element_name(el) or str(el.Id)),
                             'category': el.Category.Name if el.Category else 'Unknown',
                             'offset_mm': round(p.AsDouble() * _uc10.FT_TO_MM, 0),
                         })
@@ -248,7 +248,7 @@ def check_duplicate_marks(doc):
                     mark_map[mark] = []
                 mark_map[mark].append({
                     'id': get_id_value(el.Id),
-                    'name': getattr(el, 'Name', str(el.Id)),
+                    'name': (element_name(el) or str(el.Id)),
                     'category': el.Category.Name if el.Category else 'Unknown',
                     'mark': mark,
                 })
@@ -294,7 +294,7 @@ def check_elements_not_on_level(doc):
                 if not has_level:
                     issues.append({
                         'id': get_id_value(el.Id),
-                        'name': getattr(el, 'Name', str(el.Id)),
+                        'name': (element_name(el) or str(el.Id)),
                         'category': el.Category.Name if el.Category else 'Unknown',
                     })
             except Exception:
@@ -318,7 +318,7 @@ def check_unhosted_rebar(doc):
                 if host_id is None or host_id == DB.ElementId.InvalidElementId:
                     issues.append({
                         'id': get_id_value(el.Id),
-                        'name': getattr(el, 'Name', str(el.Id)) or 'Rebar',
+                        'name': (element_name(el) or str(el.Id)) or 'Rebar',
                         'category': 'Structural Rebar',
                     })
             except Exception:

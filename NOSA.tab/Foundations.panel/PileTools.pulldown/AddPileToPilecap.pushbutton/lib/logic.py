@@ -600,7 +600,7 @@ def get_type_name(symbol):
     return param.AsString() if param else "<No Type>"
 
 def get_family_name(symbol):
-    return (getattr(symbol.Family, 'Name', None) or "<No Family>") if symbol.Family else "<No Family>"
+    return (element_name(symbol.Family) or "<No Family>") if symbol.Family else "<No Family>"
 
 def symbol_sort_key(symbol):
     """Sort pile symbols with preferred families first, then by size."""
@@ -633,7 +633,7 @@ def get_slab_elevations(slab_element):
     if top_z is None or bottom_z is None:
         for param in slab_element.Parameters:
             try:
-                name = (getattr(param.Definition, 'Name', None) or u'').lower()
+                name = (element_name(param.Definition) or u'').lower()
                 if param.HasValue and param.StorageType == DB.StorageType.Double:
                     if 'elevation at top' in name or 'elevacion superior' in name:
                         top_z = param.AsDouble()
@@ -1069,7 +1069,7 @@ def find_next_core_number(doc):
     pattern = re.compile(r'^Core (\d+)$', re.IGNORECASE)
     max_num = 0
     for g in all_groups:
-        name = getattr(g, 'Name', None) or element_name(g.GroupType)
+        name = element_name(g) or element_name(g.GroupType)
         m = pattern.match(name)
         if m:
             num = int(m.group(1))

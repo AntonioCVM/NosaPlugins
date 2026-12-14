@@ -36,7 +36,7 @@ def type_family_type_label(el_type):
         if isinstance(el_type, DB.FamilySymbol):
             fn = u''
             try:
-                if el_type.Family and getattr(el_type.Family, 'Name', None):
+                if el_type.Family and element_name(el_type.Family):
                     fn = unicode(el_type.Family.Name)
             except Exception:
                 log_swallowed(_LOG, u'type_family_type_label')

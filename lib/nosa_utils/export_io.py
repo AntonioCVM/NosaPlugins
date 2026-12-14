@@ -84,13 +84,24 @@ def save_text(text, default_name=u'nosa_note', extension='txt'):
     return path
 
 
+try:
+    unicode
+except NameError:
+    unicode = str  # CPython 3 compat
+
+
 def _cell(v):
     if v is None:
         return u''
+    if isinstance(v, unicode):
+        return v
     try:
-        return str(v)
+        return unicode(v)
     except Exception:
-        return u''
+        try:
+            return str(v).decode('utf-8', 'replace')
+        except Exception:
+            return u''
 
 
 def write_csv(path, headers, rows):

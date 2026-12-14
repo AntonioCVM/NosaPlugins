@@ -296,7 +296,7 @@ def collect_report(doc, options):
 
 def get_levels(doc):
     levels = collect_levels(doc)
-    return [(getattr(lv, 'Name', None) or str(lv.Id), get_id_value(lv.Id)) for lv in levels]
+    return [(element_name(lv) or str(lv.Id), get_id_value(lv.Id)) for lv in levels]
 
 
 # ── export ────────────────────────────────────────────────────────────────────

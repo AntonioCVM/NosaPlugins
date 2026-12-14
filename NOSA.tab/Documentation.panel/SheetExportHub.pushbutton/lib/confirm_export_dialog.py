@@ -14,6 +14,7 @@ import os
 import System
 from System.Collections.ObjectModel import ObservableCollection
 from nosa_utils.base_window import NOSAWindow
+from nosa_utils.revit_helpers import element_name
 
 from validation import ExportValidator
 
@@ -68,7 +69,7 @@ class ConfirmExportDialog(NOSAWindow):
             try:
                 base_name = naming_builder.build_filename(el, project_params=project_params, is_view=is_views)
             except Exception:
-                base_name = getattr(el, 'Name', str(el.Id))
+                base_name = (element_name(el) or str(el.Id))
             if hasattr(el, 'SheetNumber'):
                 item_label = "{} - {}".format(el.SheetNumber, el.Name)
             else:
