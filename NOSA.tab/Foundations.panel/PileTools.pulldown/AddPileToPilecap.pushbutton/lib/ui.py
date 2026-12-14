@@ -22,7 +22,7 @@ if _lib not in sys.path:
 
 from nosa_utils import unit_conversion, ui_helpers
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.logging import Logger
 
 _logger = Logger(level='DEBUG')
@@ -489,7 +489,7 @@ class AddPileToPilecapWindow(NOSAWindow):
         if not level:
             from Autodesk.Revit import DB
             levels = list(DB.FilteredElementCollector(self.doc).OfClass(DB.Level))
-            names = [getattr(n, 'Name', None) or str(n.Id) for n in levels]
+            names = [element_name(n) or str(n.Id) for n in levels]
             pick = forms.SelectFromList.show(names, title=u'Select level for piles')
             if pick is None:
                 return

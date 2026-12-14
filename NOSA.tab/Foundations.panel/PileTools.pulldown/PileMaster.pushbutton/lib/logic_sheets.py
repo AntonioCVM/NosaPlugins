@@ -4,6 +4,7 @@ Logic for Sheet/Scope Box visibility.
 """
 from Autodesk.Revit import DB
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 from nosa_utils.dynamic_params import ensure_dynamic_bound
 _LOG = u'pilemaster'
@@ -24,7 +25,7 @@ class SheetLogic:
         for z in zone_names:
             # Simple fuzzy match
             for sb in scope_boxes:
-                sb_name = getattr(sb, 'Name', None) or u''
+                sb_name = element_name(sb) or u''
                 if z.lower() in sb_name.lower():
                     mapping[z] = sb
                     break

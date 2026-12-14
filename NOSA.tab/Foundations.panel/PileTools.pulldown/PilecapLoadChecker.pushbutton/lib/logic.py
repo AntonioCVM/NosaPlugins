@@ -7,7 +7,7 @@ import math
 import os
 from Autodesk.Revit import DB
 from nosa_utils.json_io import read_json, write_json
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils import analytical as _analytical
 from nosa_utils import geometry as _geometry
 from nosa_utils import unit_conversion as _uc10
@@ -315,7 +315,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                 piles  = _piles_on_pilecap(el, foundations)
                 issues = _check_single_element(el, rules, piles)
                 try:
-                    cap_name = getattr(el, 'Name', str(el.Id))
+                    cap_name = (element_name(el) or str(el.Id))
                 except Exception:
                     cap_name = str(el.Id)
                     log_swallowed(_LOG, u'check_all_pilecaps#name')
@@ -354,7 +354,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                 piles  = _piles_on_pilecap(el, foundations)
                 issues = _check_single_element(el, rules, piles)
                 try:
-                    el_name = getattr(el, 'Name', str(el.Id))
+                    el_name = (element_name(el) or str(el.Id))
                 except Exception:
                     el_name = str(el.Id)
                     log_swallowed(_LOG, u'check_all_pilecaps#name')
@@ -382,7 +382,7 @@ def check_all_pilecaps(doc, phase_id=None, selected_bics=None, rules=None):
                 piles  = _piles_on_pilecap(el, foundations)
                 issues = _check_single_element(el, rules, piles)
                 try:
-                    el_name = getattr(el, 'Name', str(el.Id))
+                    el_name = (element_name(el) or str(el.Id))
                 except Exception:
                     el_name = str(el.Id)
                     log_swallowed(_LOG, u'check_all_pilecaps#name')

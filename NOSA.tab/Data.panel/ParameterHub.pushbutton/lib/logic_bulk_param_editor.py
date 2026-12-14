@@ -49,7 +49,7 @@ def _fam_type_label(el):
             cn = ensure_text(el.Category.Name)
         else:
             cn = u''
-        en = ensure_text(getattr(el, 'Name', None) or u'')
+        en = ensure_text(element_name(el) or u'')
         return en or cn
     except Exception:
         return u''
@@ -62,7 +62,7 @@ def _display_name(el):
     except Exception:
         log_swallowed(_LOG, u'_display_name')
     try:
-        return ensure_text(getattr(el, 'Name', None) or u'')
+        return ensure_text(element_name(el) or u'')
     except Exception:
         return u''
 

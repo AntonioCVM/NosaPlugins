@@ -6,6 +6,7 @@ import System.Windows
 from Autodesk.Revit import DB
 from pyrevit import forms
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_name
 _LOG = u'annotationhub'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__),
@@ -28,7 +29,7 @@ DimensionLogic = _dw_logic.DimensionLogic
 class _ViewItem(object):
     def __init__(self, element):
         self.Element   = element
-        self.Name      = getattr(element, 'Name', None) or u'—'
+        self.Name      = element_name(element) or u'—'
         self.IsChecked = False
 
 
@@ -162,7 +163,7 @@ class AnnotationHubWindow(NOSAWindow):
 
     def _ga_init(self):
         self._ga_view = self.doc.ActiveView
-        self.GA_TxtViewName.Text  = u'View: {}'.format(getattr(self._ga_view, 'Name', None) or u'—')
+        self.GA_TxtViewName.Text  = u'View: {}'.format(element_name(self._ga_view) or u'—')
         grids = _ga_logic.get_grids(self.doc)
         self.GA_TxtGridCount.Text = u'{} H-grids + {} V-grids'.format(
             len(grids['h']), len(grids['v']))
@@ -240,7 +241,7 @@ class AnnotationHubWindow(NOSAWindow):
         if not forms.alert(
             u'Automatic dimensions will be created on view:\n«{}»\n\n'
             u'Active modules: {}\n\nContinue?'.format(
-                getattr(self._ga_view, 'Name', None) or u'—', u', '.join(mods)),
+                element_name(self._ga_view) or u'—', u', '.join(mods)),
             yes=True, no=True
         ):
             return

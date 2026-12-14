@@ -7,7 +7,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.collectors import has_view_template, placed_view_ids
-from nosa_utils.revit_helpers import element_id_from_int, get_id_value, level_id_of
+from nosa_utils.revit_helpers import element_id_from_int, get_id_value, level_id_of, element_name
 _LOG = u'StructuralQA/drawing_checker'
 
 def _struct_cats():
@@ -59,7 +59,7 @@ def check_elements_without_level(doc):
             lvl_id = el.LevelId
             # Beams carry their level in INSTANCE_REFERENCE_LEVEL_PARAM, not LevelId
             if (lvl_id is None or lvl_id == DB.ElementId.InvalidElementId) and level_id_of(el) is None:
-                name = getattr(el, 'Name', None) or u'id:{}'.format(el.Id)
+                name = element_name(el) or u'id:{}'.format(el.Id)
                 issues.append(name)
         except Exception:
             log_swallowed(_LOG, u'check_elements_without_level')
@@ -137,7 +137,7 @@ def check_untagged_structural(doc, active_view=None):
             for el in col:
                 try:
                     if get_id_value(el.Id) not in tag_ids:
-                        name = getattr(el, 'Name', None) or u'id:{}'.format(el.Id)
+                        name = element_name(el) or u'id:{}'.format(el.Id)
                         issues.append(name)
                 except Exception:
                     log_swallowed(_LOG, u'check_untagged_structural#3')

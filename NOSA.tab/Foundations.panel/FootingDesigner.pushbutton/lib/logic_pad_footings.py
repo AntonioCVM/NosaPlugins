@@ -120,7 +120,7 @@ def collect_structural_columns(doc):
             rows.append({
                 'element':     col,
                 'id':          get_id_value(col.Id),
-                'type_name':   getattr(col, 'Name', u'?'),
+                'type_name':   (element_name(col) or u'?'),
                 'level':       lname,
                 'level_id':    lid,
                 'point':       pt,

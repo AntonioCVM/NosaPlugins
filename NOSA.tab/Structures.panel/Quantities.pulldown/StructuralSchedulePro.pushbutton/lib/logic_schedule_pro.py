@@ -8,7 +8,7 @@ _LOG = u'structuralschedulepro'
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
-from nosa_utils.revit_helpers import get_id_value, level_id_of
+from nosa_utils.revit_helpers import get_id_value, level_id_of, element_name
 from nosa_utils import unit_conversion as _uc10
 
 FT2M = _uc10.FT_TO_M
@@ -123,7 +123,7 @@ def collect_schedule(doc, categories, extra_params=None):
         for el in elements:
             try:
                 mark  = _param_str(el, BuiltInParameter.ALL_MODEL_MARK) or u'—'
-                tname = getattr(el, 'Name', u'—') or u'—'
+                tname = (element_name(el) or u'—') or u'—'
                 level = _level_name(doc, el)
                 len_m = _length_m(el)
                 mat   = _material(el)

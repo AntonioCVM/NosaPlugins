@@ -8,6 +8,7 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_name
 _LOG = u'StructuralQA/ifc_export_qa'
 
 
@@ -79,7 +80,7 @@ def check_pset_coverage(doc):
                 except Exception:
                     missing.append(pname)
             if len(missing) >= 3:
-                name = getattr(el, 'Name', None) or u'id:{}'.format(el.Id)
+                name = element_name(el) or u'id:{}'.format(el.Id)
                 issues.append(u'{} — missing: {}'.format(name, u', '.join(missing[:4])))
     if not issues:
         return QAResult(u'Property set coverage', 'green', 0,

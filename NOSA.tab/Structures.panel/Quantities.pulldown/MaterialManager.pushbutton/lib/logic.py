@@ -22,7 +22,7 @@ def _safe_name(el):
     Material (confirmed live); getattr() catches that internally and falls
     back, regardless of the underlying cause.
     """
-    return getattr(el, 'Name', None) or u'—'
+    return element_name(el) or u'—'
 
 
 def _mat_class(mat):

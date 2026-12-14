@@ -14,7 +14,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import get_id_value as _gid
+from nosa_utils.revit_helpers import get_id_value as _gid, element_name
 from nosa_utils.compat import ensure_text
 from nosa_utils.telemetry import log_error
 
@@ -292,7 +292,7 @@ class ParameterHubWindow(NOSAWindow):
             return
         source  = self._pi_elements[0]
         targets = self._pi_elements[1:]
-        name    = getattr(source, 'Name', str(source.Id))
+        name    = (element_name(source) or str(source.Id))
         if not forms.alert(
             u'Copy all writable parameters from:\n{}\n\nTo {} elements?'.format(
                 name, len(targets)),

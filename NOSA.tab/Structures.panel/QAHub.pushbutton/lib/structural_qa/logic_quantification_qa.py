@@ -6,7 +6,7 @@ Detects missing materials, volume outliers, zero-volume elements.
 """
 import math
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value, level_name
+from nosa_utils.revit_helpers import get_id_value, level_name, element_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'StructuralQA/quantification_qa'
@@ -250,7 +250,7 @@ def collect_concrete_quantities_v2(doc, selected_cats=None, selected_levels=None
 
                 rows.append({
                     'id':            get_id_value(el.Id),
-                    'name':          getattr(el, 'Name', str(el.Id)),
+                    'name':          (element_name(el) or str(el.Id)),
                     'category':      cat_name,
                     'level':         level,
                     'material_name': mat_name,
@@ -291,7 +291,7 @@ def collect_steel_quantities(doc, excluded_families=None, exclude_existing_phase
                 weight   = round(vol_m3 * STEEL_DENSITY_KGM3, 1)
                 rows.append({
                     'id':            el_id,
-                    'name':          getattr(el, 'Name', str(el.Id)),
+                    'name':          (element_name(el) or str(el.Id)),
                     'category':      cat_name,
                     'level':         level,
                     'material_name': mat_name,

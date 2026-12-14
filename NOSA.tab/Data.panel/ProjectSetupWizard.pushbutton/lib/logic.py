@@ -6,6 +6,7 @@ levels, title block sheets, project parameters.
 """
 from Autodesk.Revit import DB
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.revit_helpers import element_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'projectsetupwizard'
@@ -97,7 +98,7 @@ def create_standard_levels(doc):
     created = 0
     with nosa_tx.revit_transaction('NOSA Setup — Create Levels'):
         for name, elev_mm in _DEFAULT_LEVELS:
-            already = any(getattr(lv, 'Name', None) == name for lv in existing)
+            already = any(element_name(lv) == name for lv in existing)
             if already:
                 continue
             try:
@@ -145,7 +146,7 @@ def get_project_info(doc):
     """Return dict of current project information."""
     pi = doc.ProjectInformation
     return {
-        'name':    getattr(pi, 'Name',       '') or '',
+        'name':    element_name(pi) or '',
         'number':  getattr(pi, 'Number',     '') or '',
         'client':  getattr(pi, 'ClientName', '') or '',
         'address': getattr(pi, 'Address',    '') or '',

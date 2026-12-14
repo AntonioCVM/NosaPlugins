@@ -5,7 +5,7 @@ Uses warning_rules.json to map descriptions to severity + action.
 """
 import os
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.json_io import read_json
@@ -42,7 +42,7 @@ def _element_label(doc, eid):
         if el is None:
             return 'ID:{}'.format(get_id_value(eid))
         cat  = el.Category.Name if el.Category else ''
-        name = getattr(el, 'Name', '') or ''
+        name = element_name(el) or ''
         return '{} {}'.format(cat, name).strip() or 'ID:{}'.format(get_id_value(eid))
     except Exception:
         return 'ID:{}'.format(get_id_value(eid))

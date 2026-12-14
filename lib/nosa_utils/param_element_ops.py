@@ -3,7 +3,7 @@
 
 from Autodesk.Revit import DB
 
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
@@ -279,7 +279,7 @@ def preview_apply_strings(tuples, max_rows=12):
             if el is not None:
                 eid = unicode(get_id_value(el.Id))
                 try:
-                    nm = getattr(el, 'Name', None)
+                    nm = element_name(el)
                     if nm is not None:
                         lbl = unicode(nm)
                 except Exception:

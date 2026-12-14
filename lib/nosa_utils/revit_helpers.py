@@ -203,7 +203,7 @@ def set_parameter_value(element, param_name, value):
         
         # Set based on storage type
         if param.StorageType == StorageType.String:
-            param.Set(str(value) if value is not None else "")
+            param.Set(u'{}'.format(value) if value is not None else u'')
         elif param.StorageType == StorageType.Double:
             param.Set(float(value))
         elif param.StorageType == StorageType.Integer:

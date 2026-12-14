@@ -22,7 +22,7 @@ from pyrevit import forms
 
 from nosa_utils.base_window import NOSAWindow
 from nosa_utils.telemetry import log_swallowed
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.logging import Logger
 from nosa_utils import sheet_protocol as _sp
 _LOG = u'SheetExportHub/ui'
@@ -862,7 +862,7 @@ class SheetExportHubWindow(NOSAWindow):
                 for v in views:
                     if v is not None and hasattr(v, 'IsTemporaryHideIsolateActive') \
                             and v.IsTemporaryHideIsolateActive():
-                        name = getattr(v, 'Name', str(v.Id))
+                        name = (element_name(v) or str(v.Id))
                         if v.Id != el.Id:
                             name = u'{} → {}'.format(getattr(el, 'SheetNumber', ''), name)
                         flagged.append(name)
