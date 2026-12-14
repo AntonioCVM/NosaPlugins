@@ -475,6 +475,17 @@ class NOSAWindow(WPFWindow):
                 self.TxtStatus.Text = message
             except Exception:
                 log_swallowed(_LOG, u'SetLoading')
+        if is_loading:
+            self._paint_now()
+
+    def _paint_now(self):
+        """Let WPF draw what was just changed: the work that follows blocks the UI thread."""
+        try:
+            import System
+            from System.Windows.Threading import DispatcherPriority
+            self.Dispatcher.Invoke(System.Action(lambda: None), DispatcherPriority.Render)
+        except Exception:
+            log_swallowed(_LOG, u'_paint_now')
 
     def SetProgress(self, current, total, message=None):
         """
