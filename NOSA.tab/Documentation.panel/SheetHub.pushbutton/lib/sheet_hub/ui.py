@@ -519,6 +519,10 @@ class SheetHubWindow(NOSAWindow):
     def _visible_rows(self):
         return list(self._sheets_rows)
 
+    def _exportable_sheets(self):
+        ids = set(r._sheet_id for r in self._visible_rows())
+        return [d for d in self._sheets_data if d.get('id') in ids]
+
     def _rebind_sheets_grid(self):
         self._sheets_rows.Clear()
         for row in self._all_sheet_rows:
@@ -528,7 +532,7 @@ class SheetHubWindow(NOSAWindow):
         self.SheetsGrid.Items.Refresh()
 
     def _selected_row_count(self):
-        return sum(1 for r in self._all_sheet_rows if r.Selected)
+        return sum(1 for r in self._visible_rows() if r.Selected)
 
     def _update_duplicate_panel(self):
         Vis = System.Windows.Visibility
@@ -546,15 +550,15 @@ class SheetHubWindow(NOSAWindow):
         self.BtnSheetsCsv.IsEnabled = has
         self.BtnSheetsHtml.IsEnabled = has
         self.BtnSheetsSuggest.IsEnabled = has
-        apply_ready = any(self._row_apply_ready(r) for r in self._all_sheet_rows)
+        apply_ready = any(self._row_apply_ready(r) for r in self._visible_rows())
         self.BtnSheetsApply.IsEnabled = apply_ready and has
         approve_ready = self._sheets_suggested and any(
-            r.Selected and r.Status not in ('error', 'approved') for r in self._all_sheet_rows)
+            r.Selected and r.Status not in ('error', 'approved') for r in self._visible_rows())
         if hasattr(self, 'BtnSheetsApprove'):
             self.BtnSheetsApprove.IsEnabled = approve_ready
         if hasattr(self, 'BtnSheetsApproveAll'):
             self.BtnSheetsApproveAll.IsEnabled = self._sheets_suggested and any(
-                r.Status == 'change' for r in self._all_sheet_rows)
+                r.Status == 'change' for r in self._visible_rows())
         self._update_duplicate_panel()
 
     def _update_sheets_status_text(self, review, approved, err, ok=0):
@@ -597,7 +601,7 @@ class SheetHubWindow(NOSAWindow):
             self.BtnSheetsApprove.IsEnabled = False
         if hasattr(self, 'BtnSheetsApproveAll'):
             self.BtnSheetsApproveAll.IsEnabled = False
-        self._sheets_data = di.collect_sheets(self.doc, filter_text)
+        self._sheets_data = di.collect_sheets(self.doc, u'')
         for s in self._sheets_data:
             cur = sn.read_current_for_sheet(self.doc, s, cfg)
             row = UnifiedSheetRow(s, cur)
@@ -923,7 +927,7 @@ class SheetHubWindow(NOSAWindow):
             return
         try:
             di, _, _ = _hub_logics()
-            di.export_csv(self._sheets_data, path)
+            di.export_csv(self._exportable_sheets(), path)
             forms.alert(u'CSV exported:\n{}'.format(path))
         except Exception as e:
             forms.alert(u'Export failed: {}'.format(e))
@@ -935,7 +939,7 @@ class SheetHubWindow(NOSAWindow):
             return
         try:
             di, _, _ = _hub_logics()
-            di.export_html(self._sheets_data, path, di.get_project_name(self.doc))
+            di.export_html(self._exportable_sheets(), path, di.get_project_name(self.doc))
             import os as _os
             _os.startfile(path)
         except Exception as e:
@@ -1101,7 +1105,7 @@ class SheetHubWindow(NOSAWindow):
             self.TxtSheetsStatus.Text = u'Enter or select a package value.'
             return
         n = 0
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Selected:
                 row.Package = pkg
                 row.Approved = False
@@ -1137,7 +1141,7 @@ class SheetHubWindow(NOSAWindow):
     def SheetsDuplicate_Click(self, sender, args):
         from pyrevit import forms
         sources = []
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Selected:
                 el = row._element or self._get_sheet_element(row._sheet_id)
                 if el is not None:
