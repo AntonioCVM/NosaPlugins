@@ -10,6 +10,7 @@ from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils import sheet_protocol as _sp
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.export_io import open_csv
 _LOG = u'nosa_utils.drawing_index'
 
 # NOSA File Naming Protocol fields — in display order.
@@ -31,16 +32,8 @@ def get_unique_packages(doc):
 
 
 
-def _param_str(el, name_or_bip):
-    try:
-        if isinstance(name_or_bip, DB.BuiltInParameter):
-            p = el.get_Parameter(name_or_bip)
-        else:
-            p = el.LookupParameter(name_or_bip)
-        if p: return (p.AsString() or p.AsValueString() or '').strip()
-    except Exception:
-        log_swallowed(_LOG, u'_param_str')
-    return ''
+_param_str = _sp.param_str
+
 
 def get_all_sheet_param_names(doc):
     """
@@ -163,9 +156,7 @@ def export_csv(sheets, path, param_names=None):
     if not sheets:
         return
     names = param_names or _NOSA_PARAM_ORDER
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         header = ['#', 'Sheet Number', 'Sheet Name'] + [n for n in names if n not in ('Sheet Number','Sheet Name')] + ['Views']
         w.writerow(header)
         for i, s in enumerate(sheets, 1):

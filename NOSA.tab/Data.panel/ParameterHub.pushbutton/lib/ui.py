@@ -28,6 +28,7 @@ except ImportError:
 
 _here      = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
+from nosa_utils.export_io import open_csv
 _pi_logic  = load_module('ph_pi_logic',  os.path.join(_here, 'logic_param_inspector.py'))
 _be_logic  = load_module('ph_be_logic',  os.path.join(_here, 'logic_bulk_param_editor.py'))
 
@@ -307,9 +308,7 @@ class ParameterHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 header = ['Group', 'Parameter', 'Type', 'R/W', 'Consistent?']
                 for i in range(len(self._pi_elements)):
                     header.append('Element {}'.format(i + 1))

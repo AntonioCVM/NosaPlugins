@@ -25,6 +25,7 @@ _LOG = u'ModelHealthHub/ui'
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _hs_logic  = load_module('mhh_hs_logic',  os.path.join(_here, 'logic_health_score.py'))
 _wt_logic  = load_module('mhh_wt_logic',  os.path.join(_here, 'logic_warnings_triage.py'))
 _sc_logic  = load_module('mhh_sc_logic',  os.path.join(_here, 'logic_model_sync.py'))
@@ -362,9 +363,7 @@ class ModelHealthHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Check', 'Issues', 'Severity', 'Weight', 'Detail'])
                 for r in self._hs_rows:
                     w.writerow([r.Label, r.Count, r.Severity, r.Weight, r.Detail])
@@ -599,9 +598,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['#', 'Severity', 'Description', 'Elements', 'Count', 'Action'])
                 for r in self._wt_all_rows:
                     w.writerow([r.Index, r.Severity, r.Description,
@@ -682,9 +679,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Status', 'Mark', 'Calc section', 'Revit section',
                             'Calc L (m)', 'Revit L (m)', 'Calc level', 'Revit level', 'Revit ID'])
                 for r in self._sc_rows:
@@ -765,9 +760,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
             return
         try:
             keys = ['severity', 'etype', 'mark', 'level', 'id', 'issue']
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow([u'Severity', u'Type', u'Mark', u'Level', u'ID', u'Issue'])
                 for r in self._ah_rows:
                     w.writerow([r.get(k, '') for k in keys])
@@ -902,9 +895,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         path = forms.save_file(file_ext='csv')
         if not path: return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Severity', 'Category', 'Level', 'Name', 'Check'])
                 for r in self._cc_rows:
                     w.writerow([r.Severity, r.Category, r.Level, r.Name, r.Check])

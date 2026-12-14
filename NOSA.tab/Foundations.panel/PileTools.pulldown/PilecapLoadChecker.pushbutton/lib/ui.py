@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
-import io
 import os
 import sys
-import csv
 
 import System.Windows
 from System.Collections.ObjectModel import ObservableCollection
@@ -18,6 +16,7 @@ from nosa_utils import unit_conversion as _uc10
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.bootstrap import load_module
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _logic = load_module('pilechk_logic', os.path.join(os.path.dirname(__file__), 'logic.py'))
 
 
@@ -241,9 +240,7 @@ class PilecapLoadCheckerWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow([u'Status', u'Type', u'Name', u'Piles',
                             u'N (kN)', u'Mx (kN·m)', u'My (kN·m)',
                             u'Utilisation', u'Load Check', u'Issues'])

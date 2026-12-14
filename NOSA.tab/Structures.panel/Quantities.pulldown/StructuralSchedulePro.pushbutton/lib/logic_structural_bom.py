@@ -21,6 +21,7 @@ STEEL_DENSITY_KG_M3 = 7850.0
 
 # ── structural categories ──────────────────────────────────────────────────────
 from nosa_utils.structural_filters import is_structural_wall as _is_structural_wall
+from nosa_utils.export_io import open_csv
 
 
 CATEGORIES = [
@@ -476,9 +477,7 @@ def export_csv(rows, totals, path):
     headers = ['Group', 'Category', 'Family', 'Type', 'Level', 'Material',
                'Mat. Type', 'No.', 'Vol.(m³)', 'Area(m²)', 'Length(m)',
                'Rebar(kg)', 'Steel(kg)', 'Est.Wt.']
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(headers)
         for r in rows:
             w.writerow([

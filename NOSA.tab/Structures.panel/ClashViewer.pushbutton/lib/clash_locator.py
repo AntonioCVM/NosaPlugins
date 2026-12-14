@@ -9,7 +9,7 @@ from nosa_utils.revit_helpers import get_id_value, element_id_from_int, element_
 from nosa_utils.telemetry import log_swallowed
 
 _LOG = u'ClashViewer.locator'
-_MM_TO_FT = 1.0 / 304.8
+from nosa_utils.unit_conversion import MM_TO_FT as _MM_TO_FT
 
 FOUND_HOST = u'host'
 FOUND_LINK = u'link'

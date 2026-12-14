@@ -9,6 +9,7 @@ if _lib not in sys.path:
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _LOG = u'StructuralQA/family_audit'
 
 # StorageType.None is a reserved Python keyword — use getattr to access it
@@ -181,9 +182,7 @@ def purge_families(doc, family_ids):
 
 def export_to_csv(rows, path):
     """Write audit rows to a CSV file."""
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['Category', 'Family Name', 'Types', 'Instances',
                     'Size (MB)', 'Param Fill %', 'Editable'])
         for r in rows:

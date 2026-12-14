@@ -10,6 +10,7 @@ from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import analytical as _analytical
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.export_io import open_csv
 _LOG = u'ModelHealthHub/foundation_loads'
 FT2M  = _uc10.FT_TO_M
 
@@ -207,9 +208,7 @@ def export_csv(rows, path):
                'N (kN)', 'Vx (kN)', 'Vy (kN)', 'Mx (kN·m)', 'My (kN·m)', 'Nodes']
     keys    = ['id', 'mark', 'etype', 'level', 'loc',
                'N_kN', 'Vx_kN', 'Vy_kN', 'Mx_kNm', 'My_kNm', 'nodes']
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(headers)
         for r in rows:
             w.writerow([r.get(k, '') for k in keys])

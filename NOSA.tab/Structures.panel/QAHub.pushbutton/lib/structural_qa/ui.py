@@ -21,6 +21,7 @@ _LOG = u'StructuralQA/ui'
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _cr_logic = load_module('sqa_cr_logic', os.path.join(_here, 'logic_clash_report.py'))
 _dc_logic = load_module('sqa_dc_logic', os.path.join(_here, 'logic_drawing_checker.py'))
 _fa_logic = load_module('sqa_fa_logic', os.path.join(_here, 'logic_family_audit.py'))
@@ -388,9 +389,7 @@ class StructuralQAWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['#', 'Severity', 'Volume (m³)',
                             'Element 1', 'Category 1', 'ID 1',
                             'Element 2', 'Category 2', 'ID 2'])
@@ -1058,9 +1057,7 @@ class StructuralQAWindow(NOSAWindow):
         path = forms.save_file(file_ext='csv')
         if not path: return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Coverage', '{}%'.format(self._rc_data['coverage_pct'])])
                 w.writerow([])
                 w.writerow(['Category','With rebar','Without rebar','Coverage %'])
@@ -1317,9 +1314,7 @@ class StructuralQAWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['=== CONCRETE QUANTITIES ==='])
                 w.writerow(['Category', 'Material', 'Level', 'Volume m3', 'Area m2', 'Count'])
                 for r in self._qq_quant_rows:

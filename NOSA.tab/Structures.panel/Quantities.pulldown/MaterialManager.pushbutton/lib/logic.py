@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import io
 """Material Manager Logic — audit and clean up Revit materials."""
 import sys, os, csv
 from Autodesk.Revit import DB
@@ -11,6 +10,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value, get_element_type_name, element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 
 
 # ── material asset helpers ────────────────────────────────────────────────────
@@ -133,9 +133,7 @@ def delete_materials(doc, material_ids):
 
 
 def export_csv(rows, path):
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['Name', 'Class', 'Category', 'Use Count', 'Status'])
         for r in rows:
             w.writerow([
@@ -542,9 +540,7 @@ def assign_material_to_types(doc, element_ids, material_id, diagnostics=None):
 
 
 def export_element_materials_csv(rows, path):
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['Element ID', 'Category', 'Level', 'Type', 'Material', 'Missing', 'Proposed'])
         for r in rows:
             w.writerow([

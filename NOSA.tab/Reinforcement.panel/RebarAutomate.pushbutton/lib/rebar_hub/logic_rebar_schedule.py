@@ -14,6 +14,7 @@ from nosa_utils.rebar_read import read_rebar
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarhub.schedule'
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.export_io import open_csv
 FT2MM  = _uc10.FT_TO_MM
 FT2M   = _uc10.FT_TO_M
 
@@ -497,9 +498,7 @@ def export_xlsx(rows, totals, path, project_name=''):
 
 
 def export_csv(rows, totals, path):
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(_HEADERS)
         for r in rows:
             w.writerow([
