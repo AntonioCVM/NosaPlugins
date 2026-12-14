@@ -245,11 +245,16 @@ class StructuralQAWindow(NOSAWindow):
     def _cr_load_categories(self):
         if self._cr_categories_loaded:
             return
-        self._cr_categories_loaded = True
-        for name, cat in _cr_structural_cats():
-            elements = self._cr_engine.collect_elements_by_category(cat)
-            if elements:
-                self._cr_categories.Add(CR_CategoryItem(name, cat, len(elements)))
+        try:
+            for name, cat in _cr_structural_cats():
+                elements = self._cr_engine.collect_elements_by_category(cat)
+                if elements:
+                    self._cr_categories.Add(CR_CategoryItem(name, cat, len(elements)))
+            self._cr_categories_loaded = True
+        except Exception as ex:
+            self._cr_categories.Clear()
+            log_swallowed(_LOG, u'_cr_load_categories')
+            forms.alert(u'The category list could not be loaded: {}'.format(ex))
 
     def CR_Run_Click(self, sender, args):
         selected = list(self.CR_ListCategories.SelectedItems) if self.CR_ListCategories.SelectedItems else []

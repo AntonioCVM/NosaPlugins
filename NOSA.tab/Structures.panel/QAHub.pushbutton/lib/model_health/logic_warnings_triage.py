@@ -128,6 +128,15 @@ def _detect_fix_type(description):
     return None
 
 
+def _is_room_separation(el):
+    try:
+        cat = el.Category
+        return bool(cat) and get_id_value(cat.Id) == int(DB.BuiltInCategory.OST_RoomSeparationLines)
+    except Exception:
+        log_swallowed(_LOG, u'_is_room_separation')
+        return False
+
+
 def _label(el):
     name = element_name(el) or u''
     cat = u''
@@ -160,12 +169,8 @@ def preview_auto_fix(doc, warning_row_data):
                     log_swallowed(_LOG, u'preview_auto_fix')
     elif fix_type == 'delete_room_separation':
         for el in elements:
-            try:
-                cat = el.Category
-                if cat and cat.Id == DB.ElementId(DB.BuiltInCategory.OST_RoomSeparationLines):
-                    lines.append(u'Delete room separation line {}'.format(_label(el)))
-            except Exception:
-                log_swallowed(_LOG, u'preview_auto_fix')
+            if _is_room_separation(el):
+                lines.append(u'Delete room separation line {}'.format(_label(el)))
     return lines
 
 
@@ -244,9 +249,7 @@ def _fix_delete_room_separation(doc, element_ids):
                     el = doc.GetElement(element_id_from_int(eid))
                     if el is None:
                         continue
-                    cat = el.Category
-                    if cat and cat.Id == DB.ElementId(
-                            DB.BuiltInCategory.OST_RoomSeparationLines):
+                    if _is_room_separation(el):
                         doc.Delete(el.Id)
                         deleted += 1
                 except Exception:

@@ -172,6 +172,10 @@ class StructuralTypeManagerWindow(NOSAWindow):
         self.ChkDarkMode.IsChecked = cfg.get(u'dark_mode', self.dark_mode)
         self._reload_presets_combo()
         self.ComboCategory.SelectionChanged += self.Category_Changed
+        self.Loaded += self._on_first_shown
+
+    def _on_first_shown(self, sender, args):
+        self.Loaded -= self._on_first_shown
         self._scan(quiet=True)
 
     def _set_loading(self, on, msg=u''):
@@ -259,8 +263,14 @@ class StructuralTypeManagerWindow(NOSAWindow):
                     if getattr(pk, 'Code', None) == cc:
                         self.ComboCategory.SelectedIndex = idx
                         break
-            self.TxtFamFilter.Text = hit.get(u'fam_filter', u'') or u''
-            self.TxtTypeFilter.Text = hit.get(u'type_filter', u'') or u''
+            fam_txt = hit.get(u'fam_filter', u'') or u''
+            typ_txt = hit.get(u'type_filter', u'') or u''
+            for combined in (fam_txt, typ_txt):
+                if u' — ' in combined:  # older presets typed "Family — Type" in one box
+                    fam_txt, typ_txt = [p.strip() for p in combined.split(u' — ', 1)]
+                    break
+            self.TxtFamFilter.Text = fam_txt
+            self.TxtTypeFilter.Text = typ_txt
             self.TxtParamFilter.Text = hit.get(u'txt_param_filter', u'') or u''
             try:
                 self.ComboParamScope.SelectedIndex = min(
@@ -355,6 +365,17 @@ class StructuralTypeManagerWindow(NOSAWindow):
     def _scan(self, quiet=False):
         if self._preset_loading:
             return
+        self._set_loading(True, u'Scanning types…')
+        try:
+            self._scan_types(quiet)
+        except Exception as ex:
+            log_swallowed(_LOG, u'StructuralTypeManagerWindow._scan')
+            if not quiet:
+                forms.alert(u'Scan failed: {}'.format(ex))
+        finally:
+            self._set_loading(False)
+
+    def _scan_types(self, quiet):
         ci = self.ComboCategory.SelectedItem
         if not ci:
             if not quiet:
@@ -370,8 +391,8 @@ class StructuralTypeManagerWindow(NOSAWindow):
         self._types = elems
         if not elems:
             if not quiet:
-                forms.alert(u'No matching types.')
-            self.TxtRowCount.Text = u'0 types'
+                forms.alert(hint or u'No matching types.')
+            self.TxtRowCount.Text = hint or u'0 types'
             self._types = []
             self._raw_param_specs = []
             self._rows.Clear()

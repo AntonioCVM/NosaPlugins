@@ -147,6 +147,7 @@ def gather_element_types(doc, bic_name, family_subs, type_subs,
                         continue
             except Exception:
                 log_swallowed(_LOG, u'gather_element_types')
+                continue
             types_list.append(et)
             if len(types_list) >= _TYPE_CAP:
                 break
