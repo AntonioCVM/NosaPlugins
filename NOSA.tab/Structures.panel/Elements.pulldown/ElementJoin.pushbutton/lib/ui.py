@@ -69,8 +69,47 @@ class ElementJoinWindow(NOSAWindow):
 
         cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self._restore_options(cfg)
         self._active_tab = 'join'
         self._update_tabs()
+
+    # ── remembered options ───────────────────────────────────────────────────
+
+    _CATEGORY_CHECKS = (('Floors', 'ChkFloors'), ('Framing', 'ChkFraming'), ('Columns', 'ChkColumns'),
+                        ('Walls', 'ChkWalls'), ('Foundations', 'ChkFoundations'),
+                        ('Roofs', 'ChkRoofs'), ('Ceilings', 'ChkCeilings'))
+
+    def _restore_options(self, cfg):
+        saved = cfg.get('last_options')
+        if not isinstance(saved, dict):
+            return
+        cats = saved.get('categories')
+        if isinstance(cats, list):
+            for name, ctl in self._CATEGORY_CHECKS:
+                getattr(self, ctl).IsChecked = name in cats
+        try:
+            tol = float(saved.get('tolerance_mm'))
+            if tol > 0 and tol < 1e9:
+                self.TxtTolerance.Text = u'{:g}'.format(tol)
+        except (TypeError, ValueError):
+            log_swallowed(_LOG, u'ElementJoinWindow._restore_options.tolerance')
+        if isinstance(saved.get('fix_existing'), bool):
+            self.ChkFixExisting.IsChecked = saved['fix_existing']
+        if isinstance(saved.get('require_overlap'), bool):
+            self.ChkOverlapOnly.IsChecked = saved['require_overlap']
+
+    def _remember_options(self):
+        try:
+            cfg = self.LoadConfig()
+            cfg['last_options'] = {
+                'categories': self._selected_categories(),
+                'tolerance_mm': self._tolerance_mm(),
+                'fix_existing': self.ChkFixExisting.IsChecked == True,
+                'require_overlap': self.ChkOverlapOnly.IsChecked == True,
+            }
+            self.SaveConfig(cfg)
+        except Exception:
+            log_swallowed(_LOG, u'ElementJoinWindow._remember_options')
 
     # ── priority helpers ─────────────────────────────────────────────────────
 
@@ -168,9 +207,10 @@ class ElementJoinWindow(NOSAWindow):
 
     def _tolerance_mm(self):
         try:
-            return float(self.TxtTolerance.Text)
+            value = float(self.TxtTolerance.Text)
         except (ValueError, TypeError):
             return 50.0
+        return value if 0 < value < 1e9 else 50.0
 
     # ── settings / scope helpers ─────────────────────────────────────────────
 
@@ -228,6 +268,7 @@ class ElementJoinWindow(NOSAWindow):
             self._run(preview=True)
 
     def _run(self, preview):
+        self._remember_options()
         self.SetLoading(True, 'Checking the elements...')
         self._rows.Clear()
         self.BtnExport.IsEnabled = False
@@ -237,6 +278,8 @@ class ElementJoinWindow(NOSAWindow):
             rows, tx_name = (self._manual_rows() if self._active_tab == 'manual' else self._batch_rows())
             if rows is None:
                 return
+            if not preview and not self._confirm(rows, tx_name):
+                return
             self.SetLoading(True, 'Processing {} pairs...'.format(len(rows)))
             results = _logic.execute(self.doc, rows, preview, tx_name)
         except Exception as e:
@@ -245,6 +288,19 @@ class ElementJoinWindow(NOSAWindow):
         finally:
             self.SetLoading(False)
         self._show(results, preview)
+
+    def _confirm(self, rows, tx_name):
+        """Ask before changing more than one pair (the model has no per-pair undo)."""
+        changing = sum(1 for r in rows if r.get('action') in _logic.DONE_STATUS)
+        if changing <= 1:
+            return True
+        self.SetLoading(False)
+        ok = forms.alert(u'{}: change {} pair(s) in the model?\n\nUse Preview to see them first. '
+                         u'Revit Undo reverts the whole run in one step.'.format(tx_name, changing),
+                         yes=True, no=True)
+        if ok:
+            self.SetLoading(True, 'Processing {} pairs...'.format(len(rows)))
+        return bool(ok)
 
     def _batch_rows(self):
         cats = self._selected_categories()
