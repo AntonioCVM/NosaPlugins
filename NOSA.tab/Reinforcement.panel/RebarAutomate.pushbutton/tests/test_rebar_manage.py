@@ -51,9 +51,31 @@ def test_same_member():
     assert not rm.same_member((5, (6000.0, 300.0, 600.0)), (5, (6100.0, 300.0, 600.0)))
 
 
+def test_compare_revisions_sizes_totals_and_changes():
+    a = {'bars': {'01': [10, 16, 2000], '02': [4, 10, 1000]}, 'revision': 'A', 'date': '2026-01-01'}
+    b = {'bars': {'01': [12, 16, 2000], '03': [2, 20, 1500]}, 'revision': 'B', 'date': '2026-02-01'}
+    cmp = rm.compare_revisions([a, b], 'A', 'B')
+    assert cmp['changes'] == ['01 number 10 -> 12', '02 removed', '03 added (2 H20 x 1500)'], cmp['changes']
+    sizes = dict((s, (ra, rb)) for s, ra, rb in cmp['sizes'])
+    assert sizes[16][0][0] == 10 and sizes[16][1][0] == 12 and sizes[10][1][0] == 0 and sizes[20][0][0] == 0
+    assert abs(sizes[16][0][2] - 10 * 256 / 162.2 * 2.0) < 1e-6          # 10 bars H16 x 2 m
+    assert cmp['total_a'][0] == 14 and cmp['total_b'][0] == 14
+    assert rm.compare_revisions([a, b], 'A', 'Z') is None
+    odd = {'bars': {'01': [10, 16, 2000.0], '09': None, '10': [4, 12]}, 'revision': 'C'}
+    same = rm.compare_revisions([a, dict(a, bars={'01': [10, 16, 2000.3], '02': [4, 10, 1000]}, revision='B')], 'A', 'B')
+    assert same['changes'] == [], same['changes']
+    row = rm.size_table(odd['bars'])[16]
+    assert row[0] == 10 and abs(row[1] - 20.0) < 1e-9 and len(rm.size_table(odd['bars'])) == 1
+    assert rm.revisions_of([a, a, b]) == ['A', 'B']
+    assert rm.revisions_of([a, b]) == ['A', 'B']
+    text = rm.comparison_markdown('4501', cmp)
+    assert '| H16 | 10 | 12 | +2 |' in text and '| Total | 14 | 14 | +0 |' in text and 'revision A to B' in text
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
     test_revisions_and_changes()
     test_same_member()
+    test_compare_revisions_sizes_totals_and_changes()
     print('test_rebar_manage: OK')

@@ -557,6 +557,29 @@ class ToolsMixin(object):
             drawing, entry['revision'], status, len(entry['bars']), entry['sheets'],
             u' Changes: ' + u'; '.join(entry['changes']) if entry['changes'] else u''))
 
+    def CompareRevisions_Click(self, sender, args):
+        if not getattr(self, '_is_loaded', False):
+            return
+        drawing = self._issue_drawing()
+        issues = (rebar_project.load(self.doc).get('issues') or {}).get(drawing, []) if drawing else []
+        revisions = rebar_manage.revisions_of(issues)
+        if len(revisions) < 2:
+            self._manage_status(u'Compare needs two issues of the drawing: issue it again after revising.')
+            return
+        if len(revisions) == 2:
+            chosen = revisions
+        else:
+            chosen = forms.SelectFromList.show(revisions, multiselect=True, title=u'RebarAutomate — Compare revisions',
+                                               button_name=u'Compare')
+            if not chosen or len(chosen) != 2:
+                return
+        chosen = sorted(chosen, key=revisions.index)
+        comparison = rebar_manage.compare_revisions(issues, chosen[0], chosen[1])
+        from pyrevit import script
+        script.get_output().print_md(rebar_manage.comparison_markdown(drawing, comparison))
+        self._manage_status(u'{}: revision {} compared with {} in the output window.'.format(
+            drawing, chosen[0], chosen[1]))
+
     def ReopenDrawing_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._reopen)
