@@ -83,17 +83,20 @@ class ElementJoinWindow(NOSAWindow):
         saved = cfg.get('last_options')
         if not isinstance(saved, dict):
             return
+        cats = saved.get('categories')
+        if isinstance(cats, list):
+            for name, ctl in self._CATEGORY_CHECKS:
+                getattr(self, ctl).IsChecked = name in cats
         try:
-            cats = saved.get('categories')
-            if isinstance(cats, list):
-                for name, ctl in self._CATEGORY_CHECKS:
-                    getattr(self, ctl).IsChecked = name in cats
-            if saved.get('tolerance_mm') is not None:
-                self.TxtTolerance.Text = u'{:g}'.format(float(saved['tolerance_mm']))
-            self.ChkFixExisting.IsChecked = bool(saved.get('fix_existing', self.ChkFixExisting.IsChecked))
-            self.ChkOverlapOnly.IsChecked = bool(saved.get('require_overlap', self.ChkOverlapOnly.IsChecked))
-        except Exception:
-            log_swallowed(_LOG, u'ElementJoinWindow._restore_options')
+            tol = float(saved.get('tolerance_mm'))
+            if tol > 0 and tol < 1e9:
+                self.TxtTolerance.Text = u'{:g}'.format(tol)
+        except (TypeError, ValueError):
+            log_swallowed(_LOG, u'ElementJoinWindow._restore_options.tolerance')
+        if isinstance(saved.get('fix_existing'), bool):
+            self.ChkFixExisting.IsChecked = saved['fix_existing']
+        if isinstance(saved.get('require_overlap'), bool):
+            self.ChkOverlapOnly.IsChecked = saved['require_overlap']
 
     def _remember_options(self):
         try:
@@ -204,9 +207,10 @@ class ElementJoinWindow(NOSAWindow):
 
     def _tolerance_mm(self):
         try:
-            return float(self.TxtTolerance.Text)
+            value = float(self.TxtTolerance.Text)
         except (ValueError, TypeError):
             return 50.0
+        return value if 0 < value < 1e9 else 50.0
 
     # ── settings / scope helpers ─────────────────────────────────────────────
 

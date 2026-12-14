@@ -656,13 +656,8 @@ class WaffleSlabBuilder:
         """Detect columns; use the zone choice made before the preview, else ask now."""
         num_cols = self.detect_columns(boundary_curves)
 
-        if 'zone_mode' in self.params:
-            zone_mode = self.params['zone_mode']
-            global_radius = self.params.get('zone_radius_mm')
-        elif num_cols > 0:
-            zone_mode, global_radius = ask_zone_config(num_cols, self.grid_spacing, self.output)
-        else:
-            zone_mode, global_radius = 'auto', None
+        zone_mode = self.params.get('zone_mode', 'auto')
+        global_radius = self.params.get('zone_radius_mm')
 
         if zone_mode != 'skip':
             self.compute_solid_zones(mode=zone_mode, global_radius=global_radius)
@@ -731,7 +726,10 @@ class WaffleSlabBuilder:
             )
             if not self.main_slab:
                 raise Exception("Failed to create waffle slab floor")
-            t1.Commit()
+            if t1.Commit() != DB.TransactionStatus.Committed:
+                self.main_slab = None
+                self.output.print_md(u"❌ **Error**: Revit rolled back the waffle slab floor.")
+                return False
         except Exception as e:
             if t1.HasStarted() and not t1.HasEnded():
                 t1.RollBack()
@@ -761,7 +759,8 @@ class WaffleSlabBuilder:
                     self.output.print_md(
                         u"⚠ Could not join main slab and compression slab "
                         u"(both created, seam may remain visible): {}".format(str(e)))
-            t2.Commit()
+            if t2.Commit() != DB.TransactionStatus.Committed:
+                self.topping_slab = None
         except Exception as e:
             if t2.HasStarted() and not t2.HasEnded():
                 t2.RollBack()
@@ -782,17 +781,29 @@ class WaffleSlabBuilder:
 
     def generate_waffle_slab(self, boundary_curves, level=None):
         group = DB.TransactionGroup(self.doc, u"NOSA — Waffle slab")
-        group.Start()
+        try:
+            if group.Start() != DB.TransactionStatus.Started:
+                raise Exception("Revit could not start the transaction group")
+        except Exception as e:
+            self.output.print_md(u"❌ **Error**: {}".format(str(e)))
+            group.Dispose()
+            return False
         ok = False
         try:
             ok = self._generate_waffle_slab(boundary_curves, level)
-            return ok
         finally:
-            if ok:
-                group.Assimilate()
-            else:
-                group.RollBack()
-            group.Dispose()
+            try:
+                if group.HasStarted() and not group.HasEnded():
+                    if ok:
+                        ok = group.Assimilate() == DB.TransactionStatus.Committed
+                    else:
+                        group.RollBack()
+            except Exception:
+                log_swallowed(_LOG, u'generate_waffle_slab.group_end')
+                ok = False
+            finally:
+                group.Dispose()
+        return ok
 
     def _generate_waffle_slab(self, boundary_curves, level=None):
         try:
@@ -834,18 +845,23 @@ def ask_zone_config(num_cols, grid_spacing, output=None):
         ['Automatic (from column size)', 'Custom global radius', 'Skip solid zones'],
         message='Configure solid zones around {} columns:'.format(num_cols)
     )
+    if zone_config is None:
+        return None
     if zone_config == 'Custom global radius':
         radius_str = forms.ask_for_string(
             prompt='Enter solid zone radius in mm\n(distance from column center):',
             default=str(int(grid_spacing * 1.5)),
             title='Solid Zone Radius'
         )
-        if radius_str:
-            try:
-                return 'global', int(radius_str)
-            except ValueError:
-                if output:
-                    output.print_md(u"⚠ Invalid radius, using automatic mode")
+        if radius_str is None:
+            return None
+        try:
+            radius = int(radius_str)
+            if radius > 0:
+                return 'global', radius
+        except ValueError:
+            log_swallowed(_LOG, u'ask_zone_config.radius')
+        forms.alert(u'The radius must be a whole number above 0 mm; using automatic zones.')
     elif zone_config == 'Skip solid zones':
         return 'skip', None
     return 'auto', None
@@ -855,13 +871,11 @@ def choose_zone_config(doc, params, boundary):
     """Store the solid-zone choice in params so the preview and the build agree."""
     min_x, max_x, min_y, max_y = boundary_bbox_xy(boundary)
     num_cols = len(_columns_in_extents(doc, min_x, max_x, min_y, max_y))
-    if num_cols:
-        mode, radius = ask_zone_config(num_cols, params['intereje'])
-    else:
-        mode, radius = 'auto', None
-    params['zone_mode'] = mode
-    params['zone_radius_mm'] = radius
-    return num_cols
+    choice = ask_zone_config(num_cols, params['intereje']) if num_cols else ('auto', None)
+    if choice is None:
+        return False
+    params['zone_mode'], params['zone_radius_mm'] = choice
+    return True
 
 
 def select_boundary_curves(doc, uidoc):

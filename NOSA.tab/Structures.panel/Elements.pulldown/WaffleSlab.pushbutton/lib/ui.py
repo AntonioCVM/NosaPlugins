@@ -167,9 +167,12 @@ class WaffleSlabWindow(NOSAWindow):
 
         self.Hide()
         try:
-            _logic.choose_zone_config(self.doc, params, boundary)
+            chosen = _logic.choose_zone_config(self.doc, params, boundary)
         finally:
             self.Show()
+        if not chosen:
+            self.LogLine(u'Cancelled at the solid-zone choice.')
+            return
 
         try:
             if not _logic.show_preview(self.doc, params, boundary, _preview.WafflePreviewWindow):
