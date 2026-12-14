@@ -543,7 +543,8 @@ class ToolsMixin(object):
 
     def _make_cages(self):
         hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
-        hosts = [h for h in hosts if h is not None and not isinstance(h, DB.Structure.Rebar)]
+        from Autodesk.Revit.DB.Structure import Rebar
+        hosts = [h for h in hosts if h is not None and not isinstance(h, Rebar)]
         if not hosts:
             self._manage_status(u'Select the reinforced elements to group into cages first.')
             return
@@ -552,8 +553,11 @@ class ToolsMixin(object):
         made, skipped = result['made'], result['skipped']
         unnamed = []
         if made:
-            with nosa_tx.revit_transaction(u'NOSA — Name cages'):
-                unnamed = rebar_manage.name_cages(self.doc, made)
+            try:
+                with nosa_tx.revit_transaction(u'NOSA — Name cages'):
+                    unnamed = rebar_manage.name_cages(self.doc, made)
+            except Exception:
+                unnamed = [m[2] for m in made]                      # the cages exist; only their names are lost
         why = u' Not made: {}.'.format(u'; '.join(u'{} ({})'.format(h, r) for h, r in skipped[:4])) if skipped else u''
         if unnamed:
             why += u' {} cage(s) kept the name Revit gave them.'.format(len(unnamed))

@@ -448,13 +448,20 @@ def provided_steel(doc, members):
 
 def cage_name(label, taken):
     """A name for a cage that no assembly of the model carries yet: 'Cage B1', then 'Cage B1 (2)' ..."""
-    base = u'Cage {}'.format(label)
+    base = u'Cage {}'.format(u''.join(c for c in u'{}'.format(label) if c not in u'\\:{}[]|;<>?~').strip())
     name, n = base, 2
     taken = set(t.lower() for t in taken)
     while name.lower() in taken:
         name = u'{} ({})'.format(base, n)
         n += 1
     return name
+
+
+def _quantity(bar):
+    try:
+        return int(bar.Quantity)
+    except Exception:  # nosa-lint: disable=NOSA006 - a bar without a quantity counts once
+        return 1
 
 
 def assemble_cages(doc, hosts):
@@ -468,12 +475,17 @@ def assemble_cages(doc, hosts):
     from Autodesk.Revit import DB
     from Autodesk.Revit.DB import AssemblyInstance
     from Autodesk.Revit.DB.Structure import RebarHostData
-    from nosa_utils.revit_helpers import get_id_value, element_name
+    from nosa_utils.revit_helpers import get_id_value
     taken = set()
     for a in DB.FilteredElementCollector(doc).OfClass(AssemblyInstance):
         try:
             taken.add(a.AssemblyTypeName or u'')
         except Exception:  # nosa-lint: disable=NOSA006 - an assembly without a readable name only skips the clash check
+            continue
+    for t in DB.FilteredElementCollector(doc).OfClass(DB.AssemblyType):
+        try:
+            taken.add(t.Name or u'')
+        except Exception:  # nosa-lint: disable=NOSA006 - a type whose name cannot be read only skips the clash check
             continue
     category = DB.ElementId(DB.BuiltInCategory.OST_Rebar)
     made, skipped = [], []
@@ -503,7 +515,7 @@ def assemble_cages(doc, hosts):
             skipped.append((hid, u'{}'.format(e)))
             continue
         taken.add(name)
-        made.append((hid, get_id_value(assembly.Id), name, len(bars)))
+        made.append((hid, get_id_value(assembly.Id), name, sum(_quantity(r) for r in bars)))
     return {'made': made, 'skipped': skipped}
 
 
@@ -514,7 +526,11 @@ def name_cages(doc, made):
     failed = []
     for hid, aid, name, bars in made:
         try:
-            doc.GetElement(element_id_from_int(aid)).AssemblyTypeName = name
+            assembly = doc.GetElement(element_id_from_int(aid))
+            if not isinstance(assembly, AssemblyInstance):
+                failed.append(name)                                # the cage is gone
+                continue
+            assembly.AssemblyTypeName = name
         except Exception:  # nosa-lint: disable=NOSA006 - the cage keeps Revit's own name
             failed.append(name)
     return failed

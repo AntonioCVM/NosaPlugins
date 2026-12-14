@@ -127,6 +127,7 @@ def test_cage_names_never_repeat():
     assert rm.cage_name('B1', ['Cage B1']) == 'Cage B1 (2)'
     assert rm.cage_name('B1', ['cage b1', 'Cage B1 (2)']) == 'Cage B1 (3)'
     assert rm.cage_name(1521840, ['Cage B1']) == 'Cage 1521840'
+    assert rm.cage_name('B:1|{x}', []) == 'Cage B1x'
 
 
 if __name__ == '__main__':
