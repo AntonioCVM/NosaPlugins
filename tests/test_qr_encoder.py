@@ -88,3 +88,30 @@ class CleanShareUrlTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DirectPathUrlTests(unittest.TestCase):
+    URL = (u'https://contoso.sharepoint.com/:f:/r/Shared%20Documents/Forms/AllItems.aspx?id=%2FShared%20Documents'
+           u'%2FShared%20Data%2F1%2E%20Projects%2F12345%20%2D%20Example%20House%2F3%2E%20Published%2FCURRENT'
+           u'&p=true&share=FAKETOKENFAKETOKENFAKETOKENFAKETOKENFAKETOKEN12')
+
+    def test_library_link_becomes_the_folder_path(self):
+        from nosa_utils.qr_encoder import direct_path_url
+        direct, ok = direct_path_url(self.URL)
+        self.assertTrue(ok)
+        self.assertEqual(direct, u'https://contoso.sharepoint.com/Shared%20Documents/Shared%20Data/'
+                                 u'1.%20Projects/12345%20-%20Example%20House/3.%20Published/CURRENT')
+
+    def test_accents_stay_encoded(self):
+        from nosa_utils.qr_encoder import direct_path_url
+        url = u'https://a.sharepoint.com/sites/x/Forms/AllItems.aspx?id=%2Fsites%2Fx%2FCaf%C3%A9%2FPlanos&p=true&e=zzzzzz'
+        self.assertEqual(direct_path_url(url), (u'https://a.sharepoint.com/sites/x/Caf%C3%A9/Planos', True))
+
+    def test_other_links_are_untouched(self):
+        from nosa_utils.qr_encoder import direct_path_url
+        for url in (u'https://example.com/Forms/AllItems.aspx?id=%2Fa',
+                    u'https://a.sharepoint.com/:f:/s/site/EsXXXXXXXX?e=abc',
+                    u'https://a.sharepoint.com/Forms/AllItems.aspx?p=true',
+                    u'https://a.sharepoint.com/Forms/AllItems.aspx?id=relative',
+                    u'plain text'):
+            self.assertEqual(direct_path_url(url), (url, False))
