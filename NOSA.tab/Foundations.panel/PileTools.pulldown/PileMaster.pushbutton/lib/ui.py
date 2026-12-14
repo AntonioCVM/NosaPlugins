@@ -495,6 +495,13 @@ class PileMasterWindow(NOSAWindow):
     # ── Report tab ────────────────────────────────────────────────────────────
 
     def GenerateReport_Click(self, sender, args):
+        self.SetLoading(True, u'Collecting piles\u2026')
+        try:
+            self._generate_report(sender, args)
+        finally:
+            self.SetLoading(False)
+
+    def _generate_report(self, sender, args):
         lv_sel = self.CboReportLevel.SelectedItem
         lv_id  = self._report_level_map.get(lv_sel) if lv_sel and lv_sel != u'— All levels —' else None
 

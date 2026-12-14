@@ -120,6 +120,13 @@ class ScheduleProWindow(NOSAWindow):
         return None
 
     def SP_Run_Click(self, sender, args):
+        self.SetLoading(True, u'Collecting elements\u2026')
+        try:
+            self._sp_run(sender, args)
+        finally:
+            self.SetLoading(False)
+
+    def _sp_run(self, sender, args):
         Vis = System.Windows.Visibility
         self.SP_ProgBar.Visibility = Vis.Visible
         self.SP_BtnRun.IsEnabled   = False
@@ -212,6 +219,13 @@ class ScheduleProWindow(NOSAWindow):
         self.BOM_CboPhase.SelectedIndex = 0
 
     def BOM_Generate_Click(self, sender, args):
+        self.SetLoading(True, u'Collecting data\u2026')
+        try:
+            self._bom_generate(sender, args)
+        finally:
+            self.SetLoading(False)
+
+    def _bom_generate(self, sender, args):
         Vis = System.Windows.Visibility
         self.BOM_ProgBar.Visibility    = Vis.Visible
         self.BOM_TxtProgress.Text      = u'Collecting data…'
