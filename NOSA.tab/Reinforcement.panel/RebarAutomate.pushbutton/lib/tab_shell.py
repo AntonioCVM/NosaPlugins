@@ -84,6 +84,12 @@ def first_line(text):
     return u''
 
 
+def tab_for_log(log_name, active):
+    """The tab whose run log this is: the active one when it uses it (Slabs and Bases share one), else the first."""
+    tabs = [tab for tab, _handler, log in ELEMENT_TABS if log == log_name]
+    return active if active in tabs else (tabs[0] if tabs else None)
+
+
 def looks_failed(text):
     t = (text or u'').strip().lower()
     return t.startswith((u'no ', u'nothing', u'select')) or any(w in t for w in (u'error', u'failed', u'✗'))
@@ -153,6 +159,7 @@ class ShellMixin(object):
             getattr(self, name).TextChanged += self._limits_changed
         self.BtnGenerate.Click += self._generate_active
         self.BtnNextStep.Click += self._next_step
+        self.BtnReport.Click += self._open_report
         self.BtnRefreshSelection.Click += self._refresh_selection_click
         self.MainTabControl.SelectionChanged += self._shell_tab_changed
         for log in sorted(set(log for _tab, _handler, log in ELEMENT_TABS)):
@@ -233,9 +240,20 @@ class ShellMixin(object):
             return
         for tab, handler, _log in ELEMENT_TABS:
             if tab == name:
-                self._last_run_tab = tab
                 getattr(self, handler)(sender, args)
                 return
+
+    def _open_report(self, sender, args):
+        """The last run's log as a report in the pyRevit output window: issues grouped, elements linked."""
+        logs = dict((tab, log) for tab, _handler, log in ELEMENT_TABS)
+        name = logs.get(getattr(self, '_last_run_tab', None))
+        if not name or first_line(getattr(self, name).Text) in (u'', u'No run yet.'):
+            return                              # nothing has run yet
+        from pyrevit import script
+        from nosa_utils.revit_helpers import element_id_from_int
+        output = script.get_output()
+        report = run_report.group_log(getattr(self, name).Text)
+        output.print_md(run_report.markdown(report, lambda i: output.linkify(element_id_from_int(i))))
 
     def _next_step(self, sender, args):
         self._select_tab('TabDrawings')
@@ -248,6 +266,9 @@ class ShellMixin(object):
         if not line or line == u'No run yet.':
             return
         self.TxtActionStatus.Text = line
+        self._last_run_tab = tab_for_log(sender.Name, self._active_tab())
+        from System.Windows import Visibility as _Vis
+        self.BtnReport.Visibility = _Vis.Visible
         failed = looks_failed(line)
         self._set_fill(self.DotStatus, WARN_COLOUR if failed else OK_COLOUR)
         if not failed:

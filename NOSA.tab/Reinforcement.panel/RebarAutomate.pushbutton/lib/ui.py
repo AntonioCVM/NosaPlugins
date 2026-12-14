@@ -58,6 +58,7 @@ rebar_modify = load_module('rebar_modify', os.path.join(_HERE, 'rebar_modify.py'
 rebar_partitions = load_module('rebar_partitions', os.path.join(_HERE, 'rebar_partitions.py'))
 stair_rebar = load_module('stair_rebar', os.path.join(_HERE, 'stair_rebar.py'))
 stair_host = load_module('stair_host', os.path.join(_HERE, 'stair_host.py'))
+run_report = load_module('run_report', os.path.join(_HERE, 'run_report.py'))
 rebar_preflight = load_module('rebar_preflight', os.path.join(_HERE, 'rebar_preflight.py'))
 view_plan = load_module('view_plan', os.path.join(_HERE, 'view_plan.py'))
 varying_sets = load_module('varying_sets', os.path.join(_HERE, 'varying_sets.py'))

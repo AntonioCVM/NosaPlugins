@@ -99,6 +99,13 @@ def test_every_redraw_named_exists_on_the_window():
             assert re.search(r'def %s\(self' % n, src), n
 
 
+def test_a_run_log_belongs_to_the_tab_that_uses_it():
+    assert sh.tab_for_log('TxtColumnResult', 'TabBeams') == 'TabColumns'
+    assert sh.tab_for_log('TxtResult', 'TabBases') == 'TabBases'
+    assert sh.tab_for_log('TxtResult', 'TabColumns') == 'TabSlabs'
+    assert sh.tab_for_log('TxtNone', 'TabBases') is None
+
+
 if __name__ == '__main__':
     for _name, _fn in sorted(globals().items()):
         if _name.startswith('test_'):
