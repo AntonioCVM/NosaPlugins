@@ -2001,6 +2001,14 @@
                 </Border>
                 <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
                     <StackPanel>
+                        <TextBlock Text="Cages as assemblies" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Group the NOSA bars of each selected element into one Revit assembly (a cage), so it can be scheduled, dimensioned and issued as a unit from Revit's assembly views. Bars already in an assembly are left alone." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnMakeCages" Content="Make a cage of each selected element"
+                                Click="MakeCages_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
                         <TextBlock Text="Steel against the calculation" Style="{StaticResource RA_SectionTitle}"/>
                         <TextBlock Text="Read a CSV of the required steel (member id or Mark; top, bottom, any or one layer such as bottom_x; total As in mm2) and compare it with the area of the longitudinal bars placed: the members that fall short are listed first." Style="{StaticResource RA_Hint}"/>
                         <Button Name="BtnCheckRequired" Content="Check against a calculation (CSV)..."
