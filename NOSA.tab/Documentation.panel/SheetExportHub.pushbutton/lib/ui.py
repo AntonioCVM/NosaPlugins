@@ -40,6 +40,10 @@ import param_editor
 logger = Logger()
 
 
+class _CancelToken(object):
+    CancellationPending = False
+
+
 class SheetItem(object):
     """
     Wrapper for one sheet/view row. Params holds EVERY parameter value found
@@ -105,6 +109,9 @@ class SheetExportHubWindow(NOSAWindow):
 
     def __init__(self, doc):
         self._is_initializing = True
+        self._exporting = False
+        self._cancel_token = _CancelToken()
+        self.Closing += self._on_closing
         xaml_file = os.path.join(os.path.dirname(__file__), 'ui.xaml')
         NOSAWindow.__init__(self, xaml_file, 'sheet_export_hub')
         # SelectionChanged/SelectedIndex wired in code after LoadComponent, never in XAML (NOSA106)
@@ -183,7 +190,6 @@ class SheetExportHubWindow(NOSAWindow):
         self.RebuildColumns()
 
         self.SwitchTab("BtnSubNaming", self.sub_tabs)
-        self.UpdatePreview()
         self.UpdateStatus()
 
         self._is_initializing = False
@@ -257,7 +263,6 @@ class SheetExportHubWindow(NOSAWindow):
         self._apply_filters()
         self._load_column_presets()
         self.RebuildColumns()
-        self.UpdatePreview()
         self.UpdateStatus()
         self.SaveLastConfig()
 
@@ -715,7 +720,6 @@ class SheetExportHubWindow(NOSAWindow):
         if self._is_initializing:
             return
         self.naming_builder.separator = self.TxtSeparator.Text
-        self.UpdatePreview()
         self.UpdateStatus()
         self.SaveLastConfig()
 
@@ -723,7 +727,6 @@ class SheetExportHubWindow(NOSAWindow):
         self.ListTemplate.Items.Clear()
         for p in self.naming_builder.template:
             self.ListTemplate.Items.Add(str(p))
-        self.UpdatePreview()
         self.UpdateStatus()
         self.SaveLastConfig()
 
@@ -731,7 +734,8 @@ class SheetExportHubWindow(NOSAWindow):
         if not self.sheet_items or len(self.sheet_items) == 0:
             self.TxtPreview.Text = "No sheets available"
             return
-        first_item = self.sheet_items[0]
+        checked = [i for i in self.sheet_items if i.IsChecked]
+        first_item = checked[0] if checked else self.sheet_items[0]
         try:
             name = self.naming_builder.build_filename(
                 first_item.Element, project_params=self.project_params, is_view=self.is_exporting_views
@@ -1016,7 +1020,8 @@ class SheetExportHubWindow(NOSAWindow):
                       or export_formats['pdf_combine'])
         all_ok = (status['selection'][0] and status['naming'][0] and status['collisions'][0]
                   and status['destination'][0] and has_format)
-        self.BtnExport.IsEnabled = all_ok
+        self.BtnExport.IsEnabled = all_ok and not self._exporting
+        self.UpdatePreview()
         self.BtnExport.Content = "Export {} item{}".format(
             len(checked), "" if len(checked) == 1 else "s") if checked else "Export"
 
@@ -1029,7 +1034,14 @@ class SheetExportHubWindow(NOSAWindow):
     # EXPORT
     # =========================================================================
 
+    def _on_closing(self, sender, args):
+        if self._exporting:
+            args.Cancel = True
+            forms.alert(u"An export is running. Press Cancel and wait for it to stop before closing.")
+
     def Export_Click(self, sender, args):
+        if self._exporting:
+            return
         selected_elements = [item.Element for item in self.sheet_items if item.IsChecked]
         if not selected_elements:
             forms.alert(u"Please select sheets/views first.")
@@ -1086,6 +1098,13 @@ class SheetExportHubWindow(NOSAWindow):
         total_count = len(selected_elements)
         self._set_export_progress(0, total_count)
 
+        self._cancel_token = _CancelToken()
+        self._exporting = True
+        self.RbSheets.IsEnabled = False
+        self.RbViews.IsEnabled = False
+        self.BtnCancelExport.IsEnabled = True
+        self.BtnCancelExport.Visibility = System.Windows.Visibility.Visible
+        self.BtnExport.IsEnabled = False
         mgr = ExportManager(
             self.doc, selected_elements, self.naming_builder, output_folder,
             export_formats, self.quality_preset, self.project_params, self.is_exporting_views,
@@ -1105,8 +1124,10 @@ class SheetExportHubWindow(NOSAWindow):
                 self._pump_ui()
 
         try:
-            success, msg = mgr.export_all(progress)
-            if success:
+            success, msg = mgr.export_all(progress, self._cancel_token)
+            if not success and self._cancel_token.CancellationPending:
+                self.TxtLog.AppendText("EXPORT CANCELLED: the sheets already exported are in the folder; combined PDF/ZIP files were not created.\n")
+            elif success:
                 self.TxtLog.AppendText("EXPORT COMPLETED SUCCESSFULLY.\n")
                 self._set_export_progress(total_count, total_count)
                 self.SaveLastConfig()
@@ -1116,6 +1137,17 @@ class SheetExportHubWindow(NOSAWindow):
         except Exception as e:
             self.TxtLog.AppendText("ERROR: " + str(e) + "\n")
             logger.error("Export failed", e)
+        finally:
+            self._exporting = False
+            self.RbSheets.IsEnabled = True
+            self.RbViews.IsEnabled = True
+            self.BtnCancelExport.Visibility = System.Windows.Visibility.Collapsed
+            self.UpdateStatus()
+
+    def CancelExport_Click(self, sender, args):
+        self._cancel_token.CancellationPending = True
+        self.BtnCancelExport.IsEnabled = False
+        self.TxtLog.AppendText("Cancelling after the current sheet...\n")
 
     # =========================================================================
     # DRAWING CHECK (T8.12)
