@@ -23,6 +23,7 @@ subject to the following conditions:
   Software.
 """
 import collections
+import re
 
 ECC_LEVELS = (u'L', u'M', u'Q', u'H')
 _FORMAT_BITS = {u'L': 1, u'M': 0, u'Q': 3, u'H': 2}
@@ -410,6 +411,48 @@ def clean_share_url(url):
                               u'&'.join(kept), u''))
         if len(cleaned) < len(url):
             return cleaned, True
+    except Exception:  # nosa-lint: disable=NOSA006 - a URL that cannot be parsed is encoded as typed
+        pass
+    return url, False
+
+
+_DIRECT_PATH_HOSTS = (u'sharepoint.com', u'sharepoint.us')
+_LIBRARY_VIEWS = (u'allitems.aspx', u'onedrive.aspx')
+_NEEDLESS_ESCAPES = ((u'%2F', u'/'), (u'%2E', u'.'), (u'%2D', u'-'), (u'%5F', u'_'))
+
+
+def direct_path_url(url):
+    """SharePoint library-view link (...AllItems.aspx?id=<path>) as the plain folder or file path: (url, converted).
+
+    The result carries no sharing token, so it opens only for people who already have access to the folder.
+    """
+    try:
+        try:
+            from urllib.parse import urlparse
+        except ImportError:
+            from urlparse import urlparse  # noqa: F821
+        parsed = urlparse(url)
+        host = (parsed.hostname or u'').lower()
+        if parsed.scheme not in (u'http', u'https') or not any(
+                host == h or host.endswith(u'.' + h) for h in _DIRECT_PATH_HOSTS):
+            return url, False
+        if not any(parsed.path.lower().endswith(view) for view in _LIBRARY_VIEWS):
+            return url, False
+        raw = None
+        for piece in parsed.query.split(u'&'):
+            if piece[:3].lower() == u'id=':
+                raw = piece[3:]
+                break
+        if not raw:
+            return url, False
+        # raw pieces only: decoding and re-encoding corrupts accents on IronPython 2.7
+        for escaped, plain in _NEEDLESS_ESCAPES:
+            raw = re.sub(re.escape(escaped), plain, raw, flags=re.IGNORECASE)
+        if not raw.startswith(u'/') or u' ' in raw:
+            return url, False
+        direct = u'{}://{}{}'.format(parsed.scheme, parsed.netloc, raw)
+        if len(direct) < len(url):
+            return direct, True
     except Exception:  # nosa-lint: disable=NOSA006 - a URL that cannot be parsed is encoded as typed
         pass
     return url, False

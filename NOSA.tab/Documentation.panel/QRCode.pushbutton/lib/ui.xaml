@@ -170,10 +170,18 @@
                  Height="36"
                  KeyDown="TxtUrl_KeyDown"/>
 
-        <CheckBox Grid.Row="4" Name="ChkStripE" Margin="0,8,0,10"
-                  Content="Remove the SharePoint link id (?e=...) for a smaller, easier to scan code"
-                  ToolTip="Shortens the link by about 9 characters. Open the shortened link once to check it still works before printing."
-                  Foreground="{DynamicResource TextColor}" FontSize="11"/>
+        <StackPanel Grid.Row="4" Margin="0,8,0,10">
+            <CheckBox Name="ChkStripE" Margin="0,0,0,6"
+                      ToolTip="Shortens the link by about 9 characters. Open the shortened link once to check it still works before printing."
+                      Foreground="{DynamicResource TextColor}" FontSize="11">
+                <TextBlock TextWrapping="Wrap" Text="Remove the SharePoint link id (?e=...) for a smaller, easier to scan code"/>
+            </CheckBox>
+            <CheckBox Name="ChkDirectPath"
+                      ToolTip="Turns .../AllItems.aspx?id=/Shared Documents/... into the plain folder address. It carries no sharing token, so it opens only for people who already have access to the folder. Open it once to check before printing."
+                      Foreground="{DynamicResource TextColor}" FontSize="11">
+                <TextBlock TextWrapping="Wrap" Text="Use the direct path of a SharePoint library link (much shorter)"/>
+            </CheckBox>
+        </StackPanel>
 
         <!-- ── Generate button ────────────────────────────────────────── -->
         <Button Grid.Row="5" Name="BtnGenerate"
