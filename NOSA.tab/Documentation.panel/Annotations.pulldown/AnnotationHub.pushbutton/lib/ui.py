@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+try:
+    unicode
+except NameError:
+    unicode = str  # CPython 3 compat
+
 import os
 import sys
 import System.Windows
@@ -46,6 +51,63 @@ class AnnotationHubWindow(NOSAWindow):
 
         self._dw_init()
         self._ga_init()
+        self._restore_settings(cfg)
+        self.Closing += self._on_closing
+
+    _CHECK_KEYS = (
+        ('dw_straight', 'DW_ChkStraight'), ('dw_curved', 'DW_ChkCurved'), ('dw_grids', 'DW_ChkGrids'),
+        ('ga_mod1', 'GA_ChkMod1'), ('ga_mod2', 'GA_ChkMod2'),
+        ('ga_mod3', 'GA_ChkMod3'), ('ga_mod4', 'GA_ChkMod4'),
+    )
+
+    @staticmethod
+    def _finite_number_text(text):
+        try:
+            value = float(unicode(text).strip())
+        except (ValueError, TypeError):
+            return None
+        if value != value or value in (float('inf'), float('-inf')):
+            return None
+        return unicode(text).strip()
+
+    def _restore_settings(self, cfg):
+        try:
+            for key, ctrl in self._CHECK_KEYS:
+                if key in cfg:
+                    getattr(self, ctrl).IsChecked = bool(cfg[key])
+            offset = self._finite_number_text(cfg.get('dw_offset', u''))
+            if offset:
+                self.DW_TxtOffset.Text = offset
+            tolerance = self._finite_number_text(cfg.get('ga_tolerance', u''))
+            if tolerance:
+                self.GA_TxtTolerance.Text = tolerance
+            wanted = cfg.get('dw_dim_type')
+            if wanted:
+                for i, t in enumerate(self.DW_ComboDimTypes.ItemsSource or []):
+                    if (element_name(t) or u'') == wanted:
+                        self.DW_ComboDimTypes.SelectedIndex = i
+                        break
+        except Exception:
+            log_swallowed(_LOG, u'_restore_settings')
+
+    def _save_settings(self):
+        try:
+            cfg = self.LoadConfig()
+            for key, ctrl in self._CHECK_KEYS:
+                cfg[key] = bool(getattr(self, ctrl).IsChecked)
+            for key, ctrl in (('dw_offset', self.DW_TxtOffset), ('ga_tolerance', self.GA_TxtTolerance)):
+                text = self._finite_number_text(ctrl.Text)
+                if text:
+                    cfg[key] = text
+            item = self.DW_ComboDimTypes.SelectedItem
+            if item is not None:
+                cfg['dw_dim_type'] = element_name(item) or u''
+            self.SaveConfig(cfg)
+        except Exception:
+            log_swallowed(_LOG, u'_save_settings')
+
+    def _on_closing(self, sender, args):
+        self._save_settings()
 
     # ──────────────────────────────────────────────────────────────────
     # WALL DIMENSIONS helpers
