@@ -543,11 +543,17 @@ class ToolsMixin(object):
 
     def _select_untagged(self):
         view = self.doc.ActiveView
+        if view.ViewType in (DB.ViewType.Schedule, DB.ViewType.DrawingSheet, DB.ViewType.Legend,
+                             DB.ViewType.ProjectBrowser, DB.ViewType.SystemBrowser,
+                             DB.ViewType.Internal, DB.ViewType.Report):
+            self._manage_status(u'Open a plan, section or 3D view first: "{}" shows no bars.'.format(element_name(view)))
+            return
         bars = rebar_manage.untagged_bars(self.doc, view)
         if not bars:
-            self._manage_status(u'Every NOSA bar shown in "{}" has a tag.'.format(view.Name))
+            self.uidoc.Selection.SetElementIds(List[DB.ElementId]())
+            self._manage_status(u'Every NOSA bar shown in "{}" has a tag.'.format(element_name(view)))
             return
-        self._select_bars(bars, u'"{}" without a tag'.format(view.Name))
+        self._select_bars(bars, u'"{}" without a tag'.format(element_name(view)))
 
     def SelectByParameter_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):

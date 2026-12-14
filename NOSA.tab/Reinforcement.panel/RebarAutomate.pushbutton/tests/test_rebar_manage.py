@@ -131,6 +131,9 @@ def test_cage_names_never_repeat():
 
 
 def test_parameter_filter_and_value_matching():
+    assert rm.parse_parameter_filter(u'Comments = a!=b') == (u'Comments', False, u'a!=b')
+    assert rm.parse_parameter_filter(u'Comments != a=b') == (u'Comments', True, u'a=b')
+    assert rm.parse_parameter_filter(u'= x') is None
     assert rm.parse_parameter_filter(' Partition = S1* ') == ('Partition', False, 'S1*')
     assert rm.parse_parameter_filter('NOSA_Rebar_Layer != stirrup') == ('NOSA_Rebar_Layer', True, 'stirrup')
     assert rm.parse_parameter_filter('no filter') is None and rm.parse_parameter_filter('= x') is None

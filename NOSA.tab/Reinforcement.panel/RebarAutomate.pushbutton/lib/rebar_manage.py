@@ -449,13 +449,14 @@ def provided_steel(doc, members):
 def parse_parameter_filter(text):
     """'Name = value' or 'Name != value' -> (name, negate, value); None when it is neither."""
     text = (text or u'').strip()
-    for op, negate in ((u'!=', True), (u'=', False)):
-        if op in text:
-            name, value = text.split(op, 1)
-            name, value = name.strip(), value.strip()
-            if name:
-                return name, negate, value
-    return None
+    i = text.find(u'=')
+    if i < 1:
+        return None
+    negate = text[i - 1] == u'!'
+    name = text[:i - 1 if negate else i].strip()
+    if not name:
+        return None
+    return name, negate, text[i + 1:].strip()
 
 
 def value_matches(actual, pattern):
@@ -489,11 +490,15 @@ def tagged_ids(doc, view):
     from Autodesk.Revit import DB
     from nosa_utils.revit_helpers import get_id_value
     tags = list(DB.FilteredElementCollector(doc, view.Id).OfClass(DB.IndependentTag))
+    ids = set()
     for m in DB.FilteredElementCollector(doc, view.Id).OfClass(DB.MultiReferenceAnnotation):
+        try:
+            ids.update(get_id_value(i) for i in m.GetElementsToDimension())
+        except Exception:  # nosa-lint: disable=NOSA006 - falls back to the annotation's own tag
+            pass
         tag = doc.GetElement(m.TagId)
         if isinstance(tag, DB.IndependentTag):
             tags.append(tag)
-    ids = set()
     for tag in tags:
         try:
             ids.update(get_id_value(i) for i in tag.GetTaggedLocalElementIds())
