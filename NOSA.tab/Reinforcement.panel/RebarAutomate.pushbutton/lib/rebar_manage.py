@@ -446,6 +446,80 @@ def provided_steel(doc, members):
     return out
 
 
+def cage_name(label, taken):
+    """A name for a cage that no assembly of the model carries yet: 'Cage B1', then 'Cage B1 (2)' ..."""
+    base = u'Cage {}'.format(label)
+    name, n = base, 2
+    taken = set(t.lower() for t in taken)
+    while name.lower() in taken:
+        name = u'{} ({})'.format(base, n)
+        n += 1
+    return name
+
+
+def assemble_cages(doc, hosts):
+    """
+    One Revit assembly (a cage) per host, holding the host's NOSA bars that are in no assembly yet. Each host is its
+    own SubTransaction, so one that Revit refuses leaves the others made. Run inside a transaction; the names are set
+    afterwards with name_cages, because Revit gives an assembly its type only when this transaction commits.
+    Returns {'made': [(host id, assembly id, name to give, bars)], 'skipped': [(host id, reason)]}.
+    """
+    import System
+    from Autodesk.Revit import DB
+    from Autodesk.Revit.DB import AssemblyInstance
+    from Autodesk.Revit.DB.Structure import RebarHostData
+    from nosa_utils.revit_helpers import get_id_value, element_name
+    taken = set()
+    for a in DB.FilteredElementCollector(doc).OfClass(AssemblyInstance):
+        try:
+            taken.add(a.AssemblyTypeName or u'')
+        except Exception:  # nosa-lint: disable=NOSA006 - an assembly without a readable name only skips the clash check
+            continue
+    category = DB.ElementId(DB.BuiltInCategory.OST_Rebar)
+    made, skipped = [], []
+    for host in hosts:
+        hid = get_id_value(host.Id)
+        data = RebarHostData.GetRebarHostData(host)
+        bars = [r for r in (data.GetRebarsInHost() if data is not None else [])
+                if _text(r, u'NOSA_Rebar_Layer') and r.AssemblyInstanceId == DB.ElementId.InvalidElementId]
+        if not bars:
+            skipped.append((hid, u'no NOSA bars outside an assembly'))
+            continue
+        ids = System.Collections.Generic.List[DB.ElementId]([r.Id for r in bars])
+        if not AssemblyInstance.AreElementsValidForAssembly(doc, ids, category):
+            skipped.append((hid, u'Revit does not accept its bars in an assembly'))
+            continue
+        mark = host.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
+        label = (mark.AsString() or u'').strip() if mark is not None else u''
+        name = cage_name(label or hid, taken)
+        sub = DB.SubTransaction(doc)
+        sub.Start()
+        try:
+            assembly = AssemblyInstance.Create(doc, ids, category)
+            sub.Commit()
+        except Exception as e:  # nosa-lint: disable=NOSA006 - recorded as the reason, the other hosts go on
+            if sub.HasStarted() and not sub.HasEnded():
+                sub.RollBack()
+            skipped.append((hid, u'{}'.format(e)))
+            continue
+        taken.add(name)
+        made.append((hid, get_id_value(assembly.Id), name, len(bars)))
+    return {'made': made, 'skipped': skipped}
+
+
+def name_cages(doc, made):
+    """Gives the cages assemble_cages made their names, in a transaction of their own. Returns the names that failed."""
+    from Autodesk.Revit.DB import AssemblyInstance
+    from nosa_utils.revit_helpers import element_id_from_int
+    failed = []
+    for hid, aid, name, bars in made:
+        try:
+            doc.GetElement(element_id_from_int(aid)).AssemblyTypeName = name
+        except Exception:  # nosa-lint: disable=NOSA006 - the cage keeps Revit's own name
+            failed.append(name)
+    return failed
+
+
 def history_text(issues):
     """The issue log of one drawing, newest first, for the window."""
     lines = []

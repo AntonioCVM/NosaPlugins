@@ -537,6 +537,29 @@ class ToolsMixin(object):
         self._manage_status(u'{} shifted, {} left for review, {} failed.{}{}'.format(
             counts['R1'], counts['R3'], counts['failed'], u' ' + failures[-1] if failures else u'', note))
 
+    def MakeCages_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._make_cages)
+
+    def _make_cages(self):
+        hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+        hosts = [h for h in hosts if h is not None and not isinstance(h, DB.Structure.Rebar)]
+        if not hosts:
+            self._manage_status(u'Select the reinforced elements to group into cages first.')
+            return
+        with nosa_tx.revit_transaction(u'NOSA — Make cages'):
+            result = rebar_manage.assemble_cages(self.doc, hosts)
+        made, skipped = result['made'], result['skipped']
+        unnamed = []
+        if made:
+            with nosa_tx.revit_transaction(u'NOSA — Name cages'):
+                unnamed = rebar_manage.name_cages(self.doc, made)
+        why = u' Not made: {}.'.format(u'; '.join(u'{} ({})'.format(h, r) for h, r in skipped[:4])) if skipped else u''
+        if unnamed:
+            why += u' {} cage(s) kept the name Revit gave them.'.format(len(unnamed))
+        self._manage_status(u'{} cage(s) made with {} bar(s): {}.{}'.format(
+            len(made), sum(m[3] for m in made), u', '.join(m[2] for m in made[:6]) or u'none', why))
+
     def CheckRequired_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._check_required)

@@ -122,6 +122,13 @@ def test_required_steel_parse_check_and_report():
     assert 'a\\|b\\_c' in text
 
 
+def test_cage_names_never_repeat():
+    assert rm.cage_name('B1', []) == 'Cage B1'
+    assert rm.cage_name('B1', ['Cage B1']) == 'Cage B1 (2)'
+    assert rm.cage_name('B1', ['cage b1', 'Cage B1 (2)']) == 'Cage B1 (3)'
+    assert rm.cage_name(1521840, ['Cage B1']) == 'Cage 1521840'
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
@@ -129,6 +136,7 @@ if __name__ == '__main__':
     test_same_member()
     test_partition_matching()
     test_required_steel_parse_check_and_report()
+    test_cage_names_never_repeat()
     test_compare_prints_finds_changed_new_and_same()
     test_clash_summary_counts_and_orders_shifts_first()
     test_compare_revisions_sizes_totals_and_changes()
