@@ -273,6 +273,11 @@ class ShellMixin(object):
         self._set_fill(self.DotStatus, WARN_COLOUR if failed else OK_COLOUR)
         if not failed:
             from System.Windows import Visibility
+            try:
+                self._record_host_prints([e for e in (self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds())
+                                          if e is not None])
+            except Exception:
+                log_swallowed(_LOG, u'ShellMixin._run_log_changed: note the hosts\' geometry')
             self.BtnNextStep.Visibility = Visibility.Visible
             self._show_grade()
 

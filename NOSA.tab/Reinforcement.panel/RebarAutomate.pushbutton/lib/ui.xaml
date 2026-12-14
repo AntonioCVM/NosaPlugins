@@ -2001,6 +2001,14 @@
                 </Border>
                 <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
                     <StackPanel>
+                        <TextBlock Text="Hosts edited after reinforcing" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Finds the members whose shape, size or position changed since their bars were generated, and selects them: delete their bars and generate again, only for those." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnFindChangedHosts" Content="Find hosts edited since generating"
+                                Click="FindChangedHosts_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
                         <TextBlock Text="Resolve beam and column clashes" Style="{StaticResource RA_SectionTitle}"/>
                         <TextBlock Text="Select reinforced beams: top and bottom bars that hit a column's bars at the joint are listed, and the shifts that meet every check can be applied. The rest stay for review." Style="{StaticResource RA_Hint}"/>
                         <Button Name="BtnResolveClashes" Content="Resolve clashes of the selected beams..."
