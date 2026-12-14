@@ -1374,8 +1374,3 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
     # Shared
     # ══════════════════════════════════════════════════════════════════
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

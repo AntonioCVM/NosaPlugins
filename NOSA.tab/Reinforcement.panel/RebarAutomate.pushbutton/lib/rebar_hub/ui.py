@@ -538,8 +538,3 @@ class RebarHubWindow(NOSAWindow):
     def Close_Click(self, sender, args):
         self.Close()
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

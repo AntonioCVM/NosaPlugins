@@ -607,10 +607,5 @@ class PileMasterWindow(NOSAWindow):
         except Exception as e:
             forms.alert(u'Could not open schedule:\n{}'.format(e))
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)
 
 
