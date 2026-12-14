@@ -19,6 +19,11 @@ _EXT = os.path.dirname(_LIB)
 
 class MigrationTests(unittest.TestCase):
 
+    def test_qa_hub_history_joins_the_new_bundle_key(self):
+        out, _ = usage.migrate({'structural_qa': 10, 'structural_qa_hub': 4, 'qa_hub': 3})
+        self.assertEqual(out['qa_hub'], 17)
+        self.assertEqual(usage.canonical_key('structuralqa'), 'qa_hub')
+
     def test_folds_legacy_keys_into_canonical(self):
         data = {'export_sheets': 84, 'exportsheets': 20, 'sheet_export_hub': 67,
                 'qrcode': 33, 'qr_code': 25, 'pilemaster': 40, 'pile_master': 25,

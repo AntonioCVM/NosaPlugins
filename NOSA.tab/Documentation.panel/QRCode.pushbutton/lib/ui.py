@@ -6,6 +6,7 @@ import shutil
 import sys
 import traceback
 
+import System
 import System.Windows
 import System.Windows.Media as Media
 import System.Windows.Input as Input
@@ -204,7 +205,7 @@ class QRCodeWindow(NOSAWindow):
 
         try:
             tb_logic = _load_tb_logic()
-            results  = tb_logic.run(self._doc, self._result)
+            results  = tb_logic.run(self._doc, self._result, self._tb_progress)
 
             ok_count   = sum(1 for _, s, _ in results if s == 'ok')
             skip_count = sum(1 for _, s, _ in results if s == 'skip')
@@ -231,12 +232,25 @@ class QRCodeWindow(NOSAWindow):
             self._set_tb_status(u'The titleblocks could not be updated: {} '
                                 u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
+            self.ProcessBar.IsIndeterminate = True
             self.SetLoading(False)
             self.BtnPlaceTB.IsEnabled = True
 
     # ------------------------------------------------------------------
     # Status helpers
     # ------------------------------------------------------------------
+
+    def _tb_progress(self, done, total, name):
+        try:
+            self.TxtLoadingMsg.Text = u'Updating titleblock {} of {}: {}'.format(done + 1, total, name)
+            self.ProcessBar.IsIndeterminate = False
+            self.ProcessBar.Minimum = 0
+            self.ProcessBar.Maximum = max(1, total)
+            self.ProcessBar.Value = done
+            import System.Windows.Threading as _swt
+            self.Dispatcher.Invoke(System.Action(lambda: None), _swt.DispatcherPriority.Background)
+        except Exception:
+            log_swallowed(_LOG, u'_tb_progress')
 
     def _set_tb_status(self, msg, ok=False, error=False):
         self.TxtTBStatus.Text = msg
