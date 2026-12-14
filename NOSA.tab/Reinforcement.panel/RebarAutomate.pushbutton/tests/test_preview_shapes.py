@@ -123,4 +123,15 @@ assert marked[-1]['kind'] == 'text' and marked[-1]['text'].startswith(u'Clash: B
 assert section[0] is not None and [s for s in section if s.get('role') == 'main']      # the input is untouched
 print('mark_clashes: red bars and the reason: OK')
 
+# The label sits in the right margin of the whole drawing, not over the bars.
+assert marked[-1]['x'] >= max(x for sh in section if sh['kind'] == 'concrete' for x in (sh['x0'], sh['x1']))
+# A notched (L-shaped) cap: no bar crosses the notch; a 1 mm pitch is held to a drawable number of bars.
+ell = [(0, 0), (2000, 0), (2000, 800), (800, 800), (800, 2000), (0, 2000)]
+lplan = shapes.pile_cap_plan_shapes(ell, [(400, 400)], 300, 200, 16, 16, 50)
+assert all(not (b['points'][0][1] == b['points'][1][1] and b['points'][0][1] > 850 and b['points'][1][0] > 850)
+           for b in _bars(lplan, 'main'))
+dense = shapes.pile_cap_plan_shapes(square, [(750, 750)], 300, 1, 16, 16, 50)
+assert len(_bars(dense, 'main')) + len(_bars(dense, 'ubar')) <= 2 * (shapes.MAX_PLAN_BARS + 2)
+print('label margin, notched outline and pitch limit: OK')
+
 print('\nALL PREVIEW SHAPES CHECKS PASSED')

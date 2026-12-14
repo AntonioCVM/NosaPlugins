@@ -549,6 +549,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self._cancel_requested = False
         self._cancel_reported = False
         self._run_active = False
+        self._plan_cache = {}
         self.CmbStandard.SelectionChanged += self.CmbStandard_SelectionChanged
 
         self._update_preview()
@@ -1241,16 +1242,18 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             return
 
         shapes = self._pile_cap_plan(preview_host, preview_kind, cover, dia_x, dia_y)
+        plan_shown = shapes is not None
         if shapes is None:
             shapes = self._mat_preview_shapes(
                 preview_host, preview_kind, cover, dia_x, dia_y, include_top, top_cover,
                 top_dia_x, top_dia_y, include_ubars, x_anchor_dia, bottom_hooks, top_hooks)
         import fit_checks
-        import fit_checks
         notes = fit_checks.mesh_notes('footings_floors', {
             'dia_x': dia_x, 'dia_y': dia_y, 'spacing': self._preview_number(self.TxtSpacing, 200.0),
             'include_top_mat': include_top, 'top_dia_x': top_dia_x, 'top_dia_y': top_dia_y,
             'top_spacing': self._preview_number(self.TxtTopSpacing, self._preview_number(self.TxtSpacing, 200.0))})
+        if plan_shown:
+            notes = [n for n in notes if n.startswith(u'Bottom')]       # the plan shows the bottom mat only
         self._draw_shapes(self.PreviewCanvas, preview_shapes.mark_clashes(shapes, notes))
         self._update_adopted_solution_label(cover, dia_x, dia_y, include_top,
                                             top_cover, top_dia_x, top_dia_y,
@@ -1258,13 +1261,18 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
 
     def _pile_cap_plan(self, host, kind, cover, dia_x, dia_y):
         """Plan shapes for a selected pile cap, None for anything else (or when the cap cannot be read)."""
-        if host is None or kind != u'foundation' or not self._is_pile_cap(host):
+        if host is None or kind != u'foundation':
             return None
-        try:
-            plan = footing_rebar.pile_cap_plan_mm(self.doc, host)
-        except Exception:
-            log_swallowed(_LOG, u'RebarAutomateWindow._pile_cap_plan')
-            return None
+        hid = get_id_value(host.Id)
+        if hid not in self._plan_cache:         # one read per host: the redraws on every keystroke reuse it
+            plan = None
+            try:
+                if self._is_pile_cap(host):
+                    plan = footing_rebar.pile_cap_plan_mm(self.doc, host)
+            except Exception:
+                log_swallowed(_LOG, u'RebarAutomateWindow._pile_cap_plan')
+            self._plan_cache[hid] = plan
+        plan = self._plan_cache[hid]
         if plan is None:
             return None
         return preview_shapes.pile_cap_plan_shapes(

@@ -307,6 +307,7 @@ class ShellMixin(object):
                 log_swallowed(_LOG, u'ShellMixin._refresh_selection_click: {}'.format(name))
 
     def _refresh_selection(self):
+        self._plan_cache = {}
         counts, marks = {}, []
         try:
             footings, floors = self._selected_hosts()

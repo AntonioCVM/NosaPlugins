@@ -22,6 +22,7 @@ lap above a kicker; slab edge U-bars have legs of at least 2h.
 import math
 
 MIN_STARTER_FOOT_MM = 450.0
+MAX_PLAN_BARS = 200.0
 
 
 def _bar(points, dia, role='main'):
@@ -399,18 +400,19 @@ def stair_section_shapes(run, cover, main_dia, main_spacing, top_dia, top_spacin
     return shapes
 
 
-def _span_at(polygon, axis, value):
-    """The extent of a polygon along the other axis at this coordinate (convex outlines), None when it misses."""
+def _spans_at(polygon, axis, value):
+    """The stretches of a polygon (any outline) along the other axis at this coordinate: even-odd scanline."""
     hits = []
     n = len(polygon)
     for i in range(n):
         a, b = polygon[i], polygon[(i + 1) % n]
         lo, hi = sorted((a[axis], b[axis]))
-        if lo == hi or not lo <= value <= hi:
+        if lo == hi or not lo <= value < hi:
             continue
         t = (value - a[axis]) / float(b[axis] - a[axis])
         hits.append(a[1 - axis] + t * (b[1 - axis] - a[1 - axis]))
-    return (min(hits), max(hits)) if len(hits) >= 2 else None
+    hits.sort()
+    return [(hits[i], hits[i + 1]) for i in range(0, len(hits) - 1, 2)]
 
 
 def pile_cap_plan_shapes(outline_mm, piles_mm, pile_size_mm, spacing_mm, dia_x_mm, dia_y_mm, cover_mm):
@@ -422,13 +424,14 @@ def pile_cap_plan_shapes(outline_mm, piles_mm, pile_size_mm, spacing_mm, dia_x_m
     ys = [p[1] for p in outline_mm]
     for axis, dia, role, lo, hi in ((1, dia_x_mm, 'main', min(ys), max(ys)),
                                     (0, dia_y_mm, 'ubar', min(xs), max(xs))):
-        for value in _spaced(lo + cover_mm, hi - cover_mm, spacing_mm):
-            span = _span_at(outline_mm, axis, value)
-            if span is None or span[1] - span[0] <= 2.0 * cover_mm:
-                continue
-            a, b = span[0] + cover_mm, span[1] - cover_mm
-            points = [(a, value), (b, value)] if axis == 1 else [(value, a), (value, b)]
-            shapes.append(_bar(points, dia, role))
+        pitch = max(spacing_mm, (hi - lo) / MAX_PLAN_BARS)       # a 1 mm pitch must not draw thousands of bars
+        for value in _spaced(lo + cover_mm, hi - cover_mm, pitch):
+            for start, end in _spans_at(outline_mm, axis, value):
+                if end - start <= 2.0 * cover_mm:
+                    continue
+                a, b = start + cover_mm, end - cover_mm
+                points = [(a, value), (b, value)] if axis == 1 else [(value, a), (value, b)]
+                shapes.append(_bar(points, dia, role))
     shapes.append(_text(max(xs), max(ys), u'{} piles, bottom mat shown'.format(len(piles_mm))))
     return shapes
 
@@ -442,10 +445,21 @@ def mark_clashes(shapes, notes):
         if sh['kind'] in ('bar', 'dot') and sh.get('role') in ('main', 'ubar'):
             sh = dict(sh, role='clash')
         marked.append(sh)
-    xs = [x for sh in shapes if sh['kind'] == 'bar' for x, _y in sh['points']] + \
-         [sh['x'] for sh in shapes if sh['kind'] == 'dot']
-    ys = [y for sh in shapes if sh['kind'] == 'bar' for _x, y in sh['points']] + \
-         [sh['y'] for sh in shapes if sh['kind'] == 'dot']
+    xs, ys = [], []
+    for sh in shapes:                       # the whole drawing, as the canvas fits it: the label goes in the right margin
+        kind = sh['kind']
+        if kind in ('concrete', 'ground', 'ghost_column', 'level'):
+            xs += [sh['x0'], sh['x1']]
+            ys += [sh.get('y1', sh.get('y', 0.0))]
+        elif kind == 'circle':
+            xs.append(sh['x'] + sh['r'])
+            ys.append(sh['y'] + sh['r'])
+        elif kind in ('bar', 'outline'):
+            xs += [p[0] for p in sh['points']]
+            ys += [p[1] for p in sh['points']]
+        elif kind == 'dot':
+            xs.append(sh['x'])
+            ys.append(sh['y'])
     if xs and ys:
         marked.append(_text(max(xs), max(ys), u'Clash: ' + notes[0].split(u' (SMDSC')[0]))
     return marked
