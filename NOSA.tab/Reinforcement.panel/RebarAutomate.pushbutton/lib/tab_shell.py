@@ -442,6 +442,33 @@ class ShellMixin(object):
 
     # ── fields: inline check and defaults ──────────────────────────────
 
+    def _progress_begin(self):
+        self._cancel_requested = False
+        try:
+            self.BtnCancelRun.IsEnabled = True
+            self.BtnCancelRun.Content = u'Cancel after this element'
+        except Exception:
+            log_swallowed(_LOG, u'_progress_begin')
+
+    def _step(self, index, total, label, errors=None):
+        """Shows 'label n of total' on the progress bar; False when the user asked to stop before this one."""
+        if index == 0:
+            self._progress_begin()
+        if getattr(self, '_cancel_requested', False):
+            if errors is not None:
+                errors.append(u'Cancelled: {} of {} {} done.'.format(index, total, label.lower()))
+            return False
+        self.SetProgress(index, total, u'{} {} of {}'.format(label, index + 1, total))
+        return True
+
+    def CancelRun_Click(self, sender, args):
+        self._cancel_requested = True
+        try:
+            self.BtnCancelRun.IsEnabled = False
+            self.BtnCancelRun.Content = u'Stopping…'
+        except Exception:
+            log_swallowed(_LOG, u'CancelRun_Click')
+
     def _show_advanced(self, on):
         """Advanced on: the sections as designed. Off: the Advanced sections hidden, the detailing rules folded."""
         from System.Windows import Visibility

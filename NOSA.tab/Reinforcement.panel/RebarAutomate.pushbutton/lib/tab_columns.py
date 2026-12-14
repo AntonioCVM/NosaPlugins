@@ -1048,7 +1048,9 @@ class ColumnsMixin(object):
         wrapper = re_engine.RebarWrapper(self.doc)
         created_rebars = []
 
-        for host in columns:
+        for n, host in enumerate(columns):
+            if not self._step(n, len(columns), u'Column', errors):
+                break
             try:
                 self._process_column(host, values, wrapper, bar_types, errors, created_rebars)
             except Exception as e:

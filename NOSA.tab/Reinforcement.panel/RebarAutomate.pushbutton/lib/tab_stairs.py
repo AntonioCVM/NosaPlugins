@@ -183,7 +183,9 @@ class StairsMixin(object):
                 errors.append(u'No RebarBarType found for {:g} mm — those bars are skipped.'.format(dia))
         wrapper = re_engine.RebarWrapper(self.doc)
         created = []
-        for host in stairs:
+        for n, host in enumerate(stairs):
+            if not self._step(n, len(stairs), u'Stair', errors):
+                break
             hid = get_id_value(host.Id)
             try:
                 data = stair_host.read_stairs(self.doc, host)

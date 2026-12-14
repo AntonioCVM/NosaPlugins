@@ -405,6 +405,8 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                 return
             if elements and not self._bar_types_ready(window, values):
                 return
+            if elements:
+                window.Show()           # hidden for the pick: back, so the progress and Cancel are seen
 
             if mode == 'columns':
                 self._generate_columns(window, elements, values)
@@ -2767,7 +2769,9 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         wrapper = re_engine.RebarWrapper(self.doc)
         created_rebars = []
 
-        for host in footings:
+        for n, host in enumerate(footings):
+            if not self._step(n, len(footings) + len(floors), u'Footing', errors):
+                break
             if is_ground_beam(host):
                 errors.append(u'Footing {}: a ground beam — reinforce it from the Beams tab.'.format(
                     get_id_value(host.Id)))
@@ -2778,7 +2782,9 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             except Exception as e:
                 errors.append(u'Footing {}: {}'.format(get_id_value(host.Id), e))
 
-        for host in floors:
+        for n, host in enumerate(floors):
+            if not self._step(len(footings) + n, len(footings) + len(floors), u'Floor', errors):
+                break
             try:
                 self._process_floor(host, values, wrapper, bar_types, errors, created_rebars)
             except Exception as e:
