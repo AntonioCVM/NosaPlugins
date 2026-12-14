@@ -79,11 +79,23 @@ def test_partition_matching():
     assert rm.parse_partitions('Pile Cap 1; S1*, C2\nW 3') == ['Pile Cap 1', 'S1*', 'C2', 'W 3']
 
 
+def test_clash_summary_counts_and_orders_shifts_first():
+    rows = [{'rule': 'R3', 'beam': 'B1', 'layer': 'top', 'mark': '02', 'y_mm': 40.0, 'supports': ['C1']},
+            {'rule': 'R1', 'beam': 'B1', 'layer': 'bottom', 'mark': '01', 'y_mm': -60.0, 'shift_mm': -25.0,
+             'supports': ['C1', 'C2']}]
+    text = rm.clash_summary(rows)
+    lines = text.split('\n')
+    assert lines[0].startswith('2 bar(s) clash') and '1 can be shifted, 1 need review' in lines[0]
+    assert 'shift -25 mm' in lines[2] and 'C1, C2' in lines[2] and 'review by hand' in lines[3]
+    assert '... and 1 more.' in rm.clash_summary(rows, limit=1)
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
     test_revisions_and_changes()
     test_same_member()
     test_partition_matching()
+    test_clash_summary_counts_and_orders_shifts_first()
     test_compare_revisions_sizes_totals_and_changes()
     print('test_rebar_manage: OK')

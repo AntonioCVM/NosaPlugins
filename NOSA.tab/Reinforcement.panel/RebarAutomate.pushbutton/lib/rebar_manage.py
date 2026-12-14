@@ -184,6 +184,23 @@ def comparison_markdown(drawing, cmp):
     return u'\n'.join(lines)
 
 
+def clash_summary(rows, limit=12):
+    """The proposals of joint_apply.analyse as text: R1 shifts that can be applied and the bars left for review."""
+    shifts = [r for r in rows if r.get('rule') == u'R1']
+    review = [r for r in rows if r.get('rule') != u'R1']
+    lines = [u'{} bar(s) clash with column bars at a joint: {} can be shifted, {} need review by hand.'.format(
+        len(rows), len(shifts), len(review)), u'']
+    for r in (shifts + review)[:limit]:
+        what = (u'shift {:+.0f} mm'.format(r['shift_mm']) if r.get('rule') == u'R1' and r.get('shift_mm') is not None
+                else u'review by hand')
+        lines.append(u'Beam {} {} bar {} (y {:.0f} mm) at {}: {}'.format(
+            r.get('beam', u'?'), r.get('layer', u''), r.get('mark') or u'?', r.get('y_mm', 0.0),
+            u', '.join(r.get('supports') or []), what))
+    if len(rows) > limit:
+        lines.append(u'... and {} more.'.format(len(rows) - limit))
+    return u'\n'.join(lines)
+
+
 def history_text(issues):
     """The issue log of one drawing, newest first, for the window."""
     lines = []

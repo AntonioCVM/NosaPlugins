@@ -492,6 +492,36 @@ class ToolsMixin(object):
             view.DisableTemporaryViewMode(DB.TemporaryViewMode.TemporaryHideIsolate)
         self._manage_status(u'"{}" shows every bar again.'.format(element_name(view)))
 
+    def ResolveClashes_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._resolve_clashes)
+
+    def _resolve_clashes(self):
+        import joint_apply
+        beams = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+        beams = [b for b in beams if b is not None and b.Category is not None
+                 and b.Category.BuiltInCategory == DB.BuiltInCategory.OST_StructuralFraming]
+        if not beams:
+            self._manage_status(u'Select the reinforced beams to check first.')
+            return
+        if self._frozen_selection():
+            return
+        rows = []
+        for beam in beams:
+            rows.extend(joint_apply.analyse(self.doc, beam))
+        if not rows:
+            self._manage_status(u'No beam bars of the {} selected beam(s) clash with column bars.'.format(len(beams)))
+            return
+        if not forms.alert(rebar_manage.clash_summary(rows) + u'\n\nApply the shifts? The others stay for you to review.',
+                           title=u'RebarAutomate — Resolve beam and column clashes', yes=True, no=True):
+            self._manage_status(u'{} clash(es) found; nothing changed.'.format(len(rows)))
+            return
+        errors, log = [], []
+        with nosa_tx.revit_transaction(u'NOSA — Resolve beam and column clashes'):
+            counts = joint_apply.resolve(self.doc, beams, errors, log)
+        self._manage_status(u'{} shifted, {} left for review, {} failed.{}'.format(
+            counts['R1'], counts['R3'], counts['failed'], u' ' + errors[-1] if errors and counts['failed'] else u''))
+
     def CopyIdentical_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._copy_identical)
