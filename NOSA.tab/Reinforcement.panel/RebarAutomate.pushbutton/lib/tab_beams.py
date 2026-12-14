@@ -104,7 +104,7 @@ class BeamsMixin(object):
     def BeamPreview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_beam_preview()
+        self._queue_previews()
 
     def _update_beam_preview(self):
         try:

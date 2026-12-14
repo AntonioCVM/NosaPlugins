@@ -63,6 +63,18 @@ def tab_for(counts):
     return best
 
 
+# tab -> the preview redraws it shows (the slab form moves between the first two)
+PREVIEWS = {'TabSlabs': ('_update_preview',), 'TabBases': ('_update_preview',),
+            'TabColumns': ('_update_column_preview',), 'TabBeams': ('_update_beam_preview',),
+            'TabWalls': ('_update_wall_preview',), 'TabStairs': ('_update_stair_preview',)}
+PREVIEW_DELAY_MS = 150
+
+
+def previews_for_tab(tab):
+    """The preview redraws worth running while this tab is in front (none for the tabs without a preview)."""
+    return PREVIEWS.get(tab, ())
+
+
 def first_line(text):
     """The first non-empty line of a run log, for the action bar."""
     for line in (text or u'').splitlines():
@@ -217,7 +229,7 @@ class ShellMixin(object):
         if not getattr(self, '_is_loaded', False):
             return
         name = self._active_tab()
-        if self._frozen_selection():
+        if self._frozen_selection() or getattr(self, '_run_active', False):
             return
         for tab, handler, _log in ELEMENT_TABS:
             if tab == name:
@@ -442,23 +454,58 @@ class ShellMixin(object):
 
     # ── fields: inline check and defaults ──────────────────────────────
 
+    def _queue_previews(self):
+        """Redraw the front tab's preview once typing pauses: every keystroke used to redraw all five."""
+        timer = getattr(self, '_preview_timer', None)
+        if timer is None:
+            from System import TimeSpan
+            from System.Windows.Threading import DispatcherTimer
+            timer = DispatcherTimer()
+            timer.Interval = TimeSpan.FromMilliseconds(PREVIEW_DELAY_MS)
+            timer.Tick += self._preview_tick
+            self._preview_timer = timer
+        timer.Stop()
+        timer.Start()
+
+    def _preview_tick(self, sender, args):
+        self._preview_timer.Stop()
+        self._refresh_active_previews()
+
+    def _refresh_active_previews(self):
+        if not getattr(self, '_is_loaded', False):
+            return
+        for name in previews_for_tab(self._active_tab()):
+            getattr(self, name)()
+
     def _progress_begin(self):
         self._cancel_requested = False
+        self._cancel_reported = False
         try:
+            from System.Windows import Visibility
+            self.BtnCancelRun.Visibility = Visibility.Visible
             self.BtnCancelRun.IsEnabled = True
             self.BtnCancelRun.Content = u'Cancel after this element'
         except Exception:
             log_swallowed(_LOG, u'_progress_begin')
 
+    def _progress_end(self):
+        self._cancel_requested = False
+        try:
+            from System.Windows import Visibility
+            self.BtnCancelRun.Visibility = Visibility.Collapsed
+        except Exception:
+            log_swallowed(_LOG, u'_progress_end')
+
     def _step(self, index, total, label, errors=None):
         """Shows 'label n of total' on the progress bar; False when the user asked to stop before this one."""
         if index == 0:
             self._progress_begin()
+        self.SetProgress(index, total, u'{} {} of {}'.format(label, index + 1, total))   # also delivers a Cancel click
         if getattr(self, '_cancel_requested', False):
-            if errors is not None:
+            if errors is not None and not self._cancel_reported:
+                self._cancel_reported = True
                 errors.append(u'Cancelled: {} of {} {} done.'.format(index, total, label.lower()))
             return False
-        self.SetProgress(index, total, u'{} {} of {}'.format(label, index + 1, total))
         return True
 
     def CancelRun_Click(self, sender, args):

@@ -47,7 +47,7 @@ class ColumnsMixin(object):
     def ColumnPreview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_column_preview()
+        self._queue_previews()
 
     def _update_column_preview(self):
         columns = self._selected_columns()

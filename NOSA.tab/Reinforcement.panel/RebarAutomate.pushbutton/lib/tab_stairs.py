@@ -71,7 +71,7 @@ class StairsMixin(object):
     def StairPreview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_stair_preview()
+        self._queue_previews()
 
     def _selected_stairs(self):
         stairs = []
