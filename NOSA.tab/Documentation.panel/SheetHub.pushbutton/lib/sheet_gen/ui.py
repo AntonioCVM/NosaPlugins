@@ -206,7 +206,7 @@ class SheetComposerWindow(NOSAWindow):
         self._ensure_create_placeholder_row()
 
         cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # ── Extra parameter columns (user-configurable, persisted) ────────────
         self._extra_cols        = []   # DataGridTextColumn refs added to GridEdit

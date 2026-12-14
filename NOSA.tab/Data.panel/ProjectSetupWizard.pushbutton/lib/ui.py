@@ -24,8 +24,7 @@ class ProjectSetupWindow(NOSAWindow):
         self.doc = doc
         self._prefill()
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
     def _prefill(self):
         """Fill project info fields with current values."""

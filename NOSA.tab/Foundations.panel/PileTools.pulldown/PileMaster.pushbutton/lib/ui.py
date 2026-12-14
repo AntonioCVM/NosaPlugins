@@ -110,8 +110,7 @@ class PileMasterWindow(NOSAWindow):
         self.update_nav_selection()
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # Initial load
         self.load_numbering_data()

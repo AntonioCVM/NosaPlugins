@@ -65,8 +65,7 @@ class ScheduleProWindow(NOSAWindow):
             log_swallowed(_LOG, u'ScheduleProWindow.__init__')
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._bom_init()
 

@@ -131,8 +131,8 @@ class RebarHubWindow(NOSAWindow):
             cfg = self.LoadConfig()
             self.TxtBsProjectNo.Text = cfg.get('project_no', u'')
             self.TxtBsRevision.Text  = cfg.get('revision', u'P01')
-            self.ApplyTheme(cfg.get('dark_mode', False))
-            self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+            self.ApplyTheme(self.dark_mode)
+            self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         except Exception:
             log_swallowed(_LOG, u'RebarHubWindow.__init__')
 

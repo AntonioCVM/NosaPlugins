@@ -207,8 +207,7 @@ class StructuralQAWindow(NOSAWindow):
         self.doc = doc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._cr_init()
         self._dc_init()

@@ -27,10 +27,4 @@ _ui = load_module(
 
 from pyrevit import revit, script
 
-try:
-    import nosa_utils.usage as _ut
-    _ut.record('addpiletopilecap')
-except Exception:  # nosa-lint: disable=NOSA006 - usage stats must never break the tool
-    pass
-
 _ui.run(revit.doc, revit.uidoc, script.get_output())

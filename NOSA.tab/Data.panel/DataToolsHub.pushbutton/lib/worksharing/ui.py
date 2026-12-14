@@ -41,8 +41,7 @@ class WorksharingAuditWindow(NOSAWindow):
         self.GridResults.ItemsSource = self._rows
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         if not _wa_logic.is_workshared(doc):
             self.TxtSummary.Text = (u'This model is not workshared — there is no '

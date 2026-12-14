@@ -64,8 +64,7 @@ class SiteToolkitWindow(NOSAWindow):
         self.GridSite.ItemsSource = self._site_rows
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._refresh_all()
         self._is_loaded = True

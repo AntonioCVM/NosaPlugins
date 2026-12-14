@@ -68,7 +68,7 @@ class ElementJoinWindow(NOSAWindow):
         self._load_priority_list()
 
         cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self._restore_options(cfg)
         self._active_tab = 'join'
         self._update_tabs()

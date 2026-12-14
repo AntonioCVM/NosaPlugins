@@ -44,8 +44,7 @@ class SurveyExportWindow(NOSAWindow):
         self._ps_lv_map = {}
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._sv_init()
         self._ps_init()

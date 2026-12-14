@@ -73,7 +73,7 @@ class ViewManagerWindow(NOSAWindow):
         self._rename_detail_pending = {}  # {view_id_int: manual detail-number text}
 
         cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self.CmbRenCase.Items.Add(u'Title Case')
         self.CmbRenCase.Items.Add(u'UPPERCASE')

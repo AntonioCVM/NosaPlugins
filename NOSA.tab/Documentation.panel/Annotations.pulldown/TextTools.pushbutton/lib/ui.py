@@ -65,8 +65,7 @@ class TextToolsWindow(NOSAWindow):
         self.doc = doc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._br_rows = ObservableCollection[_PreviewRow]()
         self._cc_rows = ObservableCollection[_PreviewRow]()
