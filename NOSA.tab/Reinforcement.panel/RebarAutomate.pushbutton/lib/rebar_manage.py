@@ -86,10 +86,12 @@ def snapshot_changes(before, after):
     [text] - added, removed and changed marks, in mark order.
     """
     out = []
+    before = dict((k, v) for k, v in before.items() if v and len(v) >= 3)
+    after = dict((k, v) for k, v in after.items() if v and len(v) >= 3)
     for mark in sorted(set(before) | set(after), key=lambda m: (len(m), m)):
         a, b = before.get(mark), after.get(mark)
         if a is None:
-            out.append(u'{} added ({} H{} x {:.0f})'.format(mark, b[0], b[1], b[2]))
+            out.append(u'{} added ({} H{:g} x {:.0f})'.format(mark, b[0], float(b[1]), b[2]))
         elif b is None:
             out.append(u'{} removed'.format(mark))
         elif list(a) != list(b):
@@ -97,7 +99,8 @@ def snapshot_changes(before, after):
             for name, x, y in ((u'number', a[0], b[0]), (u'size', a[1], b[1]), (u'length', a[2], b[2])):
                 if abs(float(x) - float(y)) > 0.5:
                     bits.append(u'{} {:g} -> {:g}'.format(name, float(x), float(y)))
-            out.append(u'{} {}'.format(mark, u', '.join(bits)))
+            if bits:
+                out.append(u'{} {}'.format(mark, u', '.join(bits)))
     return out
 
 
@@ -109,7 +112,7 @@ def steel_kg(size_mm, length_mm, number):
 def size_table(snapshot):
     """{size mm: [bars, metres, kg]} of one issue's {mark: [number, size, length mm]}."""
     out = {}
-    for number, size, length in snapshot.values():
+    for number, size, length in [v[:3] for v in snapshot.values() if v and len(v) >= 3]:
         row = out.setdefault(int(size), [0, 0.0, 0.0])
         row[0] += int(number)
         row[1] += number * length / 1000.0
@@ -119,7 +122,11 @@ def size_table(snapshot):
 
 def revisions_of(issues):
     """The revision letters of a drawing's issue log, oldest first."""
-    return [i.get('revision', u'') for i in issues or [] if i.get('revision')]
+    out = []
+    for i in issues or []:
+        if i.get('revision') and i['revision'] not in out:
+            out.append(i['revision'])
+    return out
 
 
 def compare_revisions(issues, rev_a, rev_b):
@@ -151,7 +158,8 @@ def comparison_markdown(drawing, cmp):
            [(u'Total', cmp['total_a'], cmp['total_b'])]
     for name, ra, rb in rows:
         lines.append(u'| {} | {} | {} | {:+d} | {:.1f} | {:.1f} | {:+.1f} | {:.1f} | {:.1f} | {:+.1f} |'.format(
-            name, ra[0], rb[0], int(rb[0] - ra[0]), ra[1], rb[1], rb[1] - ra[1], ra[2], rb[2], rb[2] - ra[2]))
+            name, ra[0], rb[0], int(rb[0] - ra[0]), ra[1], rb[1], round(rb[1] - ra[1], 1) + 0.0,
+            ra[2], rb[2], round(rb[2] - ra[2], 1) + 0.0))
     lines.extend([u'', u'Nominal mass, d squared / 162.2 kg per metre; the issued schedules carry Revit\'s own weights.'])
     return u'\n'.join(lines)
 

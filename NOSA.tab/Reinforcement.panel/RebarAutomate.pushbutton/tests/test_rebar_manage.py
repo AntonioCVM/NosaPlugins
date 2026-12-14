@@ -61,6 +61,12 @@ def test_compare_revisions_sizes_totals_and_changes():
     assert abs(sizes[16][0][2] - 10 * 256 / 162.2 * 2.0) < 1e-6          # 10 bars H16 x 2 m
     assert cmp['total_a'][0] == 14 and cmp['total_b'][0] == 14
     assert rm.compare_revisions([a, b], 'A', 'Z') is None
+    odd = {'bars': {'01': [10, 16, 2000.0], '09': None, '10': [4, 12]}, 'revision': 'C'}
+    same = rm.compare_revisions([a, dict(a, bars={'01': [10, 16, 2000.3], '02': [4, 10, 1000]}, revision='B')], 'A', 'B')
+    assert same['changes'] == [], same['changes']
+    row = rm.size_table(odd['bars'])[16]
+    assert row[0] == 10 and abs(row[1] - 20.0) < 1e-9 and len(rm.size_table(odd['bars'])) == 1
+    assert rm.revisions_of([a, a, b]) == ['A', 'B']
     assert rm.revisions_of([a, b]) == ['A', 'B']
     text = rm.comparison_markdown('4501', cmp)
     assert '| H16 | 10 | 12 | +2 |' in text and '| Total | 14 | 14 | +0 |' in text and 'revision A to B' in text
