@@ -128,6 +128,47 @@ def _detect_fix_type(description):
     return None
 
 
+def _label(el):
+    name = element_name(el) or u''
+    cat = u''
+    try:
+        cat = el.Category.Name if el.Category else u''
+    except Exception:
+        log_swallowed(_LOG, u'_label')
+    return u'{} {} ({})'.format(cat, name, get_id_value(el.Id)).strip()
+
+
+def preview_auto_fix(doc, warning_row_data):
+    """What auto_fix_warning would change, without changing anything: list of text lines (empty = nothing to do)."""
+    fix_type = _detect_fix_type(warning_row_data.get('description', ''))
+    elements = []
+    for eid in warning_row_data.get('element_ids', []):
+        try:
+            el = doc.GetElement(element_id_from_int(eid))
+            if el is not None:
+                elements.append(el)
+        except Exception:
+            log_swallowed(_LOG, u'preview_auto_fix')
+    lines = []
+    if fix_type == 'unjoin':
+        for i in range(len(elements)):
+            for j in range(i + 1, len(elements)):
+                try:
+                    if DB.JoinGeometryUtils.AreElementsJoined(doc, elements[i], elements[j]):
+                        lines.append(u'Unjoin {}  <->  {}'.format(_label(elements[i]), _label(elements[j])))
+                except Exception:
+                    log_swallowed(_LOG, u'preview_auto_fix')
+    elif fix_type == 'delete_room_separation':
+        for el in elements:
+            try:
+                cat = el.Category
+                if cat and cat.Id == DB.ElementId(DB.BuiltInCategory.OST_RoomSeparationLines):
+                    lines.append(u'Delete room separation line {}'.format(_label(el)))
+            except Exception:
+                log_swallowed(_LOG, u'preview_auto_fix')
+    return lines
+
+
 def auto_fix_warning(doc, warning_row_data):
     """
     Attempt to auto-fix a warning.

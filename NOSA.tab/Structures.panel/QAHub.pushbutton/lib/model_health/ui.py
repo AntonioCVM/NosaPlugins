@@ -510,6 +510,17 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not row or not row.Action:
             return
         try:
+            planned = _wt_logic.preview_auto_fix(self.doc, row._raw)
+            if not planned:
+                forms.alert(u'Nothing to change for this warning: the elements are no longer in the state it describes.',
+                            title=u'NOSA — Auto-fix warning')
+                return
+            shown = planned[:15]
+            if len(planned) > 15:
+                shown.append(u'... and {} more'.format(len(planned) - 15))
+            if not forms.alert(u'This will change the model:\n\n{}\n\nContinue? (Ctrl+Z undoes it.)'.format(
+                    u'\n'.join(shown)), title=u'NOSA — Auto-fix warning', yes=True, no=True):
+                return
             ok, msg = _wt_logic.auto_fix_warning(self.doc, row._raw)
             forms.alert(msg, title=u'NOSA — Auto-fix warning', warn_icon=not ok)
         except Exception as e:
