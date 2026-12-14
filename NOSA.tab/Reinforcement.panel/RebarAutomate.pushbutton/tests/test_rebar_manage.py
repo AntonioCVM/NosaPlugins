@@ -72,10 +72,17 @@ def test_compare_revisions_sizes_totals_and_changes():
     assert '| H16 | 10 | 12 | +2 |' in text and '| Total | 14 | 14 | +0 |' in text and 'revision A to B' in text
 
 
+def test_partition_matching():
+    assert rm.partition_matches('S1', ['s1']) and rm.partition_matches(' c2-f ', ['C2-F'])
+    assert rm.partition_matches('S12', ['S1*']) and not rm.partition_matches('S12', ['S1'])
+    assert not rm.partition_matches('', ['S1', '*']) and not rm.partition_matches('S1', ['*'])
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
     test_revisions_and_changes()
     test_same_member()
+    test_partition_matching()
     test_compare_revisions_sizes_totals_and_changes()
     print('test_rebar_manage: OK')

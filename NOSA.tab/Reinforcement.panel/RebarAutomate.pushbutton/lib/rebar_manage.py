@@ -60,6 +60,21 @@ def mark_matches(mark, wanted):
     return False
 
 
+def partition_matches(partition, wanted):
+    """A bar's Partition is one of the typed ones, ignoring case; a typed 'S1*' matches every partition starting S1."""
+    p = (partition or u'').strip().upper()
+    if not p:
+        return False
+    for w in wanted:
+        w = w.strip().upper()
+        if w.endswith(u'*'):
+            if w[:-1] and p.startswith(w[:-1]):
+                return True
+        elif w == p:
+            return True
+    return False
+
+
 STATUSES = (u'P', u'T', u'C')          # preliminary, tender, construction (SMDSC 4th ed. 4.5.1 status letter)
 
 
@@ -220,6 +235,21 @@ def model_rebars(doc, view=None):
 
 def bars_in_group(rebars, key):
     return [r for r in rebars if key in layer_groups(_text(r, u'NOSA_Rebar_Layer'), bar_location(r))]
+
+
+def bar_partition(rebar):
+    from Autodesk.Revit import DB
+    p = rebar.get_Parameter(DB.BuiltInParameter.NUMBER_PARTITION_PARAM)
+    return (p.AsString() or u'') if p is not None else u''
+
+
+def bars_in_partitions(rebars, wanted):
+    return [r for r in rebars if partition_matches(bar_partition(r), wanted)]
+
+
+def partitions_of(rebars):
+    """The distinct partition names of these bars, in order."""
+    return sorted(set(bar_partition(r) for r in rebars) - set([u'']), key=lambda n: (len(n), n))
 
 
 def bars_with_marks(rebars, wanted):

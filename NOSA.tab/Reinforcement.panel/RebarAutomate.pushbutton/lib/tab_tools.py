@@ -443,6 +443,36 @@ class ToolsMixin(object):
             self._in_revit(lambda: self._temporary('isolate', self._view_bars(marks=marks)[1],
                                                    u'mark(s) ' + u', '.join(marks)))
 
+    def HideMarks_Click(self, sender, args):
+        if not getattr(self, '_is_loaded', False):
+            return
+        marks = self._marks()
+        if marks:
+            self._in_revit(lambda: self._temporary('hide', self._view_bars(marks=marks)[1],
+                                                   u'mark(s) ' + u', '.join(marks)))
+
+    def _partitions(self):
+        wanted = rebar_manage.parse_marks(self.TxtVisPartitions.Text)
+        if not wanted:
+            names = rebar_manage.partitions_of(self._view_bars()[1])
+            self._manage_status(u'Type one or more partitions first, e.g. S1 or S1*.{}'.format(
+                u' In this view: ' + u', '.join(names[:12]) + u'.' if names else u''))
+        return wanted
+
+    def IsolatePartitions_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(lambda: self._by_partitions('isolate'))
+
+    def HidePartitions_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(lambda: self._by_partitions('hide'))
+
+    def _by_partitions(self, action):
+        wanted = self._partitions()
+        if wanted:
+            bars = rebar_manage.bars_in_partitions(self._view_bars()[1], wanted)
+            self._temporary(action, bars, u'partition(s) ' + u', '.join(wanted))
+
     def ResetVisibility_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._reset_visibility)
