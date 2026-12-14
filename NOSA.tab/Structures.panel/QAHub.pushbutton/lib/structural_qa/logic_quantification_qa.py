@@ -164,13 +164,11 @@ def _is_existing_phase(doc, el):
 def _is_pile_family(el):
     """True for pile families; pile caps ('Pile Cap', 'encepado') are not piles."""
     try:
-        name = el.Symbol.Family.Name.lower()
+        name = element_name(el.Symbol.Family)
     except Exception:
         return False
-    if 'cap' in name or 'encepado' in name:
-        return False
-    return ('pile' in name or 'pilote' in name or 'pilotis' in name
-            or 'micropil' in name)
+    from nosa_utils.pile_classify import is_pile_name
+    return is_pile_name(name)
 
 
 def _get_family_name(el):

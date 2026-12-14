@@ -13,6 +13,7 @@ from nosa_utils.bootstrap import load_module
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.paths import configs_dir
 from nosa_utils import solids as _solids
 from nosa_utils import unit_conversion as _uc
 from nosa_utils import transactions as nosa_tx
@@ -25,7 +26,7 @@ MIN_OVERLAP_MM3 = 1000.0            # 1 cm3: below this two elements only touch
 
 DEFAULT_PRIORITY = ['Floors', 'Framing', 'Columns', 'Walls', 'Foundations', 'Roofs', 'Ceilings']
 
-_CONFIGS_ROOT = os.path.join(os.getenv('APPDATA', ''), 'pyRevit', 'Extensions', 'NOSA.extension', 'NOSA_Configs')
+_CONFIGS_ROOT = configs_dir()
 _CONFIG_FILE = os.path.join(_CONFIGS_ROOT, '_smartjoin.json')
 
 PREVIEW_STATUS = {u'join': u'will join', u'fix': u'will fix', u'unjoin': u'will unjoin', u'swap': u'will swap'}
