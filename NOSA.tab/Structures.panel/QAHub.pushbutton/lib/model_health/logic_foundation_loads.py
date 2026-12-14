@@ -4,7 +4,6 @@
 Extracts analytical model reactions at foundation support points and
 aggregates them into per-foundation governing load envelopes.
 """
-import math, io, csv
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
@@ -108,7 +107,7 @@ def export_pdf_report(rows, path, project_name=''):
     Tries Chrome headless for PDF; falls back to HTML.
     Returns (out_path, is_pdf).
     """
-    import io as _io, os, subprocess, datetime
+    import datetime
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
 
     # Stats
@@ -181,26 +180,8 @@ def export_pdf_report(rows, path, project_name=''):
         tbody=tbody
     )
 
-    html_path = path.replace('.pdf', '.html') if path.lower().endswith('.pdf') else path + '.html'
-    with _io.open(html_path, 'w', encoding='utf-8') as f:
-        f.write(html)
-
-    chrome_candidates = [
-        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-        r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
-    ]
-    for chrome in chrome_candidates:
-        if os.path.exists(chrome):
-            try:
-                subprocess.Popen([
-                    chrome, '--headless', '--disable-gpu',
-                    '--print-to-pdf=' + path,
-                    'file:///' + html_path.replace('\\', '/')
-                ])
-                return path, True
-            except Exception:
-                log_swallowed(_LOG, u'export_pdf_report')
-    return html_path, False
+    from nosa_utils.html_pdf import html_to_pdf
+    return html_to_pdf(html, path)
 
 
 def export_csv(rows, path):
