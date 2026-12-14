@@ -96,9 +96,12 @@ class ToolsMixin(object):
         ctx = {'standard': self.ra_standard, 'mark_prefix': partition}
         with nosa_tx.revit_transaction(u'NOSA — Renumber Partition'):
             summary = rebar_marking.renumber_partition(self.doc, ctx)
-        forms.alert(u'{} bar mark(s) given to {} Rebar element(s); {} varying set(s).'.format(
-            summary.get('total_positions', 0), summary.get('total_bars', 0),
-            summary.get('varying_sets', 0)), title=u'RebarAutomate — Renumber Partition')
+        locked = summary.get('locked_by_others', 0)
+        forms.alert(u'{} bar mark(s) given to {} Rebar element(s); {} varying set(s).{}'.format(
+            summary.get('total_positions', 0), summary.get('total_bars', 0), summary.get('varying_sets', 0),
+            u'\n{} bar(s) are being edited by another user: they kept their marks, and the new marks avoid them. '
+            u'Renumber again when they are released.'.format(locked) if locked else u''),
+            title=u'RebarAutomate — Renumber Partition')
 
     def Partitions_Click(self, sender, args):
         if not getattr(self, '_is_loaded', False):

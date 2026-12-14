@@ -571,7 +571,8 @@ def build_drawings(doc, groups, re_engine, rebar_detailing, view_plan, sheet_num
                 rebar_marking.renumber_drawing(doc, [r.Id for r in rebars],
                                                keep=updater is not None and updater.mode == 'update')
                 from nosa_utils import rule_flags
-                rule_flags.stamp(rebars)                                       # T9.15: bars added by a rule
+                locked = rebar_marking.locked_by_others(doc, [r.Id for r in rebars])   # another user's bars: not written
+                rule_flags.stamp([r for r in rebars if r.Id not in locked])    # T9.15: bars added by a rule
                 t.Commit()
         group = {'pending': [], 'retag': {}, 'hosts': [], 'rebars': [], 'numbers': 0, 'letters': 0,
                  'members': len(batch)}
