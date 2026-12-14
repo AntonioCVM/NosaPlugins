@@ -442,6 +442,27 @@ class ShellMixin(object):
 
     # ── fields: inline check and defaults ──────────────────────────────
 
+    def _show_advanced(self, on):
+        """Advanced on: the sections as designed. Off: the Advanced sections hidden, the detailing rules folded."""
+        from System.Windows import Visibility
+        from System.Windows.Controls import Expander
+        for c in self._descendants(self):
+            if not isinstance(c, Expander) or c.Header == u'Run log':
+                continue
+            if c.Header == u'Advanced':
+                c.Visibility = Visibility.Visible if on else Visibility.Collapsed
+            else:
+                c.IsExpanded = bool(on)
+
+    def Advanced_Toggled(self, sender, args):
+        if not getattr(self, '_is_loaded', False):
+            return
+        on = self.ChkAdvanced.IsChecked == True
+        self._show_advanced(on)
+        cfg = self.LoadConfig()
+        cfg['advanced'] = on
+        self.SaveConfig(cfg)
+
     @staticmethod
     def _descendants(node):
         from System.Windows import LogicalTreeHelper, DependencyObject
