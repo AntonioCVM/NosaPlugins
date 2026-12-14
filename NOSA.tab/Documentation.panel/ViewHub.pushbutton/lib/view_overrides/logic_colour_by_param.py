@@ -39,6 +39,9 @@ def get_categories_in_view(doc, view):
     return sorted(cats, key=lambda x: x[1])
 
 
+_ORIGINAL_OVERRIDES = {}   # (view id, element id) -> overrides before this tool coloured it
+
+
 def get_instance_params_for_category(doc, view, category_id):
     """Return sorted list of parameter names available on elements in a category."""
     col = DB.FilteredElementCollector(doc, view.Id) \
@@ -88,12 +91,12 @@ def collect_values_for_param(doc, view, category_id, param_name):
 
 def apply_overrides(doc, view, value_map, color_assignments):
     """Apply solid fill colour overrides per value group. Returns (ok, cleared)."""
-    ogs_reset = DB.OverrideGraphicSettings()
     ok = 0
-    # First clear all elements in view for the selected categories
-    for ids in value_map.values():
+    for ids in value_map.values():          # remember what the elements looked like before we colour them
         for eid in ids:
-            view.SetElementOverrides(eid, ogs_reset)
+            key = (view.Id.ToString(), eid.ToString())
+            if key not in _ORIGINAL_OVERRIDES:
+                _ORIGINAL_OVERRIDES[key] = view.GetElementOverrides(eid)
 
     solid_fill = []     # looked up once, on first use, instead of one collector per value
     for val_str, ids in value_map.items():
@@ -101,23 +104,16 @@ def apply_overrides(doc, view, value_map, color_assignments):
         if rgb is None:
             continue
         r, g, b = rgb
-        ogs = DB.OverrideGraphicSettings()
         col = _color(r, g, b)
-        try:
+        if not solid_fill:
+            solid_fill.append(_get_solid_fill_pattern_id(doc))
+        for eid in ids:
+            ogs = view.GetElementOverrides(eid)
+            ogs.SetProjectionLineColor(col)
             ogs.SetSurfaceForegroundPatternColor(col)
             ogs.SetSurfaceForegroundPatternVisible(True)
-            if not solid_fill:
-                solid_fill.append(_get_solid_fill_pattern_id(doc))
-            pat_id = solid_fill[0]
-            if pat_id:
-                ogs.SetSurfaceForegroundPatternId(pat_id)
-        except Exception:
-            log_swallowed(_LOG, u'apply_overrides')
-        try:
-            ogs.SetProjectionLineColor(col)
-        except Exception:
-            log_swallowed(_LOG, u'apply_overrides')
-        for eid in ids:
+            if solid_fill and solid_fill[0]:
+                ogs.SetSurfaceForegroundPatternId(solid_fill[0])
             view.SetElementOverrides(eid, ogs)
             ok += 1
     return ok
@@ -129,10 +125,12 @@ def _get_solid_fill_pattern_id(doc):
 
 
 def clear_overrides(doc, view, value_map):
+    """Put back the overrides each element had before Colour by Parameter touched it."""
     ogs_reset = DB.OverrideGraphicSettings()
     for ids in value_map.values():
         for eid in ids:
-            view.SetElementOverrides(eid, ogs_reset)
+            key = (view.Id.ToString(), eid.ToString())
+            view.SetElementOverrides(eid, _ORIGINAL_OVERRIDES.pop(key, ogs_reset))
 
 
 def assign_colors(values):

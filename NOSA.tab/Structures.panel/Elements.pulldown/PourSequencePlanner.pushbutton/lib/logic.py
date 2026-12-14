@@ -35,11 +35,13 @@ def get_levels(doc):
     return collect_levels(doc)
 
 
-def _find_pour_param(el):
+def _find_pour_param(el, writing_phase=None):
     for name in _POUR_PARAM_NAMES:
         try:
             p = el.LookupParameter(name)
             if p and not p.IsReadOnly and p.StorageType == DB.StorageType.String:
+                if writing_phase is not None and name == 'Comments' and (p.AsString() or u'') not in (u'', writing_phase):
+                    continue  # never overwrite the user's own comment
                 return p
         except Exception:
             log_swallowed(_LOG, u'_find_pour_param')
@@ -85,7 +87,7 @@ def assign_pour_phase(doc, level_id, phase_name, zone_filter=None):
                 except Exception:
                     skipped += 1
                     continue
-            p = _find_pour_param(el)
+            p = _find_pour_param(el, writing_phase=phase_name)
             if p is None:
                 skipped += 1
                 continue

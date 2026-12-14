@@ -249,7 +249,7 @@ class PilecapLoadCheckerWindow(NOSAWindow):
                             'N (kN)', 'Mx (kN·m)', 'My (kN·m)',
                             'Utilisation', 'Load Check', 'Issues'])
                 for r in self._rows:
-                    w.writerow([r.Status, r.Type, r.Name, r.PileCount,
+                    w.writerow([r.Status, r.Etype, r.Name, r.PileCount,
                                 r.N_kN, r.Mx_kNm, r.My_kNm,
                                 r.Util, r.Semaphore, r.IssueText])
             forms.alert("Exported:\n{}".format(path))

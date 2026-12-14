@@ -53,15 +53,14 @@ def apply_halftone(doc, uidoc):
             forms.alert("Operation cancelled.")
             return
 
-    overrides = DB.OverrideGraphicSettings()
-    overrides.SetHalftone(apply_halftone_flag)
-
     updated = 0
     failed = 0
 
     with nosa_tx.revit_transaction(u"NOSA — Apply Halftone to Selection"):
         for element in selection:
             try:
+                overrides = view.GetElementOverrides(element.Id)  # keep colours, patterns and weights
+                overrides.SetHalftone(apply_halftone_flag)
                 view.SetElementOverrides(element.Id, overrides)
                 updated += 1
             except Exception:
