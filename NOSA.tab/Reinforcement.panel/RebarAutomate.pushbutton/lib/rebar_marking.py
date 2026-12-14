@@ -353,13 +353,19 @@ def locked_by_others(doc, rebar_ids, status_of=None):
         if not doc.IsWorkshared:
             return set()
         from Autodesk.Revit import DB  # Lazy import
+        from nosa_utils.revit_helpers import get_id_value
+        table, by_workset = doc.GetWorksetTable(), {}
 
         def status_of(rid):
             try:
                 if DB.WorksharingUtils.GetCheckoutStatus(doc, rid) == DB.CheckoutStatus.OwnedByOtherUser:
                     return True
-                ws = doc.GetWorksetTable().GetWorkset(doc.GetElement(rid).WorksetId)
-                return not ws.IsEditable and ws.Owner not in (u'', doc.Application.Username)
+                wid = doc.GetElement(rid).WorksetId
+                key = get_id_value(wid)
+                if key not in by_workset:                       # one lookup per workset, not per bar
+                    ws = table.GetWorkset(wid)
+                    by_workset[key] = not ws.IsEditable and ws.Owner not in (u'', doc.Application.Username)
+                return by_workset[key]
             except Exception:  # nosa-lint: disable=NOSA006 - a bar whose status cannot be read is tried, as before
                 return False
     return set(rid for rid in rebar_ids if status_of(rid))
@@ -376,10 +382,9 @@ def renumber_drawing(doc, rebar_ids, ctx=None, keep=False):
     ctx = dict(ctx or {})
     tolerance_mm = ((ctx.get("standard") or {}).get("marking", {}) or {}).get("dedup_tolerance_mm", 5.0)
     known, todo, marked = {}, [], []
+    rebar_ids = [rid for rid in rebar_ids if _read(doc, rid, "NOSA_Rebar_Batch_Id")]
     others = locked_by_others(doc, rebar_ids)
     for rid in rebar_ids:
-        if not _read(doc, rid, "NOSA_Rebar_Batch_Id"):
-            continue
         finalized = (_read(doc, rid, "NOSA_Rebar_Finalized") in (1, u'1')) or rid in others   # locked bars keep their marks
         if finalized or keep:
             number = mark_number(_read(doc, rid, "NOSA_Rebar_Mark"))
@@ -398,7 +403,7 @@ def renumber_drawing(doc, rebar_ids, ctx=None, keep=False):
             known.setdefault(key, number)
         todo.extend(renew)
     if not todo:
-        return {"total_positions": 0, "total_bars": 0, "largest_cluster": 0}
+        return {"total_positions": 0, "total_bars": 0, "largest_cluster": 0, "locked_by_others": len(others)}
     ctx["drawing_known"] = known
     result = deduplicate_and_mark(doc, todo, ctx)
     result["locked_by_others"] = len(others)
