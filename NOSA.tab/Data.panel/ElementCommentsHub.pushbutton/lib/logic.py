@@ -18,6 +18,7 @@ from Autodesk.Revit import DB
 
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.pile_classify import is_pile_name, is_pilecap_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'elementcommentshub'
 
@@ -50,8 +51,6 @@ _DEFAULT_PREFIX = {
 
 # Keyword heuristics — only used to pick a sensible *default* prefix the
 # user can freely override per row; grouping itself never depends on them.
-_CAP_KEYWORDS    = (u'cap', u'slab', u'raft', u'foundation', u'enc', u'zapat')
-_PILE_KEYWORDS   = (u'pile', u'piling', u'pilote')
 _GROUND_KEYWORDS = (u'ground beam', u'ground', u'riostra', u'viga de atado', u'tie beam')
 
 
@@ -109,9 +108,9 @@ def default_prefix_for(category_key, family_name, type_name):
         text = u'{} {}'.format(family_name or u'', type_name or u'').lower()
         if any(k in text for k in _GROUND_KEYWORDS):
             return u'GB'
-        if any(k in text for k in _CAP_KEYWORDS):
+        if is_pilecap_name(text):
             return u'PC'
-        if any(k in text for k in _PILE_KEYWORDS):
+        if is_pile_name(text):
             return u'P'
         return u'F'
     return _DEFAULT_PREFIX.get(category_key, u'X')

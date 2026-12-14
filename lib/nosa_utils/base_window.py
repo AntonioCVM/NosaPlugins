@@ -136,10 +136,9 @@ def launch_nosa_window_modeless(window_class, *args, **kwargs):
     return win
 
 
-_CONFIGS_ROOT = os.path.join(
-    os.getenv('APPDATA', ''),
-    'pyRevit', 'Extensions', 'NOSA.extension', 'NOSA_Configs'
-)
+from nosa_utils.paths import configs_dir
+
+_CONFIGS_ROOT = configs_dir()
 
 _MIN_RESTORED_SIZE = 300.0
 

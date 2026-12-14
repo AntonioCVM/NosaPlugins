@@ -31,20 +31,8 @@ class NumberingLogic:
 
     def is_pilecap(self, family_name):
         """Check if family name looks like a pilecap (for UI defaults)."""
-        # Unified keywords for Pilecaps/Foundations
-        cap_keywords = ["cap", "slab", "raft", "foundation", "enc", "zapat"]
-        f = family_name.lower()
-        
-        # If it matches any cap keyword, it's a cap
-        if any(k in f for k in cap_keywords):
-            return True
-            
-        # If it has "pile" but isn't a cap, it's a pile
-        if "pile" in f:
-            return False 
-            
-        # Default fallback (if neither pile nor keywords found)
-        return False
+        from nosa_utils.pile_classify import is_pilecap_name
+        return is_pilecap_name(family_name)
 
     def get_element_center(self, element):
         """Get element center (cached by caller ideally, but here simple)."""
