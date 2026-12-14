@@ -40,6 +40,10 @@ import param_editor
 logger = Logger()
 
 
+class _CancelToken(object):
+    CancellationPending = False
+
+
 class SheetItem(object):
     """
     Wrapper for one sheet/view row. Params holds EVERY parameter value found
@@ -731,7 +735,8 @@ class SheetExportHubWindow(NOSAWindow):
         if not self.sheet_items or len(self.sheet_items) == 0:
             self.TxtPreview.Text = "No sheets available"
             return
-        first_item = self.sheet_items[0]
+        checked = [i for i in self.sheet_items if i.IsChecked]
+        first_item = checked[0] if checked else self.sheet_items[0]
         try:
             name = self.naming_builder.build_filename(
                 first_item.Element, project_params=self.project_params, is_view=self.is_exporting_views
@@ -1017,6 +1022,7 @@ class SheetExportHubWindow(NOSAWindow):
         all_ok = (status['selection'][0] and status['naming'][0] and status['collisions'][0]
                   and status['destination'][0] and has_format)
         self.BtnExport.IsEnabled = all_ok
+        self.UpdatePreview()
         self.BtnExport.Content = "Export {} item{}".format(
             len(checked), "" if len(checked) == 1 else "s") if checked else "Export"
 
@@ -1086,6 +1092,10 @@ class SheetExportHubWindow(NOSAWindow):
         total_count = len(selected_elements)
         self._set_export_progress(0, total_count)
 
+        self._cancel_token = _CancelToken()
+        self.BtnCancelExport.IsEnabled = True
+        self.BtnCancelExport.Visibility = System.Windows.Visibility.Visible
+        self.BtnExport.IsEnabled = False
         mgr = ExportManager(
             self.doc, selected_elements, self.naming_builder, output_folder,
             export_formats, self.quality_preset, self.project_params, self.is_exporting_views,
@@ -1105,8 +1115,10 @@ class SheetExportHubWindow(NOSAWindow):
                 self._pump_ui()
 
         try:
-            success, msg = mgr.export_all(progress)
-            if success:
+            success, msg = mgr.export_all(progress, self._cancel_token)
+            if self._cancel_token.CancellationPending:
+                self.TxtLog.AppendText("EXPORT CANCELLED: the sheets already exported are in the folder.\n")
+            elif success:
                 self.TxtLog.AppendText("EXPORT COMPLETED SUCCESSFULLY.\n")
                 self._set_export_progress(total_count, total_count)
                 self.SaveLastConfig()
@@ -1116,6 +1128,14 @@ class SheetExportHubWindow(NOSAWindow):
         except Exception as e:
             self.TxtLog.AppendText("ERROR: " + str(e) + "\n")
             logger.error("Export failed", e)
+        finally:
+            self.BtnCancelExport.Visibility = System.Windows.Visibility.Collapsed
+            self.UpdateStatus()
+
+    def CancelExport_Click(self, sender, args):
+        self._cancel_token.CancellationPending = True
+        self.BtnCancelExport.IsEnabled = False
+        self.TxtLog.AppendText("Cancelling after the current sheet...\n")
 
     # =========================================================================
     # DRAWING CHECK (T8.12)
