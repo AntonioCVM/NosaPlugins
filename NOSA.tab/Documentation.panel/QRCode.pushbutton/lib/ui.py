@@ -79,6 +79,7 @@ class QRCodeWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'qr_code')
         self._doc      = doc    # Revit Document (may be None outside Revit context)
         self._result   = None   # temporary PNG of the last generated code
+        self._busy     = False  # titleblock update running: keep the PNG and the controls untouched
         self.Closed   += self._discard_result
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
@@ -87,7 +88,7 @@ class QRCodeWindow(NOSAWindow):
     # ------------------------------------------------------------------
 
     def _discard_result(self, sender=None, args=None):
-        if self._result:
+        if self._result and not self._busy:
             qr_generator.discard(self._result)
             self._result = None
 
@@ -104,14 +105,18 @@ class QRCodeWindow(NOSAWindow):
     # ------------------------------------------------------------------
 
     def TxtUrl_KeyDown(self, sender, args):
+        if self._busy:
+            return
         if args.Key == Input.Key.Return:
             self._do_generate()
 
     def Generate_Click(self, sender, args):
+        if self._busy:
+            return
         self._do_generate()
 
     def Save_Click(self, sender, args):
-        if self._result is None:
+        if self._busy or self._result is None:
             return
 
         import Microsoft.Win32 as Win32
@@ -199,6 +204,7 @@ class QRCodeWindow(NOSAWindow):
         if self._result is None or self._doc is None:
             return
 
+        self._busy = True
         self.BtnPlaceTB.IsEnabled = False
         self._set_tb_status(u'Updating titleblock families\u2026', ok=False)
         self.SetLoading(True, u'Updating titleblock families\u2026')
@@ -232,6 +238,7 @@ class QRCodeWindow(NOSAWindow):
             self._set_tb_status(u'The titleblocks could not be updated: {} '
                                 u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
+            self._busy = False
             self.ProcessBar.IsIndeterminate = True
             self.SetLoading(False)
             self.BtnPlaceTB.IsEnabled = True
