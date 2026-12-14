@@ -56,5 +56,23 @@ class QREncoderTest(unittest.TestCase):
             qr_encoder.encode(u'a', u'X')
 
 
+
+
+class CleanShareUrlTests(unittest.TestCase):
+    def test_sharepoint_link_loses_tracking_parameters(self):
+        from nosa_utils.qr_encoder import clean_share_url
+        url = u'https://acme.sharepoint.com/sites/p/doc.pdf?id=%2Fa%2Fb&e=xyz&xsdata=VERYLONGTOKEN&sdata=more'
+        cleaned, short = clean_share_url(url)
+        self.assertTrue(short)
+        self.assertIn(u'id=', cleaned)
+        self.assertNotIn(u'xsdata', cleaned)
+
+    def test_other_sites_are_left_alone(self):
+        from nosa_utils.qr_encoder import clean_share_url
+        for url in (u'https://example.com/page?q=1&token=abc', u'https://maps.example.org/?lat=1&lon=2&z=9',
+                    u'WIFI:T:WPA;S:net;P:pw;;', u'https://notsharepoint.com/x?a=1&b=2'):
+            self.assertEqual(clean_share_url(url), (url, False))
+
+
 if __name__ == '__main__':
     unittest.main()

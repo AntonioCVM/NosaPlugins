@@ -29,46 +29,7 @@ from nosa_utils.base_window import NOSAWindow
 
 
 def _clean_url(url):
-    """
-    Clean a URL for QR encoding without any external service or redirect.
-
-    For SharePoint/OneDrive sharing links the query string often contains
-    long authentication tokens that inflate the QR version.  We strip every
-    parameter except 'id' (document path), keeping the base URL intact.
-    This is a purely local, offline operation – no network call needed.
-
-    Returns (cleaned_url, True) if the URL was shortened, else (url, False).
-    """
-    try:
-        try:
-            from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
-        except ImportError:
-            from urlparse import urlparse, parse_qs, urlunparse  # noqa: F821
-            from urllib import urlencode                         # noqa: F821
-
-        parsed = urlparse(url)
-        if not parsed.scheme:
-            return url, False
-
-        qs = parse_qs(parsed.query, keep_blank_values=True)
-        if not qs:
-            return url, False   # no query string, already clean
-
-        # Parameters worth keeping (SharePoint direct-link ids)
-        KEEP = {'id', 'file', 'source', 'action', 'e', 'cid'}
-        qs_clean = {k: v for k, v in qs.items() if k.lower() in KEEP}
-
-        cleaned = urlunparse((
-            parsed.scheme, parsed.netloc, parsed.path,
-            parsed.params,
-            urlencode(qs_clean, doseq=True),
-            ''
-        ))
-        if len(cleaned) < len(url):
-            return cleaned, True
-    except Exception:
-        log_swallowed(_LOG, u'_clean_url')
-    return url, False
+    return qr_encoder.clean_share_url(url)
 
 
 def _load_tb_logic():
@@ -184,6 +145,7 @@ class QRCodeWindow(NOSAWindow):
             return
 
         self._set_status(u'Generating\u2026')
+        self._paint_now()
         self.BtnGenerate.IsEnabled = False
         self.BtnSave.IsEnabled = False
         self.BtnPlaceTB.IsEnabled = False
@@ -239,6 +201,7 @@ class QRCodeWindow(NOSAWindow):
 
         self.BtnPlaceTB.IsEnabled = False
         self._set_tb_status(u'Updating titleblock families\u2026', ok=False)
+        self._paint_now()
 
         try:
             tb_logic = _load_tb_logic()
