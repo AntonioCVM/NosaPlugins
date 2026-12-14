@@ -305,7 +305,7 @@
                                       AlternatingRowBackground="#06000000" Background="Transparent"
                                       BorderThickness="0"
                                       GridLinesVisibility="Horizontal"
-                                      SelectionMode="Single">
+                                      SelectionMode="Extended">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Name"     Binding="{Binding Name}"     Width="*"/>
                                     <DataGridTextColumn Header="Class"    Binding="{Binding MatClass}" Width="130"/>

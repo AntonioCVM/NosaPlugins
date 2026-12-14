@@ -123,7 +123,9 @@ def rename_views(doc, renames):
         for eid, new_name in renames:
             try:
                 v = doc.GetElement(eid)
-                if v and new_name and new_name != v.Name:
+                if v is None:
+                    failed += 1
+                elif new_name and new_name != v.Name:
                     v.Name = new_name
                     ok += 1
                 else:

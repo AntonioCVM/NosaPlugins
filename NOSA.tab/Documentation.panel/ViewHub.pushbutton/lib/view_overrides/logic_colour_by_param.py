@@ -39,6 +39,10 @@ def get_categories_in_view(doc, view):
     return sorted(cats, key=lambda x: x[1])
 
 
+def _key(doc, view, eid):
+    return (doc.Title, get_id_value(view.Id), get_id_value(eid))
+
+
 _ORIGINAL_OVERRIDES = {}   # (view id, element id) -> overrides before this tool coloured it
 
 
@@ -94,7 +98,7 @@ def apply_overrides(doc, view, value_map, color_assignments):
     ok = 0
     for ids in value_map.values():          # remember what the elements looked like before we colour them
         for eid in ids:
-            key = (view.Id.ToString(), eid.ToString())
+            key = _key(doc, view, eid)
             if key not in _ORIGINAL_OVERRIDES:
                 _ORIGINAL_OVERRIDES[key] = view.GetElementOverrides(eid)
 
@@ -124,13 +128,16 @@ def _get_solid_fill_pattern_id(doc):
     return fp.Id if fp is not None else None
 
 
-def clear_overrides(doc, view, value_map):
-    """Put back the overrides each element had before Colour by Parameter touched it."""
-    ogs_reset = DB.OverrideGraphicSettings()
-    for ids in value_map.values():
-        for eid in ids:
-            key = (view.Id.ToString(), eid.ToString())
-            view.SetElementOverrides(eid, _ORIGINAL_OVERRIDES.pop(key, ogs_reset))
+def clear_overrides(doc, view, value_map=None):
+    """Put back what every element this window coloured in the view looked like; others are left alone."""
+    prefix = (doc.Title, get_id_value(view.Id))
+    for key in [k for k in _ORIGINAL_OVERRIDES if k[:2] == prefix]:
+        eid = element_id_from_int(key[2])
+        try:
+            view.SetElementOverrides(eid, _ORIGINAL_OVERRIDES.pop(key))
+        except Exception:
+            log_swallowed(_LOG, u'clear_overrides')
+            _ORIGINAL_OVERRIDES.pop(key, None)
 
 
 def assign_colors(values):

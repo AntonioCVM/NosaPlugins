@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 import sys
 
 from Autodesk.Revit import DB
@@ -35,12 +36,18 @@ def get_levels(doc):
     return collect_levels(doc)
 
 
+def _is_phase_text(text):
+    """Empty, or a phase name this planner wrote ('Phase 3'): safe to overwrite."""
+    text = (text or u'').strip()
+    return not text or re.match(r'^Phase\s*\d+$', text, re.I) is not None or text in _DEFAULT_PHASES
+
+
 def _find_pour_param(el, writing_phase=None):
     for name in _POUR_PARAM_NAMES:
         try:
             p = el.LookupParameter(name)
             if p and not p.IsReadOnly and p.StorageType == DB.StorageType.String:
-                if writing_phase is not None and name == 'Comments' and (p.AsString() or u'') not in (u'', writing_phase):
+                if writing_phase is not None and name == 'Comments' and not _is_phase_text(p.AsString()):
                     continue  # never overwrite the user's own comment
                 return p
         except Exception:
