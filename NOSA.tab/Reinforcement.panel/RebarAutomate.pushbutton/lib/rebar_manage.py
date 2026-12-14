@@ -446,6 +446,75 @@ def provided_steel(doc, members):
     return out
 
 
+def parse_parameter_filter(text):
+    """'Name = value' or 'Name != value' -> (name, negate, value); None when it is neither."""
+    text = (text or u'').strip()
+    i = text.find(u'=')
+    if i < 1:
+        return None
+    negate = text[i - 1] == u'!'
+    name = text[:i - 1 if negate else i].strip()
+    if not name:
+        return None
+    return name, negate, text[i + 1:].strip()
+
+
+def value_matches(actual, pattern):
+    """Case-insensitive; a trailing * matches every value starting so; a lone * is any non-empty value."""
+    a, w = (actual or u'').strip().lower(), (pattern or u'').strip().lower()
+    if w == u'*':
+        return bool(a)
+    if w.endswith(u'*'):
+        return a.startswith(w[:-1])
+    return a == w
+
+
+def parameter_text(element, name):
+    """A parameter's value as the user reads it (text, or the formatted number); '' when absent or empty."""
+    p = element.LookupParameter(name)
+    if p is None or not p.HasValue:
+        return u''
+    try:
+        return p.AsString() or p.AsValueString() or u''
+    except Exception:  # nosa-lint: disable=NOSA006 - an unreadable value never matches
+        return u''
+
+
+def bars_with_parameter(rebars, name, negate, value):
+    """The bars whose parameter `name` matches `value` (or does not, with negate)."""
+    return [r for r in rebars if value_matches(parameter_text(r, name), value) != negate]
+
+
+def tagged_ids(doc, view):
+    """The ids of the elements a tag or a multi-rebar annotation of this view points at."""
+    from Autodesk.Revit import DB
+    from nosa_utils.revit_helpers import get_id_value
+    tags = list(DB.FilteredElementCollector(doc, view.Id).OfClass(DB.IndependentTag))
+    ids = set()
+    for m in DB.FilteredElementCollector(doc, view.Id).OfClass(DB.MultiReferenceAnnotation):
+        try:
+            ids.update(get_id_value(i) for i in m.GetElementsToDimension())
+        except Exception:  # nosa-lint: disable=NOSA006 - falls back to the annotation's own tag
+            pass
+        tag = doc.GetElement(m.TagId)
+        if isinstance(tag, DB.IndependentTag):
+            tags.append(tag)
+    for tag in tags:
+        try:
+            ids.update(get_id_value(i) for i in tag.GetTaggedLocalElementIds())
+        except Exception:  # nosa-lint: disable=NOSA006 - a tag that cannot say what it tags tags nothing here
+            continue
+    return ids
+
+
+def untagged_bars(doc, view):
+    """The NOSA bars shown in the view that no tag or multi-rebar annotation of it points at."""
+    from nosa_utils.revit_helpers import get_id_value
+    tagged = tagged_ids(doc, view)
+    return [r for r in model_rebars(doc, view)
+            if _text(r, u'NOSA_Rebar_Layer') and get_id_value(r.Id) not in tagged]
+
+
 def cage_name(label, taken):
     """A name for a cage that no assembly of the model carries yet: 'Cage B1', then 'Cage B1 (2)' ..."""
     base = u'Cage {}'.format(u''.join(c for c in u'{}'.format(label) if c not in u'\\:{}[]|;<>?~').strip())

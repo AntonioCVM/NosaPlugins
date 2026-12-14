@@ -130,6 +130,18 @@ def test_cage_names_never_repeat():
     assert rm.cage_name('B:1|{x}', []) == 'Cage B1x'
 
 
+def test_parameter_filter_and_value_matching():
+    assert rm.parse_parameter_filter(u'Comments = a!=b') == (u'Comments', False, u'a!=b')
+    assert rm.parse_parameter_filter(u'Comments != a=b') == (u'Comments', True, u'a=b')
+    assert rm.parse_parameter_filter(u'= x') is None
+    assert rm.parse_parameter_filter(' Partition = S1* ') == ('Partition', False, 'S1*')
+    assert rm.parse_parameter_filter('NOSA_Rebar_Layer != stirrup') == ('NOSA_Rebar_Layer', True, 'stirrup')
+    assert rm.parse_parameter_filter('no filter') is None and rm.parse_parameter_filter('= x') is None
+    assert rm.parse_parameter_filter('Comments =') == ('Comments', False, '')
+    assert rm.value_matches('S10', 's1*') and not rm.value_matches('B1', 'S1*')
+    assert rm.value_matches('Top', 'top') and rm.value_matches('x', '*') and not rm.value_matches('', '*')
+
+
 if __name__ == '__main__':
     test_layer_groups()
     test_marks()
@@ -138,6 +150,7 @@ if __name__ == '__main__':
     test_partition_matching()
     test_required_steel_parse_check_and_report()
     test_cage_names_never_repeat()
+    test_parameter_filter_and_value_matching()
     test_compare_prints_finds_changed_new_and_same()
     test_clash_summary_counts_and_orders_shifts_first()
     test_compare_revisions_sizes_totals_and_changes()
