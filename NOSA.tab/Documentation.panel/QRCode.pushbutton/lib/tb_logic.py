@@ -306,17 +306,20 @@ def _update_family(doc, family, png_path):
 # Public API
 # ---------------------------------------------------------------------------
 
-def run(doc, png_path):
+def run(doc, png_path, progress=None):
     """
     Replace the QR code in every titleblock family of the project.
+    progress(done, total, family_name) is called before each family.
     Returns a list of (family_name, status, message), status 'ok' | 'skip' | 'error'.
     """
     families = _titleblock_families(doc)
     if not families:
         return [(u'(none)', 'error', u'No titleblock families are loaded in this project.')]
     results = []
-    for family in families:
+    for index, family in enumerate(families):
         name = element_name(family) or u'(unnamed)'
+        if progress:
+            progress(index, len(families), name)
         status, message = _update_family(doc, family, png_path)
         results.append((name, status, message))
     return results
