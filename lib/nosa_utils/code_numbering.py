@@ -36,13 +36,18 @@ def assign_sequential_codes(items, only_empty=False):
     return values
 
 
-_CODE_SHAPE = re.compile(u'^[A-Za-z]{1,5}[-_ ]?\\d+[-_A-Za-z0-9]{0,4}$')
+_CODE_SHAPE = re.compile(u'^[A-Za-z]{1,12}(?:[-_.][A-Za-z]{1,4})?[-_ .]?\\d+(?:[-_.][A-Za-z0-9]{1,6}|[A-Za-z]{0,2})$')
 
 
-def looks_like_numbering(text):
-    """True for an empty value or a short code such as P-12, PC03 or C4-X: safe to clear, never free text."""
+def looks_like_numbering(text, prefix_suffix_pairs=()):
+    """True for an empty value, a code of the configured prefix+number+suffix, or a short code like P-12 or C4-X; never free text."""
     text = (text or u'').strip()
-    return not text or bool(_CODE_SHAPE.match(text))
+    if not text or _CODE_SHAPE.match(text):
+        return True
+    for prefix, suffix in prefix_suffix_pairs:
+        if re.match(u'^' + re.escape(prefix or u'') + u'\\d+' + re.escape(suffix or u'') + u'$', text):
+            return True
+    return False
 
 
 def highest_number(values, prefix, suffix=u''):

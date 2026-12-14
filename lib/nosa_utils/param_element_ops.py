@@ -6,7 +6,7 @@ from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.telemetry import log_swallowed
-from nosa_utils.number_format import format_user_number
+from nosa_utils.number_format import format_user_number, parse_user_number
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 try:
@@ -146,12 +146,8 @@ def user_double_to_internal(param, txt):
     Falls back to raw float(parse) like legacy scripts if conversion unavailable.
     """
     t = (txt if txt is not None else u'') or u''
-    t = unicode(t).strip().replace(u',', u'.')
-    if not t:
-        return None
-    try:
-        display_val = float(t)
-    except Exception:
+    display_val = parse_user_number(unicode(t))
+    if display_val is None:
         return None
     try:
         uid = param.GetUnitTypeId()

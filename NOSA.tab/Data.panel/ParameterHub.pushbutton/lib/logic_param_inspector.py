@@ -50,6 +50,18 @@ def _group_label(definition):
         return u''
 
 
+def _param_compare_key(param):
+    """Exact value used to decide whether elements agree (display text can round two values to the same string)."""
+    if param is None or not param.HasValue:
+        return ''
+    try:
+        if param.StorageType == DB.StorageType.Double:
+            return '{:.9g}'.format(param.AsDouble())
+    except Exception:
+        log_swallowed(_LOG, u'_param_compare_key')
+    return _param_value_str(param)
+
+
 def _param_value_str(param):
     """Return a human-readable string for a parameter's current value."""
     if param is None or not param.HasValue:
@@ -117,7 +129,7 @@ def collect_params(doc, elements):
     rows = []
     for name, info in sorted(param_map.items(), key=lambda x: (x[1]['group'], x[0])):
         values = [_param_value_str(p) for p in info['by_elem']]
-        consistent = len(set(v for v in values if v is not None)) <= 1
+        consistent = len(set(_param_compare_key(p) for p in info['by_elem'])) <= 1
         rows.append({
             'name':       name,
             'group':      info['group'],

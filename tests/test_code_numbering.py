@@ -54,6 +54,21 @@ class CodeShapeTests(unittest.TestCase):
         for text in (u'Check rebar before pour', u'See drawing 4', u'Pile 5 needs redesign'):
             self.assertFalse(looks_like_numbering(text), text)
 
+    def test_longer_and_dotted_codes(self):
+        from nosa_utils.code_numbering import looks_like_numbering
+        for code in (u'PILECAP-01', u'PC-A-01', u'P.01', u'PC-01-ABCDE'):
+            self.assertTrue(looks_like_numbering(code), code)
+
+    def test_configured_prefix_and_suffix_are_recognised(self):
+        from nosa_utils.code_numbering import looks_like_numbering
+        self.assertTrue(looks_like_numbering(u'1P/07 (A)', [(u'1P/', u' (A)')]))
+        self.assertFalse(looks_like_numbering(u'1P/07 (A)', [(u'PC-', u'')]))
+
+    def test_short_free_text_with_a_number_is_kept(self):
+        from nosa_utils.code_numbering import looks_like_numbering
+        for text in (u'Pile 5 fix', u'check level 3 ok'):
+            self.assertFalse(looks_like_numbering(text), text)
+
     def test_highest_number_by_prefix(self):
         from nosa_utils.code_numbering import highest_number
         self.assertEqual(highest_number([u'PC-01', u'PC-07', u'P-09', u''], u'PC-'), 7)

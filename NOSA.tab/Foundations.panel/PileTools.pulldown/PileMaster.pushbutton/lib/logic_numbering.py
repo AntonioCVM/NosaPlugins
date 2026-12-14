@@ -399,7 +399,7 @@ class NumberingLogic:
 
                         # Clear Comments for piles, but never free text a user wrote there
                         p_comm = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-                        if p_comm and not p_comm.IsReadOnly and looks_like_numbering(p_comm.AsString()):
+                        if p_comm and not p_comm.IsReadOnly and looks_like_numbering(p_comm.AsString(), config_map.values()):
                             try:
                                 p_comm.Set("")
                             except Exception:
@@ -484,7 +484,7 @@ class NumberingLogic:
 
                         # Clear Mark for caps, but never free text a user wrote there
                         p_mark = el.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK)
-                        if p_mark and not p_mark.IsReadOnly and looks_like_numbering(p_mark.AsString()):
+                        if p_mark and not p_mark.IsReadOnly and looks_like_numbering(p_mark.AsString(), config_map.values()):
                             try:
                                 p_mark.Set("")
                             except Exception:
