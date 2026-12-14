@@ -84,6 +84,12 @@ def first_line(text):
     return u''
 
 
+def tab_for_log(log_name, active):
+    """The tab whose run log this is: the active one when it uses it (Slabs and Bases share one), else the first."""
+    tabs = [tab for tab, _handler, log in ELEMENT_TABS if log == log_name]
+    return active if active in tabs else (tabs[0] if tabs else None)
+
+
 def looks_failed(text):
     t = (text or u'').strip().lower()
     return t.startswith((u'no ', u'nothing', u'select')) or any(w in t for w in (u'error', u'failed', u'✗'))
@@ -234,16 +240,15 @@ class ShellMixin(object):
             return
         for tab, handler, _log in ELEMENT_TABS:
             if tab == name:
-                self._last_run_tab = tab
                 getattr(self, handler)(sender, args)
                 return
 
     def _open_report(self, sender, args):
         """The last run's log as a report in the pyRevit output window: issues grouped, elements linked."""
         logs = dict((tab, log) for tab, _handler, log in ELEMENT_TABS)
-        name = logs.get(getattr(self, '_last_run_tab', None)) or logs.get(self._active_tab())
-        if not name:
-            return
+        name = logs.get(getattr(self, '_last_run_tab', None))
+        if not name or first_line(getattr(self, name).Text) in (u'', u'No run yet.'):
+            return                              # nothing has run yet
         from pyrevit import script
         from nosa_utils.revit_helpers import element_id_from_int
         output = script.get_output()
@@ -261,6 +266,7 @@ class ShellMixin(object):
         if not line or line == u'No run yet.':
             return
         self.TxtActionStatus.Text = line
+        self._last_run_tab = tab_for_log(sender.Name, self._active_tab())
         from System.Windows import Visibility as _Vis
         self.BtnReport.Visibility = _Vis.Visible
         failed = looks_failed(line)

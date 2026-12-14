@@ -47,6 +47,12 @@ class RunReportTests(unittest.TestCase):
         text = run_report.markdown(run_report.group_log(log), lambda i: u'x')
         self.assertIn(u'… and 10 more', text)
 
+    def test_named_elements_still_group_by_message(self):
+        log = u"1 done.\n\n2 issue(s):\nFooting 'F1' 123456: cut short.\nFooting F-12 123457: cut short."
+        groups = run_report.group_log(log)['groups']
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]['ids'], [123456, 123457])
+
     def test_empty_log(self):
         self.assertEqual(run_report.group_log(u''), {'summary': [], 'groups': []})
 

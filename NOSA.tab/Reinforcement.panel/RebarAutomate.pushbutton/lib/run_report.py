@@ -6,7 +6,7 @@ import re
 
 _ISSUES_HEADER = re.compile(r'^\d+ issue\(s\):$')
 _IDS = re.compile(r'(?<![\d.])(\d{5,9})(?![\d.]|\s?mm)')
-_LEAD = re.compile(r'^((?:[A-Z][A-Za-z]+ )*(?:[A-Z][A-Za-z]+ )?)\d{5,9}\s*:\s*')
+_LEAD = re.compile(r'^[^:]*?\b\d{5,9}\s*:\s*')
 
 
 def _split_issue(line):
