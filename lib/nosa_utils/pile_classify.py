@@ -20,8 +20,8 @@ def is_pilecap_name(text):
 
 
 def is_pile_name(text):
-    """True for pile names; a pile cap ('Pile Cap', 'encepado de pilotes') is not a pile."""
+    """True for pile names; 'Pile Cap' / 'encepado de pilotes' are not piles, 'Pile Foundation' is."""
     low = _lower(text)
-    if is_pilecap_name(low):
+    if u'cap' in low or u'encepado' in low or u'enc' in _TOKEN.findall(low):
         return False
     return any(w in low for w in _PILE_WORDS)

@@ -116,17 +116,15 @@ class NumberingLogic:
         piles_grouped = defaultdict(list)
         caps_grouped = defaultdict(list)
         
-        # Keywords
-        # Keywords - Unified with is_pilecap
-        cap_keywords = ["cap", "slab", "raft", "foundation", "enc", "zapat"]
-        
+        from nosa_utils.pile_classify import is_pilecap_name
+
         for el in elements:
             try:
                 type_elem = self.doc.GetElement(el.GetTypeId())
                 if not type_elem: continue
                 fam_name_lower = type_elem.FamilyName.lower()
                 
-                is_cap = any(k in fam_name_lower for k in cap_keywords)
+                is_cap = is_pilecap_name(fam_name_lower)
                 is_pile = "pile" in fam_name_lower and not is_cap
                 
                 if is_pile:

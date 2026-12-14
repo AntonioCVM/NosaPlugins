@@ -28,6 +28,9 @@ class ClassifyTests(unittest.TestCase):
         for n in (u'Pile Cap', u'Encepado de pilotes', u'Pilecap 3P'):
             self.assertFalse(is_pile_name(n), n)
 
+    def test_pile_foundation_stays_a_pile(self):
+        self.assertTrue(is_pile_name(u'Pile Foundation - Bored'))
+
     def test_empty(self):
         self.assertFalse(is_pile_name(None))
         self.assertFalse(is_pilecap_name(u''))
