@@ -1,7 +1,7 @@
 import sys
 # -*- coding: utf-8 -*-
 """Structural Schedule Pro — Logic"""
-import io, csv, datetime, os
+import datetime, os
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'structuralschedulepro'
 
@@ -256,29 +256,8 @@ def export_pdf(rows, path, project_name='', extra_params=None):
         thead=thead, tbody=tbody
     )
 
-    # Write HTML to a temp file, then try to print to PDF
-    import os, subprocess, tempfile
-    html_path = path.replace('.pdf', '.html') if path.lower().endswith('.pdf') else path + '.html'
-    with io.open(html_path, 'w', encoding='utf-8') as f:
-        f.write(html)
-
-    # Try printing to PDF via Chrome (silent) — gracefully falls back
-    chrome_candidates = [
-        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-        r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
-    ]
-    for chrome in chrome_candidates:
-        if os.path.exists(chrome):
-            try:
-                subprocess.Popen([
-                    chrome, '--headless', '--disable-gpu',
-                    '--print-to-pdf=' + path,
-                    'file:///' + html_path.replace('\\', '/')
-                ])
-                return path, True   # PDF generated
-            except Exception:
-                log_swallowed(_LOG, u'export_pdf')
-    return html_path, False  # fell back to HTML
+    from nosa_utils.html_pdf import html_to_pdf
+    return html_to_pdf(html, path)
 
 
 def export_csv(rows, path, project_name='', extra_params=None):

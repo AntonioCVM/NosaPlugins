@@ -103,13 +103,15 @@ class PileMasterWindow(NOSAWindow):
         self._restore_live_state()
     
     def OnWindowLoaded(self, sender, args):
-        """Called when window is fully loaded and visible."""
+        """Called when window is fully loaded and visible (WPF can raise Loaded again; run once)."""
+        if getattr(self, '_loaded_once', False):
+            return
+        self._loaded_once = True
         # Track current tab (0=Coords … 4=Schedule)
         self.current_tab = 0
         self._schedule_items = []
         self.update_nav_selection()
 
-        cfg = self.LoadConfig()
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # Initial load
