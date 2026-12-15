@@ -170,8 +170,10 @@
                  Height="36"
                  KeyDown="TxtUrl_KeyDown"/>
 
-        <StackPanel Grid.Row="4" Margin="0,8,0,10">
-            <CheckBox Name="ChkVector" Margin="0,0,0,6"
+        <!-- Only the vector code is offered. The image code is kept: set Visibility="Visible"
+             (and IsChecked="False" for an image by default) to bring the choice back. -->
+        <StackPanel Grid.Row="4" Margin="0,8,0,10" Visibility="Collapsed">
+            <CheckBox Name="ChkVector" Margin="0,0,0,6" IsChecked="True"
                       ToolTip="Draws the code as filled regions instead of a picture, so it stays sharp when the sheet is exported to DWG. It keeps a 0.5 mm white margin inside the 24 mm slot, so it needs a short link (37 × 37 modules at most) and uses the lowest error correction when the link is long."
                       Foreground="{DynamicResource TextColor}" FontSize="11">
                 <TextBlock TextWrapping="Wrap" Text="Vector code for CAD (no image; stays sharp in DWG). Needs a short link"/>

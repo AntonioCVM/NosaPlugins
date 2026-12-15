@@ -138,5 +138,26 @@ class PlanTests(unittest.TestCase):
         self.assertIn(u'37\u00d737', message)
 
 
+    def test_the_outer_corners_are_rounded_with_arcs_revit_accepts(self):
+        geometry = qr_vector.plan(GUEST_LINK).geometry
+        points, arcs = geometry['logo'], geometry['logo_arcs']
+        self.assertEqual(len(arcs), 4)
+        for i, middle in arcs.items():
+            start, end = points[i], points[(i + 1) % len(points)]
+            line = qr_vector.arc_points(start, middle, end, 400) + [end]
+            length = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:]))
+            self.assertGreaterEqual(length, REVIT_SHORT_CURVE_MM + 0.05)
+        for i in range(len(points)):
+            if i not in arcs:
+                a, b = points[i], points[(i + 1) % len(points)]
+                self.assertGreaterEqual(math.hypot(b[0] - a[0], b[1] - a[1]), REVIT_SHORT_CURVE_MM + 0.05)
+
+    def test_the_preview_outline_follows_the_arcs(self):
+        geometry = qr_vector.plan(GUEST_LINK).geometry
+        outline = qr_vector.outline(geometry, steps=8)
+        self.assertEqual(len(outline), len(geometry['logo']) + 4 * 7)
+        self.assertTrue(qr_vector.is_simple(outline))
+
+
 if __name__ == '__main__':
     unittest.main()
