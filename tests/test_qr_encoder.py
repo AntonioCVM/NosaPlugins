@@ -79,6 +79,15 @@ class CleanShareUrlTests(unittest.TestCase):
         self.assertTrue(clean_share_url(u'https://u:pw@a.sharepoint.com/x?id=1&xsdata=AAAAAAAAAAAA')[1])
         self.assertEqual(clean_share_url(u'https://sharepoint.com@evil.com/x?a=1&b=2')[1], False)
 
+    def test_sharing_token_is_kept(self):
+        from nosa_utils.qr_encoder import clean_share_url
+        url = (u'https://acme.sharepoint.com/:f:/r/Shared%20Documents/Forms/AllItems.aspx?id=%2FShared%20Documents%2FA'
+               u'&p=true&share=FAKETOKENFAKETOKEN12&xsdata=TRACKINGTRACKING')
+        cleaned, short = clean_share_url(url)
+        self.assertTrue(short)
+        self.assertIn(u'&share=FAKETOKENFAKETOKEN12', cleaned)
+        self.assertNotIn(u'xsdata', cleaned)
+
     def test_other_sites_are_left_alone(self):
         from nosa_utils.qr_encoder import clean_share_url
         for url in (u'https://example.com/page?q=1&token=abc', u'https://maps.example.org/?lat=1&lon=2&z=9',

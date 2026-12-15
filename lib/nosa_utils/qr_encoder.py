@@ -406,7 +406,7 @@ def _finder_like(history):
 
 
 _SHARE_HOSTS = (u'sharepoint.com', u'onedrive.live.com', u'1drv.ms', u'sharepoint.us')
-_KEEP_PARAMS = (u'id', u'file', u'source', u'action', u'e', u'cid', u'sourcedoc')
+_KEEP_PARAMS = (u'id', u'file', u'source', u'action', u'e', u'cid', u'sourcedoc', u'share')
 
 
 def clean_share_url(url):
