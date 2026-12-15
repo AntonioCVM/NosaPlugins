@@ -80,6 +80,51 @@ def _close(family_doc):
         log_swallowed(_LOG, u'_close')
 
 
+def _open_family_titles(app):
+    """Lower-case names (no .rfa) of the families open in the Family Editor."""
+    titles = set()
+    try:
+        for open_doc in app.Documents:
+            if open_doc.IsFamilyDocument:
+                title = (open_doc.Title or u'').strip()
+                if title.lower().endswith(u'.rfa'):
+                    title = title[:-4]
+                titles.add(title.lower())
+    except Exception:
+        log_swallowed(_LOG, u'_open_family_titles')
+    return titles
+
+
+def _refuse_if_open(open_titles, family_name):
+    """EditFamily hands back a family already open in the editor, and closing it would lose its changes."""
+    if (family_name or u'').strip().lower() in open_titles:
+        raise FamilyOpenError(u'"{}" is open in the Family Editor. Save and close it, then run again.'
+                              .format(family_name))
+
+
+class FamilyOpenError(RuntimeError):
+    pass
+
+
+def _open_family_docs(app):
+    """The family documents open now; raises FamilyOpenError when they cannot be listed."""
+    try:
+        return [open_doc for open_doc in app.Documents if open_doc.IsFamilyDocument]
+    except Exception:
+        log_swallowed(_LOG, u'_open_family_docs')
+        raise FamilyOpenError(u'Revit did not list its open documents, so no family was edited.')
+
+
+def _edit_family(owner_doc, family, app):
+    """EditFamily that refuses a family already open in the editor (closing it would lose its changes)."""
+    already_open = _open_family_docs(app)
+    family_doc = owner_doc.EditFamily(family)
+    if any(family_doc.Equals(open_doc) for open_doc in already_open):
+        raise FamilyOpenError(u'"{}" is open in the Family Editor. Save and close it, then run again.'
+                              .format(element_name(family)))
+    return family_doc
+
+
 def _forget(open_docs, closed_doc):
     """Drop a closed document by identity: list.remove compares it, which Revit refuses."""
     open_docs[:] = [item for item in open_docs if item is not closed_doc]
@@ -255,13 +300,8 @@ def _invisible_lines_id(family_doc):
             if _is_invisible_style(family_doc.GetElement(style_id)):
                 return style_id
     except Exception:
-        log_swallowed(_LOG, u'_invisible_lines_id valid styles')
-    try:
-        category = family_doc.Settings.Categories.get_Item(DB.BuiltInCategory.OST_InvisibleLines)
-        return category.GetGraphicsStyle(DB.GraphicsStyleType.Projection).Id
-    except Exception:
         log_swallowed(_LOG, u'_invisible_lines_id')
-        return None
+    return None
 
 
 def _circle_loop(cx, cy, radius):
@@ -417,31 +457,36 @@ def _delete_temporary(folder):
 # Per titleblock family
 # ---------------------------------------------------------------------------
 
-def _update_family(doc, family, png_path, vector=None):
+def _update_family(doc, family, png_path, vector=None, open_titles=None):
     """Return ('ok' | 'skip' | 'error', message). `vector` is a qr_vector geometry, or None for the image."""
     name = element_name(family)
+    if open_titles is None:
+        open_titles = _open_family_titles(doc.Application)
     open_docs = []
     step = u'open the family'
     try:
         if not family.IsEditable:
             return 'skip', u'The family cannot be edited'
-        family_doc = doc.EditFamily(family)
+        _refuse_if_open(open_titles, name)
+        family_doc = _edit_family(doc, family, doc.Application)
         open_docs.append(family_doc)
         replaced = []
 
         step = u'replace the QR image'
         direct = _qr_images(family_doc)
         if direct:
+            direct_names = [element_name(image_type) for image_type, _images in direct]
             if vector:
                 _vector_from_images(family_doc, direct, vector)
             else:
                 _reload_images(family_doc, direct, png_path)
-            replaced.extend(element_name(image_type) for image_type, _images in direct)
+            replaced.extend(direct_names)
 
         for nested in _nested_qr_families(family_doc):
             nested_name = element_name(nested)
             step = u'open the nested family "{}"'.format(nested_name)
-            nested_doc = family_doc.EditFamily(nested)
+            _refuse_if_open(open_titles, nested_name)
+            nested_doc = _edit_family(family_doc, nested, doc.Application)
             open_docs.append(nested_doc)
             groups = _qr_images(nested_doc, dedicated=True)
             nested_regions = [] if groups else _vector_qr_regions(nested_doc)
@@ -476,6 +521,9 @@ def _update_family(doc, family, png_path, vector=None):
         _forget(open_docs, family_doc)
         return 'ok', u'QR replaced: {}'.format(u', '.join(replaced))
 
+    except FamilyOpenError as error:
+        return 'skip', u'{}'.format(error)
+
     except Exception as error:
         log_error(u'QRCode/PlaceTitleblocks',
                   u'{}: could not {}: {}'.format(name, step, error),
@@ -500,11 +548,12 @@ def run(doc, png_path, progress=None, vector=None):
     families = _titleblock_families(doc)
     if not families:
         return [(u'(none)', 'error', u'No titleblock families are loaded in this project.')]
+    open_titles = _open_family_titles(doc.Application)
     results = []
     for index, family in enumerate(families):
         name = element_name(family) or u'(unnamed)'
         if progress:
             progress(index, len(families), name)
-        status, message = _update_family(doc, family, png_path, vector)
+        status, message = _update_family(doc, family, png_path, vector, open_titles)
         results.append((name, status, message))
     return results
