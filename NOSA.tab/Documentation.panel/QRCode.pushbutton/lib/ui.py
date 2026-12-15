@@ -164,10 +164,6 @@ class QRCodeWindow(NOSAWindow):
         try:
             # Clean the URL locally (strip SharePoint tracking params)
             url, was_shortened = _clean_url(url)
-            if self.ChkStripE.IsChecked:
-                without_id = qr_generator.strip_link_id(url)
-                if without_id != url:
-                    url, was_shortened = without_id, True
             if was_shortened:
                 self.TxtUrl.Text = url
 
