@@ -21,10 +21,13 @@ from nosa_utils.telemetry import log_error, log_swallowed
 
 _LOG = u'qrcode'
 _QR_SIZE_FT = 24.0 * unit_conversion.MM_TO_FT
-_VECTOR_PREFIX = u'NOSA_QR_'  # FilledRegion types of the earlier vector QR codes
+_VECTOR_PREFIX = u'NOSA_QR_'  # FilledRegion types of the vector QR codes
+_BLACK_TYPE = u'NOSA_QR_Black'
+_ORANGE_TYPE = u'NOSA_QR_Orange'
+_MM = unit_conversion.MM_TO_FT
 # "QR" at the start of a word: matches "NOSA Img QR", "qrchimp" and "NosaQR", not "SQR".
 _QR_WORD = re.compile(u'(?<![A-Za-z])[Qq][Rr]|(?<![A-Z])QR')
-_NOT_FOUND = u'No QR image found (an image or a nested family with "QR" in its name)'
+_NOT_FOUND = u'No QR code found (an image, a vector code or a nested family with "QR" in its name)'
 
 _LOAD_OPTIONS_CLASS = []
 
@@ -199,6 +202,155 @@ def _replace_vector_qr(family_doc, regions, png_path):
 
 
 # ---------------------------------------------------------------------------
+# Drawing the QR code as filled regions
+# ---------------------------------------------------------------------------
+
+def _solid_fill_id(family_doc):
+    for element in _elements(family_doc, DB.FillPatternElement):
+        pattern = element.GetFillPattern()
+        if pattern.IsSolidFill and pattern.Target == DB.FillPatternTarget.Drafting:
+            return element.Id
+    return None
+
+
+def _region_type(family_doc, name, rgb):
+    """The solid FilledRegionType called `name`, created from another region type when missing."""
+    types = {}
+    for region_type in _elements(family_doc, DB.FilledRegionType):
+        types.setdefault(element_name(region_type), region_type)
+    if name in types:
+        return types[name]
+    base = next((t for n, t in sorted(types.items()) if not n.startswith(_VECTOR_PREFIX)), None) \
+        or next(iter(types.values()), None)
+    if base is None:
+        raise RuntimeError(u'The family has no filled region type to build the QR code from.')
+    created = base.Duplicate(name)
+    solid = _solid_fill_id(family_doc)
+    if solid is None:
+        raise RuntimeError(u'The family has no solid fill pattern for the QR code.')
+    created.ForegroundPatternId = solid
+    created.ForegroundPatternColor = DB.Color(*rgb)
+    return created
+
+
+def _invisible_lines_id(family_doc):
+    try:
+        category = family_doc.Settings.Categories.get_Item(DB.BuiltInCategory.OST_InvisibleLines)
+        return category.GetGraphicsStyle(DB.GraphicsStyleType.Projection).Id
+    except Exception:
+        log_swallowed(_LOG, u'_invisible_lines_id')
+        return None
+
+
+def _circle_loop(cx, cy, radius):
+    """Closed loop of two half circles, centre and radius in feet."""
+    top, bottom = DB.XYZ(cx, cy + radius, 0), DB.XYZ(cx, cy - radius, 0)
+    left, right = DB.XYZ(cx - radius, cy, 0), DB.XYZ(cx + radius, cy, 0)
+    loop = DB.CurveLoop()
+    loop.Append(DB.Arc.Create(left, right, top))
+    loop.Append(DB.Arc.Create(right, left, bottom))
+    return loop
+
+
+def _polygon_loop(points):
+    loop = DB.CurveLoop()
+    for index, start in enumerate(points):
+        loop.Append(DB.Line.CreateBound(start, points[(index + 1) % len(points)]))
+    return loop
+
+
+def _build_vector_qr(family_doc, view, centre, geometry):
+    """Create the filled regions of a qr_vector geometry around `centre` (feet); call inside a transaction."""
+    from System.Collections.Generic import List
+    black = _region_type(family_doc, _BLACK_TYPE, (0x22, 0x22, 0x22))
+    orange = _region_type(family_doc, _ORANGE_TYPE, (255, 95, 0))
+    invisible = _invisible_lines_id(family_doc)
+
+    def place(region_type, loops):
+        region = DB.FilledRegion.Create(family_doc, region_type.Id, view.Id, List[DB.CurveLoop](loops))
+        if invisible is not None:
+            try:
+                region.SetLineStyleId(invisible)
+            except Exception:
+                log_swallowed(_LOG, u'_build_vector_qr line style')
+
+    def at(x, y):
+        return centre.X + x * _MM, centre.Y + y * _MM
+
+    for x, y, radius in geometry['dots'] + geometry['eyes']:
+        cx, cy = at(x, y)
+        place(black, [_circle_loop(cx, cy, radius * _MM)])
+    for x, y, outer, inner in geometry['rings']:
+        cx, cy = at(x, y)
+        place(orange, [_circle_loop(cx, cy, outer * _MM), _circle_loop(cx, cy, inner * _MM)])
+    if geometry['logo']:
+        place(orange, [_polygon_loop([DB.XYZ(centre.X + x * _MM, centre.Y + y * _MM, 0)
+                                      for x, y in geometry['logo']])])
+
+
+def _slot_of(family_doc, element):
+    """(view, centre, side in mm) of an image or region."""
+    view = family_doc.GetElement(element.OwnerViewId)
+    box = element.get_BoundingBox(view) if view is not None else None
+    if box is None:
+        raise RuntimeError(u'The QR code is not in a view where its size can be read.')
+    centre = DB.XYZ((box.Min.X + box.Max.X) / 2.0, (box.Min.Y + box.Max.Y) / 2.0, 0)
+    return view, centre, min(box.Max.X - box.Min.X, box.Max.Y - box.Min.Y) / _MM
+
+
+def _check_slot(side_mm, geometry):
+    if side_mm < geometry['size_mm'] * 0.9:
+        raise RuntimeError(u'The QR slot is {:.0f} mm, smaller than the {:g} mm vector code.'
+                           .format(side_mm, geometry['size_mm']))
+
+
+def _vector_from_images(family_doc, groups, geometry):
+    """Swap the QR images for the vector code, centred where each image was."""
+    slots = []
+    for _image_type, images in groups:
+        for image in images:
+            slots.append((image,) + _slot_of(family_doc, image))
+    for _image, _view, _centre, side in slots:
+        _check_slot(side, geometry)
+
+    def action():
+        for image, view, centre, _side in slots:
+            _build_vector_qr(family_doc, view, centre, geometry)
+            family_doc.Delete(image.Id)
+        for image_type, _images in groups:
+            try:
+                family_doc.Delete(image_type.Id)
+            except Exception:
+                log_swallowed(_LOG, u'_vector_from_images')
+    _change(family_doc, u'NOSA - Replace QR image', action)
+
+
+def _vector_from_regions(family_doc, regions, geometry):
+    """Rebuild an earlier vector QR code at the same place."""
+    view, centre, side = _slot_of_regions(family_doc, regions)
+    _check_slot(side, geometry)
+
+    def action():
+        for region in regions:
+            family_doc.Delete(region.Id)
+        _build_vector_qr(family_doc, view, centre, geometry)
+    _change(family_doc, u'NOSA - Replace QR image', action)
+
+
+def _slot_of_regions(family_doc, regions):
+    view = family_doc.GetElement(regions[0].OwnerViewId)
+    boxes = [box for box in (region.get_BoundingBox(view) for region in regions) if box is not None] \
+        if view is not None else []
+    if not boxes:
+        raise RuntimeError(u'The QR code is not in a view where its size can be read.')
+    centre = DB.XYZ((min(b.Min.X for b in boxes) + max(b.Max.X for b in boxes)) / 2.0,
+                    (min(b.Min.Y for b in boxes) + max(b.Max.Y for b in boxes)) / 2.0, 0)
+    side = min(max(b.Max.X for b in boxes) - min(b.Min.X for b in boxes),
+               max(b.Max.Y for b in boxes) - min(b.Min.Y for b in boxes)) / _MM
+    return view, centre, side
+
+
+# ---------------------------------------------------------------------------
 # Loading the edited families back
 # ---------------------------------------------------------------------------
 
@@ -245,8 +397,8 @@ def _delete_temporary(folder):
 # Per titleblock family
 # ---------------------------------------------------------------------------
 
-def _update_family(doc, family, png_path):
-    """Return ('ok' | 'skip' | 'error', message)."""
+def _update_family(doc, family, png_path, vector=None):
+    """Return ('ok' | 'skip' | 'error', message). `vector` is a qr_vector geometry, or None for the image."""
     name = element_name(family)
     open_docs = []
     step = u'open the family'
@@ -260,7 +412,10 @@ def _update_family(doc, family, png_path):
         step = u'replace the QR image'
         direct = _qr_images(family_doc)
         if direct:
-            _reload_images(family_doc, direct, png_path)
+            if vector:
+                _vector_from_images(family_doc, direct, vector)
+            else:
+                _reload_images(family_doc, direct, png_path)
             replaced.extend(element_name(image_type) for image_type, _images in direct)
 
         for nested in _nested_qr_families(family_doc):
@@ -269,19 +424,29 @@ def _update_family(doc, family, png_path):
             nested_doc = family_doc.EditFamily(nested)
             open_docs.append(nested_doc)
             groups = _qr_images(nested_doc, dedicated=True)
-            if groups:
-                step = u'replace the image in "{}"'.format(nested_name)
-                _reload_images(nested_doc, groups, png_path)
+            nested_regions = [] if groups else _vector_qr_regions(nested_doc)
+            if groups or nested_regions:
+                step = u'replace the QR code in "{}"'.format(nested_name)
+                if groups and vector:
+                    _vector_from_images(nested_doc, groups, vector)
+                elif groups:
+                    _reload_images(nested_doc, groups, png_path)
+                elif vector:
+                    _vector_from_regions(nested_doc, nested_regions, vector)
+                else:
+                    _replace_vector_qr(nested_doc, nested_regions, png_path)
                 step = u'load "{}" into the titleblock'.format(nested_name)
                 _load_back(nested_doc, family_doc, nested_name)
                 _forget(open_docs, nested_doc)
                 replaced.append(nested_name)
 
-        if not replaced:
-            step = u'replace the vector QR code'
-            regions = _vector_qr_regions(family_doc)
-            if regions and _replace_vector_qr(family_doc, regions, png_path):
-                replaced.append(u'vector QR code')
+        step = u'replace the vector QR code'
+        regions = _vector_qr_regions(family_doc)
+        if regions and vector:
+            _vector_from_regions(family_doc, regions, vector)
+            replaced.append(u'vector QR code')
+        elif regions and _replace_vector_qr(family_doc, regions, png_path):
+            replaced.append(u'vector QR code')
 
         if not replaced:
             return 'skip', _NOT_FOUND
@@ -306,9 +471,9 @@ def _update_family(doc, family, png_path):
 # Public API
 # ---------------------------------------------------------------------------
 
-def run(doc, png_path, progress=None):
+def run(doc, png_path, progress=None, vector=None):
     """
-    Replace the QR code in every titleblock family of the project.
+    Replace the QR code in every titleblock family of the project (by the vector code when `vector` is given).
     progress(done, total, family_name) is called before each family.
     Returns a list of (family_name, status, message), status 'ok' | 'skip' | 'error'.
     """
@@ -320,6 +485,6 @@ def run(doc, png_path, progress=None):
         name = element_name(family) or u'(unnamed)'
         if progress:
             progress(index, len(families), name)
-        status, message = _update_family(doc, family, png_path)
+        status, message = _update_family(doc, family, png_path, vector)
         results.append((name, status, message))
     return results

@@ -25,7 +25,7 @@ if _ext_lib not in sys.path:
     sys.path.insert(0, _ext_lib)
 
 import qr_generator   # noqa: E402
-from nosa_utils import qr_encoder
+from nosa_utils import qr_encoder, qr_vector
 from nosa_utils.base_window import NOSAWindow
 
 
@@ -79,6 +79,7 @@ class QRCodeWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'qr_code')
         self._doc      = doc    # Revit Document (may be None outside Revit context)
         self._result   = None   # temporary PNG of the last generated code
+        self._vector   = None   # qr_vector geometry of the last code when it is a vector code
         self._busy     = False  # titleblock update running: keep the PNG and the controls untouched
         self.Closed   += self._discard_result
         self.ChkDarkMode.IsChecked = bool(self.dark_mode)
@@ -153,6 +154,7 @@ class QRCodeWindow(NOSAWindow):
         self.BtnSave.IsEnabled = False
         self.BtnPlaceTB.IsEnabled = False
         self._discard_result()
+        self._vector = None
         self.PreviewImage.Source       = None
         self.PreviewImage.Visibility   = System.Windows.Visibility.Collapsed
         self.RectChecker.Visibility    = System.Windows.Visibility.Collapsed
@@ -177,8 +179,19 @@ class QRCodeWindow(NOSAWindow):
             if was_shortened:
                 self.TxtUrl.Text = url
 
-            modules = qr_generator.module_count(url)
-            self._result = qr_generator.generate_nosa_qr(url)
+            vector_plan = None
+            if self.ChkVector.IsChecked:
+                vector_plan = qr_vector.plan(url)
+                if not vector_plan.ok:
+                    self._set_status(vector_plan.message, error=True)
+                    return
+                modules = vector_plan.modules
+                self._result = qr_generator.generate_vector_preview(vector_plan.geometry)
+                self._vector = vector_plan.geometry
+            else:
+                modules = qr_generator.module_count(url)
+                self._result = qr_generator.generate_nosa_qr(url)
+                self._vector = None
 
             bmp = _path_to_wpf_bitmap(self._result)
             self.PreviewImage.Source     = bmp
@@ -191,11 +204,13 @@ class QRCodeWindow(NOSAWindow):
                 self.BtnPlaceTB.IsEnabled = True
 
             short_note = u'  \u2022  URL cleaned (extra parameters removed)' if was_shortened else u''
-            self._set_status(
-                u'\u2713  Ready  \u2022  24\u00d724 mm  \u2022  1200 dpi  \u2022  {0}\u00d7{0} modules'.format(modules)
-                + short_note + direct_note,
-                ok=True
-            )
+            if vector_plan is not None:
+                logo_mm = vector_plan.geometry['logo_width_mm']
+                kind = (u'vector  \u2022  {0}\u00d7{0} modules  \u2022  {1} correction  \u2022  '.format(modules, vector_plan.ecc)
+                        + (u'logo {:.1f} mm'.format(logo_mm) if logo_mm else u'no logo (the centre is kept for scanning)'))
+            else:
+                kind = u'1200 dpi  \u2022  {0}\u00d7{0} modules'.format(modules)
+            self._set_status(u'\u2713  Ready  \u2022  24\u00d724 mm  \u2022  ' + kind + short_note + direct_note, ok=True)
 
         except qr_encoder.QRDataTooLong as e:
             self._set_status(u'{} Please use a shorter link.'.format(e), error=True)
@@ -219,7 +234,7 @@ class QRCodeWindow(NOSAWindow):
 
         try:
             tb_logic = _load_tb_logic()
-            results  = tb_logic.run(self._doc, self._result, self._tb_progress)
+            results  = tb_logic.run(self._doc, self._result, self._tb_progress, vector=self._vector)
 
             ok_count   = sum(1 for _, s, _ in results if s == 'ok')
             skip_count = sum(1 for _, s, _ in results if s == 'skip')

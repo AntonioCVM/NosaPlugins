@@ -87,6 +87,19 @@ def encode(text, ecc=u'M', mask=None):
     return _Symbol(version, ecc, codewords, mask).modules
 
 
+def encode_layout(text, ecc=u'M'):
+    """The symbol plus which codeword and block each module belongs to, to judge what damage it survives."""
+    if not text:
+        raise ValueError(u'There is no text to encode.')
+    if ecc not in _FORMAT_BITS:
+        raise ValueError(u'Unknown error correction level: {}'.format(ecc))
+    mode, bits, count = _segment(text)
+    version = _smallest_version(mode, len(bits), count, ecc)
+    symbol = _Symbol(version, ecc, _data_codewords(mode, bits, count, version, ecc), None)
+    return {'modules': symbol.modules, 'codeword_at': symbol.codeword_at, 'block_of': symbol.block_of,
+            'blocks': symbol.blocks_count, 'ec_per_block': symbol.ecc_length, 'version': version, 'ecc': ecc}
+
+
 def _append(bits, value, length):
     for i in range(length - 1, -1, -1):
         bits.append((value >> i) & 1)
@@ -197,6 +210,8 @@ class _Symbol(object):
         self.size = version * 4 + 17
         self.modules = [[False] * self.size for _ in range(self.size)]
         self._function = [[False] * self.size for _ in range(self.size)]
+        self.codeword_at = [[None] * self.size for _ in range(self.size)]
+        self.block_of = []
         self._draw_function_patterns()
         self._draw_codewords(self._interleave(data))
         if mask is None:
@@ -304,6 +319,9 @@ class _Symbol(object):
             for j, block in enumerate(blocks):
                 if i != short_length - ecc_length or j >= short_blocks:
                     result.append(block[i])
+                    self.block_of.append(j)
+        self.ecc_length = ecc_length
+        self.blocks_count = blocks_count
         return result
 
     def _draw_codewords(self, data):
@@ -319,6 +337,7 @@ class _Symbol(object):
                 for x in (right, right - 1):
                     if not self._function[y][x] and i < total:
                         self.modules[y][x] = bool((data[i >> 3] >> (7 - (i & 7))) & 1)
+                        self.codeword_at[y][x] = i >> 3
                         i += 1
 
     def _apply_mask(self, mask):
