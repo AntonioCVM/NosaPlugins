@@ -165,9 +165,7 @@ def _rounded_corner(prev, corner, nxt, radius):
 
 
 def logo_shape(width_mm):
-    """(points, arcs) of the logo with its outer corners rounded; arcs maps edge i (point i to i+1) to its middle point.
-
-    The radius is the logo's own, or the smallest whose arc Revit accepts. None if the logo cannot be drawn."""
+    """(points, arcs: edge index -> arc middle) of the logo, outer corners rounded as far as Revit allows; None if impossible."""
     sharp = logo_polygon(width_mm)
     if sharp is None:
         return None
@@ -180,8 +178,11 @@ def logo_shape(width_mm):
             prev, nxt = sharp[i - 1], sharp[(i + 1) % n]
             ux, uy = prev[0] - corner[0], prev[1] - corner[1]
             vx, vy = nxt[0] - corner[0], nxt[1] - corner[1]
-            turn = math.pi - math.acos(max(-1.0, min(1.0, (ux * vx + uy * vy) /
-                                                    (math.hypot(ux, uy) * math.hypot(vx, vy)))))
+            lengths = math.hypot(ux, uy) * math.hypot(vx, vy)
+            turn = math.pi - math.acos(max(-1.0, min(1.0, (ux * vx + uy * vy) / lengths))) if lengths else 0.0
+            if turn < 1e-6:
+                points.append(corner)
+                continue
             radius = max(_ROUND_RADIUS * scale, MIN_CURVE_MM / turn)
             rounded = _rounded_corner(prev, corner, nxt, radius)
             if rounded is not None:
@@ -189,6 +190,10 @@ def logo_shape(width_mm):
                 points.extend((rounded[0], rounded[2]))
                 continue
         points.append(corner)
+    for i in range(len(points)):
+        a, b = points[i], points[(i + 1) % len(points)]
+        if i not in arcs and math.hypot(b[0] - a[0], b[1] - a[1]) < MIN_CURVE_MM - 1e-9:
+            return sharp, {}  # a straight piece left too short for Revit: keep the sharp corners
     return points, arcs
 
 
