@@ -164,14 +164,6 @@ class QRCodeWindow(NOSAWindow):
         try:
             # Clean the URL locally (strip SharePoint tracking params)
             url, was_shortened = _clean_url(url)
-            direct_note = u''
-            if self.ChkDirectPath.IsChecked:
-                direct, converted = qr_encoder.direct_path_url(url)
-                if converted:
-                    url, was_shortened = direct, True
-                    direct_note = u'  \u2022  direct folder path (opens only for people with access)'
-                else:
-                    direct_note = u'  \u2022  no SharePoint library link found: direct path not applied'
             if self.ChkStripE.IsChecked:
                 without_id = qr_generator.strip_link_id(url)
                 if without_id != url:
@@ -210,7 +202,7 @@ class QRCodeWindow(NOSAWindow):
                         + (u'logo {:.1f} mm'.format(logo_mm) if logo_mm else u'no logo (the centre is kept for scanning)'))
             else:
                 kind = u'1200 dpi  \u2022  {0}\u00d7{0} modules'.format(modules)
-            self._set_status(u'\u2713  Ready  \u2022  24\u00d724 mm  \u2022  ' + kind + short_note + direct_note, ok=True)
+            self._set_status(u'\u2713  Ready  \u2022  24\u00d724 mm  \u2022  ' + kind + short_note, ok=True)
 
         except qr_encoder.QRDataTooLong as e:
             self._set_status(u'{} Please use a shorter link.'.format(e), error=True)
