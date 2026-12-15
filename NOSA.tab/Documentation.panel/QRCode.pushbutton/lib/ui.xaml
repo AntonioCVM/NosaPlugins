@@ -150,7 +150,7 @@
                 </Border>
                 <!-- Badge: format -->
                 <Border Background="#F0F0F0" CornerRadius="10" Padding="7,3">
-                    <TextBlock Text="PNG · M error correction"
+                    <TextBlock Text="PNG · error correction M or L"
                                FontSize="10"
                                Foreground="{DynamicResource SubText}"/>
                 </Border>

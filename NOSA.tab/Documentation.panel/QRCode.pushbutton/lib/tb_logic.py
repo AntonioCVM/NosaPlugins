@@ -226,8 +226,9 @@ def _region_type(family_doc, name, rgb):
         raise RuntimeError(u'The family has no filled region type to build the QR code from.')
     created = base.Duplicate(name)
     solid = _solid_fill_id(family_doc)
-    if solid is not None:
-        created.ForegroundPatternId = solid
+    if solid is None:
+        raise RuntimeError(u'The family has no solid fill pattern for the QR code.')
+    created.ForegroundPatternId = solid
     created.ForegroundPatternColor = DB.Color(*rgb)
     return created
 
@@ -268,7 +269,10 @@ def _build_vector_qr(family_doc, view, centre, geometry):
     def place(region_type, loops):
         region = DB.FilledRegion.Create(family_doc, region_type.Id, view.Id, List[DB.CurveLoop](loops))
         if invisible is not None:
-            region.SetLineStyleId(invisible)
+            try:
+                region.SetLineStyleId(invisible)
+            except Exception:
+                log_swallowed(_LOG, u'_build_vector_qr line style')
 
     def at(x, y):
         return centre.X + x * _MM, centre.Y + y * _MM
@@ -287,7 +291,9 @@ def _build_vector_qr(family_doc, view, centre, geometry):
 def _slot_of(family_doc, element):
     """(view, centre, side in mm) of an image or region."""
     view = family_doc.GetElement(element.OwnerViewId)
-    box = element.get_BoundingBox(view)
+    box = element.get_BoundingBox(view) if view is not None else None
+    if box is None:
+        raise RuntimeError(u'The QR code is not in a view where its size can be read.')
     centre = DB.XYZ((box.Min.X + box.Max.X) / 2.0, (box.Min.Y + box.Max.Y) / 2.0, 0)
     return view, centre, min(box.Max.X - box.Min.X, box.Max.Y - box.Min.Y) / _MM
 
@@ -333,7 +339,10 @@ def _vector_from_regions(family_doc, regions, geometry):
 
 def _slot_of_regions(family_doc, regions):
     view = family_doc.GetElement(regions[0].OwnerViewId)
-    boxes = [box for box in (region.get_BoundingBox(view) for region in regions) if box is not None]
+    boxes = [box for box in (region.get_BoundingBox(view) for region in regions) if box is not None] \
+        if view is not None else []
+    if not boxes:
+        raise RuntimeError(u'The QR code is not in a view where its size can be read.')
     centre = DB.XYZ((min(b.Min.X for b in boxes) + max(b.Max.X for b in boxes)) / 2.0,
                     (min(b.Min.Y for b in boxes) + max(b.Max.Y for b in boxes)) / 2.0, 0)
     side = min(max(b.Max.X for b in boxes) - min(b.Min.X for b in boxes),
@@ -431,14 +440,13 @@ def _update_family(doc, family, png_path, vector=None):
                 _forget(open_docs, nested_doc)
                 replaced.append(nested_name)
 
-        if not replaced:
-            step = u'replace the vector QR code'
-            regions = _vector_qr_regions(family_doc)
-            if regions and vector:
-                _vector_from_regions(family_doc, regions, vector)
-                replaced.append(u'vector QR code')
-            elif regions and _replace_vector_qr(family_doc, regions, png_path):
-                replaced.append(u'vector QR code')
+        step = u'replace the vector QR code'
+        regions = _vector_qr_regions(family_doc)
+        if regions and vector:
+            _vector_from_regions(family_doc, regions, vector)
+            replaced.append(u'vector QR code')
+        elif regions and _replace_vector_qr(family_doc, regions, png_path):
+            replaced.append(u'vector QR code')
 
         if not replaced:
             return 'skip', _NOT_FOUND
