@@ -140,5 +140,30 @@ class QRTitleblocksTest(unittest.TestCase):
         self.assertEqual(len(images), 2)
 
 
+    def _styles_document(self, names):
+        styles = {index: types.SimpleNamespace(GraphicsStyleCategory=types.SimpleNamespace(
+            Id=_id(-1 - index), Name=name)) for index, name in enumerate(names)}
+        fake_db = types.SimpleNamespace(
+            FilledRegion=types.SimpleNamespace(
+                GetValidLineStyleIdsForFilledRegion=lambda _doc: [_id(i) for i in styles]),
+            BuiltInCategory=types.SimpleNamespace(OST_InvisibleLines=-2000064))
+        self._patch(tb, 'DB', fake_db)
+        self._patch(tb, 'get_id_value', lambda eid: eid.Value)
+        return types.SimpleNamespace(GetElement=lambda eid: styles[eid.Value])
+
+    def test_vector_qr_edges_use_the_invisible_lines_style(self):
+        document = self._styles_document([u'Thin Lines', u'<Invisible lines>', u'Wide Lines'])
+        self.assertEqual(tb._invisible_lines_id(document).Value, 1)
+
+    def test_invisible_lines_are_found_by_category_whatever_their_name(self):
+        document = self._styles_document([u'Thin Lines', u'Líneas invisibles'])
+        document.GetElement(_id(1)).GraphicsStyleCategory.Id = _id(-2000064)
+        self.assertEqual(tb._invisible_lines_id(document).Value, 1)
+
+    def test_a_region_style_that_is_not_invisible_is_never_chosen(self):
+        self.assertFalse(tb._is_invisible_style(types.SimpleNamespace(
+            GraphicsStyleCategory=types.SimpleNamespace(Id=_id(-5), Name=u'Thin Lines'))))
+        self.assertFalse(tb._is_invisible_style(None))
+
 if __name__ == '__main__':
     unittest.main()

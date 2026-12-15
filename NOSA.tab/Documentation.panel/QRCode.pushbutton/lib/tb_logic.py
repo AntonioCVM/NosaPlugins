@@ -233,7 +233,29 @@ def _region_type(family_doc, name, rgb):
     return created
 
 
+_INVISIBLE_NAMES = (u'<invisible lines>', u'invisible lines')
+
+
+def _is_invisible_style(style):
+    category = getattr(style, 'GraphicsStyleCategory', None)
+    if category is None:
+        return False
+    try:
+        if get_id_value(category.Id) == int(DB.BuiltInCategory.OST_InvisibleLines):
+            return True
+    except Exception:
+        log_swallowed(_LOG, u'_is_invisible_style')
+    return (element_name(category) or u'').strip().lower() in _INVISIBLE_NAMES
+
+
 def _invisible_lines_id(family_doc):
+    """The <Invisible lines> style for filled region edges, so a region exports as a bare hatch."""
+    try:
+        for style_id in DB.FilledRegion.GetValidLineStyleIdsForFilledRegion(family_doc):
+            if _is_invisible_style(family_doc.GetElement(style_id)):
+                return style_id
+    except Exception:
+        log_swallowed(_LOG, u'_invisible_lines_id valid styles')
     try:
         category = family_doc.Settings.Categories.get_Item(DB.BuiltInCategory.OST_InvisibleLines)
         return category.GetGraphicsStyle(DB.GraphicsStyleType.Projection).Id
@@ -265,14 +287,12 @@ def _build_vector_qr(family_doc, view, centre, geometry):
     black = _region_type(family_doc, _BLACK_TYPE, (0x22, 0x22, 0x22))
     orange = _region_type(family_doc, _ORANGE_TYPE, (255, 95, 0))
     invisible = _invisible_lines_id(family_doc)
+    if invisible is None:
+        raise RuntimeError(u'The family has no <Invisible lines> style for the QR code edges.')
 
     def place(region_type, loops):
         region = DB.FilledRegion.Create(family_doc, region_type.Id, view.Id, List[DB.CurveLoop](loops))
-        if invisible is not None:
-            try:
-                region.SetLineStyleId(invisible)
-            except Exception:
-                log_swallowed(_LOG, u'_build_vector_qr line style')
+        region.SetLineStyleId(invisible)
 
     def at(x, y):
         return centre.X + x * _MM, centre.Y + y * _MM
