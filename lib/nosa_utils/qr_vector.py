@@ -16,7 +16,7 @@ LOGO_CIRCUMRADIUS = 0.57  # farthest logo corner from its centre, in logo widths
 ECC_ORDER = (u'M', u'L')
 ECC_SAFETY_CODEWORDS = 1  # damaged codewords kept in reserve per block
 SLOT_MM = 24.0
-MARGIN_MM = 1.0  # white border kept inside the titleblock slot
+MARGIN_MM = 0.5  # white border kept inside the titleblock slot
 CODE_MM = SLOT_MM - 2 * MARGIN_MM
 
 _LOGO_SIZE = 303.0
