@@ -181,11 +181,6 @@
                       Foreground="{DynamicResource TextColor}" FontSize="11">
                 <TextBlock TextWrapping="Wrap" Text="Vector code for CAD (no image; stays sharp in DWG). Needs a short link"/>
             </CheckBox>
-            <CheckBox Name="ChkDirectPath"
-                      ToolTip="Turns .../AllItems.aspx?id=/Shared Documents/... into the plain folder address. It carries no sharing token, so it opens only for people who already have access to the folder. Open it once to check before printing."
-                      Foreground="{DynamicResource TextColor}" FontSize="11">
-                <TextBlock TextWrapping="Wrap" Text="Use the direct path of a SharePoint library link (much shorter)"/>
-            </CheckBox>
         </StackPanel>
 
         <!-- ── Generate button ────────────────────────────────────────── -->
