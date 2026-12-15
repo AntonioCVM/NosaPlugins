@@ -314,10 +314,16 @@ def _circle_loop(cx, cy, radius):
     return loop
 
 
-def _polygon_loop(points):
+def _polygon_loop(points, arcs=None):
+    """Closed loop through `points`; edge i is an arc through arcs[i] when given."""
+    arcs = arcs or {}
     loop = DB.CurveLoop()
     for index, start in enumerate(points):
-        loop.Append(DB.Line.CreateBound(start, points[(index + 1) % len(points)]))
+        end = points[(index + 1) % len(points)]
+        if index in arcs:
+            loop.Append(DB.Arc.Create(start, end, arcs[index]))
+        else:
+            loop.Append(DB.Line.CreateBound(start, end))
     return loop
 
 
@@ -344,8 +350,10 @@ def _build_vector_qr(family_doc, view, centre, geometry):
         cx, cy = at(x, y)
         place(orange, [_circle_loop(cx, cy, outer * _MM), _circle_loop(cx, cy, inner * _MM)])
     if geometry['logo']:
-        place(orange, [_polygon_loop([DB.XYZ(centre.X + x * _MM, centre.Y + y * _MM, 0)
-                                      for x, y in geometry['logo']])])
+        def xyz(x, y):
+            return DB.XYZ(centre.X + x * _MM, centre.Y + y * _MM, 0)
+        arcs = dict((i, xyz(x, y)) for i, (x, y) in (geometry.get('logo_arcs') or {}).items())
+        place(orange, [_polygon_loop([xyz(x, y) for x, y in geometry['logo']], arcs)])
 
 
 def _slot_of(family_doc, element):

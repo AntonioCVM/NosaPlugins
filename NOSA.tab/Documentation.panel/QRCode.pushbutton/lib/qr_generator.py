@@ -8,7 +8,7 @@ import math
 import os
 import tempfile
 
-from nosa_utils import qr_encoder
+from nosa_utils import qr_encoder, qr_vector
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'qrcode'
 
@@ -94,7 +94,7 @@ def generate_vector_preview(geometry, dpi=1200):
     circles.extend(px(x, y) + (r * scale, BLACK) for x, y, r in geometry['eyes'])
     polygons = []
     if geometry['logo']:
-        polygons.append(([px(x, y) for x, y in geometry['logo']], ORANGE))
+        polygons.append(([px(x, y) for x, y in qr_vector.outline(geometry)], ORANGE))
     shapes = {'canvas': canvas, 'target': target, 'circles': circles, 'polygons': polygons}
     folder = tempfile.mkdtemp(prefix=_TEMP_PREFIX)
     path = os.path.join(folder, QR_FILE_NAME)

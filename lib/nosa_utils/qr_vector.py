@@ -141,6 +141,62 @@ def logo_polygon(width_mm):
     return [(x - half, half - y) for x, y in relaxed]
 
 
+_ROUNDED = (1, 2, 12, 13)  # the four outer corners that are rounded in nosa_logo.png
+_ROUND_RADIUS = 22.0  # their radius in nosa_logo.png pixels
+
+
+def _rounded_corner(prev, corner, nxt, radius):
+    """(tangent in, arc middle, tangent out) of a corner rounded with `radius`, or None if it does not fit."""
+    ux, uy = prev[0] - corner[0], prev[1] - corner[1]
+    vx, vy = nxt[0] - corner[0], nxt[1] - corner[1]
+    lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
+    ux, uy, vx, vy = ux / lu, uy / lu, vx / lv, vy / lv
+    half = math.acos(max(-1.0, min(1.0, ux * vx + uy * vy))) / 2.0  # half the inner angle
+    tangent = radius / math.tan(half)
+    if tangent > 0.45 * min(lu, lv):
+        return None
+    bx, by = ux + vx, uy + vy
+    lb = math.hypot(bx, by)
+    centre_distance = radius / math.sin(half)
+    cx, cy = corner[0] + bx / lb * centre_distance, corner[1] + by / lb * centre_distance
+    mx, my = cx - bx / lb * radius, cy - by / lb * radius
+    return ((corner[0] + ux * tangent, corner[1] + uy * tangent), (mx, my),
+            (corner[0] + vx * tangent, corner[1] + vy * tangent))
+
+
+def logo_shape(width_mm):
+    """(points, arcs: edge index -> arc middle) of the logo, outer corners rounded as far as Revit allows; None if impossible."""
+    sharp = logo_polygon(width_mm)
+    if sharp is None:
+        return None
+    scale = width_mm / _LOGO_SIZE
+    points, arcs = [], {}
+    n = len(sharp)
+    for i in range(n):
+        corner = sharp[i]
+        if i in _ROUNDED:
+            prev, nxt = sharp[i - 1], sharp[(i + 1) % n]
+            ux, uy = prev[0] - corner[0], prev[1] - corner[1]
+            vx, vy = nxt[0] - corner[0], nxt[1] - corner[1]
+            lengths = math.hypot(ux, uy) * math.hypot(vx, vy)
+            turn = math.pi - math.acos(max(-1.0, min(1.0, (ux * vx + uy * vy) / lengths))) if lengths else 0.0
+            if turn < 1e-6:
+                points.append(corner)
+                continue
+            radius = max(_ROUND_RADIUS * scale, MIN_CURVE_MM / turn)
+            rounded = _rounded_corner(prev, corner, nxt, radius)
+            if rounded is not None:
+                arcs[len(points)] = rounded[1]
+                points.extend((rounded[0], rounded[2]))
+                continue
+        points.append(corner)
+    for i in range(len(points)):
+        a, b = points[i], points[(i + 1) % len(points)]
+        if i not in arcs and math.hypot(b[0] - a[0], b[1] - a[1]) < MIN_CURVE_MM - 1e-9:
+            return sharp, {}  # a straight piece left too short for Revit: keep the sharp corners
+    return points, arcs
+
+
 def damaged_codewords(layout, clear_radius):
     """Per block, how many codewords lose a module when the middle `clear_radius` (in modules) is cleared."""
     size = len(layout['modules'])
@@ -193,16 +249,16 @@ def plan(text, size_mm=CODE_MM):
     if chosen is None:
         biggest = _largest_size(size_mm / MIN_MODULE_MM)
         return Plan(False, u'This link needs {0}×{0} modules; a vector code fits {1}×{1} in {2:g} mm. '
-                           u'Use a shorter link or the image.'.format(last_modules or u'more', biggest, size_mm),
+                           u'Use a shorter link.'.format(last_modules or u'more', biggest, size_mm),
                     modules=last_modules)
     n = len(chosen['modules'])
     module = size_mm / float(n)
     logo, clear = None, 0.0
     for width in LOGO_WIDTHS_IN_MODULES:
         radius = LOGO_CIRCUMRADIUS * width + LOGO_CLEARANCE_MODULES
-        polygon = logo_polygon(width * module)
-        if polygon is not None and _survivable(chosen, radius):
-            logo, clear = polygon, radius
+        shape = logo_shape(width * module)
+        if shape is not None and _survivable(chosen, radius):
+            logo, clear = shape, radius
             break
     return Plan(True, modules=n, ecc=chosen['ecc'], module_mm=module,
                 geometry=_geometry(chosen, size_mm, module, logo, clear))
@@ -230,5 +286,39 @@ def _geometry(layout, size_mm, module, logo, clear):
         rings.append((x, y, 3.3 * module, 2.5 * module))
         eyes.append((x, y, 1.5 * module))
     return {'size_mm': size_mm, 'module_mm': module, 'modules': n, 'ecc': layout['ecc'],
-            'dots': dots, 'rings': rings, 'eyes': eyes, 'logo': logo,
-            'logo_width_mm': (max(p[0] for p in logo) - min(p[0] for p in logo)) if logo else 0.0}
+            'dots': dots, 'rings': rings, 'eyes': eyes,
+            'logo': logo[0] if logo else None, 'logo_arcs': logo[1] if logo else {},
+            'logo_width_mm': (max(p[0] for p in logo[0]) - min(p[0] for p in logo[0])) if logo else 0.0}
+
+
+def arc_points(start, middle, end, steps=12):
+    """Points along the circular arc start-middle-end (end excluded), for previews."""
+    ax, ay = start
+    bx, by = middle
+    cx, cy = end
+    d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return [start]
+    ox = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+    oy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+    r = math.hypot(ax - ox, ay - oy)
+    a0, am, a1 = (math.atan2(p[1] - oy, p[0] - ox) for p in (start, middle, end))
+
+    def ccw(a, b):
+        return (b - a) % (2 * math.pi)
+    sweep = ccw(a0, a1) if ccw(a0, am) < ccw(a0, a1) else -ccw(a1, a0)
+    return [(ox + r * math.cos(a0 + sweep * k / float(steps)), oy + r * math.sin(a0 + sweep * k / float(steps)))
+            for k in range(steps)]
+
+
+def outline(geometry, steps=12):
+    """The logo outline with its arcs as short segments, for previews; [] when there is no logo."""
+    points = geometry.get('logo') or []
+    arcs = geometry.get('logo_arcs') or {}
+    result = []
+    for i, point in enumerate(points):
+        if i in arcs:
+            result.extend(arc_points(point, arcs[i], points[(i + 1) % len(points)], steps))
+        else:
+            result.append(point)
+    return result
