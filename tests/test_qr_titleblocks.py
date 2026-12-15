@@ -67,6 +67,9 @@ class _OpenFamily(object):
     def EditFamily(self, _family):
         return self.nested
 
+    def Equals(self, other):
+        return self.__eq__(other)
+
 
 class QRTitleblocksTest(unittest.TestCase):
 
@@ -124,7 +127,7 @@ class QRTitleblocksTest(unittest.TestCase):
         self._patch(tb, '_load_back', _load_back)
         self._patch(tb, '_close', closed.append)
         self._patch(tb, 'log_error', lambda *_args: None)
-        project.Application = types.SimpleNamespace(VersionNumber=u'2027')
+        project.Application = types.SimpleNamespace(VersionNumber=u'2027', Documents=[])
 
         family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock')
         self.assertEqual(tb._update_family(project, family, u'x.png'), (
@@ -138,6 +141,96 @@ class QRTitleblocksTest(unittest.TestCase):
         ((image_type, images),) = tb._qr_images(document)
         self.assertEqual(image_type.Name, u'QR.png')
         self.assertEqual(len(images), 2)
+
+
+    def _styles_document(self, names):
+        styles = {index: types.SimpleNamespace(GraphicsStyleCategory=types.SimpleNamespace(
+            Id=_id(-1 - index), Name=name)) for index, name in enumerate(names)}
+        fake_db = types.SimpleNamespace(
+            FilledRegion=types.SimpleNamespace(
+                GetValidLineStyleIdsForFilledRegion=lambda _doc: [_id(i) for i in styles]),
+            BuiltInCategory=types.SimpleNamespace(OST_InvisibleLines=-2000064))
+        self._patch(tb, 'DB', fake_db)
+        self._patch(tb, 'get_id_value', lambda eid: eid.Value)
+        return types.SimpleNamespace(GetElement=lambda eid: styles[eid.Value])
+
+    def test_vector_qr_edges_use_the_invisible_lines_style(self):
+        document = self._styles_document([u'Thin Lines', u'<Invisible lines>', u'Wide Lines'])
+        self.assertEqual(tb._invisible_lines_id(document).Value, 1)
+
+    def test_invisible_lines_are_found_by_category_whatever_their_name(self):
+        document = self._styles_document([u'Thin Lines', u'Líneas invisibles'])
+        document.GetElement(_id(1)).GraphicsStyleCategory.Id = _id(-2000064)
+        self.assertEqual(tb._invisible_lines_id(document).Value, 1)
+
+    def test_a_region_style_that_is_not_invisible_is_never_chosen(self):
+        self.assertFalse(tb._is_invisible_style(types.SimpleNamespace(
+            GraphicsStyleCategory=types.SimpleNamespace(Id=_id(-5), Name=u'Thin Lines'))))
+        self.assertFalse(tb._is_invisible_style(None))
+
+    def _open_in_editor(self, *titles):
+        documents = [types.SimpleNamespace(IsFamilyDocument=True, Title=title) for title in titles]
+        documents.append(types.SimpleNamespace(IsFamilyDocument=False, Title=u'Project.rvt'))
+        return types.SimpleNamespace(Documents=documents, VersionNumber=u'2025')
+
+    def test_open_family_titles_ignore_the_extension_and_case(self):
+        app = self._open_in_editor(u'NOSA Titleblock A3 QR.rfa', u'NOSA Img QR')
+        self.assertEqual(tb._open_family_titles(app), {u'nosa titleblock a3 qr', u'nosa img qr'})
+
+    def test_a_titleblock_open_in_the_family_editor_is_left_untouched(self):
+        edited, closed = [], []
+        project = types.SimpleNamespace(
+            EditFamily=lambda family: edited.append(family),
+            Application=self._open_in_editor(u'NOSA Titleblock A3 QR.rfa'))
+        self._patch(tb, 'element_name', lambda item: item.Name)
+        self._patch(tb, '_close', closed.append)
+        family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock A3 QR')
+        status, message = tb._update_family(project, family, u'x.png')
+        self.assertEqual(status, 'skip')
+        self.assertIn(u'open in the Family Editor', message)
+        self.assertEqual((edited, closed), ([], []))
+
+    def test_a_nested_qr_family_open_in_the_editor_stops_before_editing_it(self):
+        titleblock = _OpenFamily()
+        nested_edits = []
+        titleblock.EditFamily = lambda family: nested_edits.append(family)
+        project = types.SimpleNamespace(EditFamily=lambda _family: titleblock,
+                                        Application=self._open_in_editor(u'NOSA Img QR.rfa'))
+        closed = []
+        self._patch(tb, 'element_name', lambda item: item.Name)
+        self._patch(tb, '_qr_images', lambda *_args, **_kwargs: [])
+        self._patch(tb, '_nested_qr_families',
+                    lambda _document: [types.SimpleNamespace(Name=u'NOSA Img QR')])
+        self._patch(tb, '_close', closed.append)
+        family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock A1 QR')
+        self.assertEqual(tb._update_family(project, family, u'x.png')[0], 'skip')
+        self.assertEqual(nested_edits, [])
+        self.assertEqual(closed, [titleblock])
+
+
+    def test_a_family_open_under_another_file_name_is_found_by_identity(self):
+        users_copy = _OpenFamily()
+        users_copy.IsFamilyDocument = True
+        users_copy.Title = u'TB_A1_rev3.rfa'
+        project = types.SimpleNamespace(
+            EditFamily=lambda _family: users_copy,
+            Application=types.SimpleNamespace(Documents=[users_copy], VersionNumber=u'2025'))
+        closed = []
+        self._patch(tb, 'element_name', lambda item: item.Name)
+        self._patch(tb, '_close', closed.append)
+        family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock A1 QR')
+        self.assertEqual(tb._update_family(project, family, u'x.png')[0], 'skip')
+        self.assertEqual(closed, [])
+
+    def test_no_family_is_edited_when_the_open_documents_cannot_be_listed(self):
+        edited = []
+        project = types.SimpleNamespace(EditFamily=edited.append,
+                                        Application=types.SimpleNamespace(VersionNumber=u'2025'))
+        self._patch(tb, 'element_name', lambda item: item.Name)
+        self._patch(tb, 'log_swallowed', lambda *_args: None)
+        family = types.SimpleNamespace(IsEditable=True, Name=u'NOSA Titleblock A1 QR')
+        self.assertEqual(tb._update_family(project, family, u'x.png')[0], 'skip')
+        self.assertEqual(edited, [])
 
 
 if __name__ == '__main__':

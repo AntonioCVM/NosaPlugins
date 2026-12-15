@@ -14,6 +14,7 @@ REVIT_SHORT_CURVE_MM = 0.7804
 DIRECT = (u'https://contoso.sharepoint.com/Shared%20Documents/Shared%20Data/1.%20Projects/'
           u'12345%20-%20Example%20House/3.%20Published/CURRENT')
 COPY_LINK = u'https://contoso.sharepoint.com/:f:/s/Projects/Eabcdefghijklmnopqrstu?e=abc123'
+GUEST_LINK = u'https://contoso.sharepoint.com/:f:/g/IgBGAVFFOs-WSKPdQLPp0DITAYpNkDD0OUMWsAnUmOzaN9U'
 LONG = DIRECT + u'/' + u'x' * 150
 
 
@@ -70,7 +71,7 @@ class LayoutTests(unittest.TestCase):
 
 class PlanTests(unittest.TestCase):
     def test_a_mid_length_link_uses_l_correction_with_a_logo(self):
-        plan = qr_vector.plan(DIRECT)
+        plan = qr_vector.plan(DIRECT, size_mm=24.0)
         self.assertTrue(plan.ok)
         self.assertEqual((plan.modules, plan.ecc), (41, u'L'))
         self.assertTrue(plan.geometry['logo'])
@@ -89,7 +90,7 @@ class PlanTests(unittest.TestCase):
 
     def test_the_logo_leaves_error_correction_in_reserve(self):
         for url in (DIRECT, COPY_LINK):
-            plan = qr_vector.plan(url)
+            plan = qr_vector.plan(url, size_mm=24.0)
             layout = qr_encoder.encode_layout(url, plan.ecc)
             width = plan.geometry['logo_width_mm'] / plan.module_mm
             radius = qr_vector.LOGO_CIRCUMRADIUS * width + qr_vector.LOGO_CLEARANCE_MODULES
@@ -97,7 +98,7 @@ class PlanTests(unittest.TestCase):
                                 for c in qr_vector.damaged_codewords(layout, radius)))
 
     def test_no_dot_under_the_logo_and_none_outside_the_square(self):
-        plan = qr_vector.plan(DIRECT)
+        plan = qr_vector.plan(DIRECT, size_mm=24.0)
         geometry = plan.geometry
         half = geometry['size_mm'] / 2.0
         logo_half = geometry['logo_width_mm'] / 2.0
@@ -107,15 +108,34 @@ class PlanTests(unittest.TestCase):
             self.assertGreater(math.hypot(x, y), logo_half)
 
     def test_dots_are_drawable_and_do_not_overlap(self):
-        geometry = qr_vector.plan(DIRECT).geometry
+        geometry = qr_vector.plan(DIRECT, size_mm=24.0).geometry
         smallest = min(radius for _x, _y, radius in geometry['dots'])
         self.assertGreater(math.pi * smallest, REVIT_SHORT_CURVE_MM + 0.02)
         self.assertLessEqual(2 * smallest, geometry['module_mm'] + 1e-6)
 
     def test_three_finder_rings(self):
-        geometry = qr_vector.plan(DIRECT).geometry
+        geometry = qr_vector.plan(DIRECT, size_mm=24.0).geometry
         self.assertEqual(len(geometry['rings']), 3)
         self.assertEqual(len(geometry['eyes']), 3)
+
+
+    def test_the_code_leaves_a_white_margin_in_the_slot(self):
+        for url in (GUEST_LINK, GUEST_LINK + u'?e=AbC123'):
+            plan = qr_vector.plan(url)
+            self.assertTrue(plan.ok, plan.message)
+            self.assertAlmostEqual(plan.geometry['size_mm'], qr_vector.SLOT_MM - 2 * qr_vector.MARGIN_MM)
+            reach = max(max(abs(x) + r, abs(y) + r) for x, y, r in plan.geometry['dots'])
+            reach = max([reach] + [max(abs(x), abs(y)) + outer for x, y, outer, _inner in plan.geometry['rings']])
+            self.assertLessEqual(reach, qr_vector.SLOT_MM / 2.0 - qr_vector.MARGIN_MM + 1e-6)
+
+    def test_a_guest_link_keeps_m_correction_and_a_logo(self):
+        plan = qr_vector.plan(GUEST_LINK)
+        self.assertEqual((plan.modules, plan.ecc), (37, u'M'))
+        self.assertTrue(plan.geometry['logo'])
+
+    def test_the_refusal_names_a_real_qr_size(self):
+        message = qr_vector.plan(DIRECT).message
+        self.assertIn(u'37\u00d737', message)
 
 
 if __name__ == '__main__':

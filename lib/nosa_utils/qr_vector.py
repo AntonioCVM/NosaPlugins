@@ -15,6 +15,9 @@ LOGO_CLEARANCE_MODULES = 0.6
 LOGO_CIRCUMRADIUS = 0.57  # farthest logo corner from its centre, in logo widths
 ECC_ORDER = (u'M', u'L')
 ECC_SAFETY_CODEWORDS = 1  # damaged codewords kept in reserve per block
+SLOT_MM = 24.0
+MARGIN_MM = 1.0  # white border kept inside the titleblock slot
+CODE_MM = SLOT_MM - 2 * MARGIN_MM
 
 _LOGO_SIZE = 303.0
 # NOSA logo traced from nosa_logo.png (303 px, y down), corners sharpened.
@@ -169,7 +172,12 @@ class Plan(object):
         self.module_mm, self.geometry = module_mm, geometry
 
 
-def plan(text, size_mm=24.0):
+def _largest_size(modules):
+    """Largest QR side (17 + 4 * version) that is at most `modules`."""
+    return max(21, 17 + 4 * ((int(modules) - 17) // 4))
+
+
+def plan(text, size_mm=CODE_MM):
     """Choose error correction, logo size and shapes for `text`, or say why a vector code is not possible."""
     last_modules = 0
     chosen = None
@@ -183,7 +191,7 @@ def plan(text, size_mm=24.0):
             chosen = layout
             break
     if chosen is None:
-        biggest = int(size_mm / MIN_MODULE_MM)
+        biggest = _largest_size(size_mm / MIN_MODULE_MM)
         return Plan(False, u'This link needs {0}×{0} modules; a vector code fits {1}×{1} in {2:g} mm. '
                            u'Use a shorter link or the image.'.format(last_modules or u'more', biggest, size_mm),
                     modules=last_modules)

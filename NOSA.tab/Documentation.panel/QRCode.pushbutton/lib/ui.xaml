@@ -171,13 +171,8 @@
                  KeyDown="TxtUrl_KeyDown"/>
 
         <StackPanel Grid.Row="4" Margin="0,8,0,10">
-            <CheckBox Name="ChkStripE" Margin="0,0,0,6"
-                      ToolTip="Shortens the link by about 9 characters. Open the shortened link once to check it still works before printing."
-                      Foreground="{DynamicResource TextColor}" FontSize="11">
-                <TextBlock TextWrapping="Wrap" Text="Remove the SharePoint link id (?e=...) for a smaller, easier to scan code"/>
-            </CheckBox>
             <CheckBox Name="ChkVector" Margin="0,0,0,6"
-                      ToolTip="Draws the code as filled regions instead of a picture, so it stays sharp when the sheet is exported to DWG. It needs a short link (41 x 41 modules at most) and uses the lowest error correction when the link is long."
+                      ToolTip="Draws the code as filled regions instead of a picture, so it stays sharp when the sheet is exported to DWG. It keeps a 1 mm white margin inside the 24 mm slot, so it needs a short link (37 × 37 modules at most) and uses the lowest error correction when the link is long."
                       Foreground="{DynamicResource TextColor}" FontSize="11">
                 <TextBlock TextWrapping="Wrap" Text="Vector code for CAD (no image; stays sharp in DWG). Needs a short link"/>
             </CheckBox>
