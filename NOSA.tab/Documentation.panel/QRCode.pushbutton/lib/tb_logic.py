@@ -475,12 +475,13 @@ def _update_family(doc, family, png_path, vector=None, open_titles=None):
         step = u'replace the QR image'
         direct = _qr_images(family_doc)
         if direct:
-            direct_names = [element_name(image_type) for image_type, _images in direct]
             if vector:
+                names = [element_name(image_type) for image_type, _images in direct]  # deleted below
                 _vector_from_images(family_doc, direct, vector)
             else:
                 _reload_images(family_doc, direct, png_path)
-            replaced.extend(direct_names)
+                names = [element_name(image_type) for image_type, _images in direct]  # the new image's name
+            replaced.extend(names)
 
         for nested in _nested_qr_families(family_doc):
             nested_name = element_name(nested)
