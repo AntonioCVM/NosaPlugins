@@ -67,8 +67,7 @@ class AnnotationSuiteWindow(NOSAWindow):
             self._load_views()
             self._load_tag_families()
             self._load_spot_types()
-            cfg = self.LoadConfig()
-            self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+            self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         except Exception as e:
             forms.alert(u'Annotation Suite init error:\n{}'.format(e), title=u'Error')
 

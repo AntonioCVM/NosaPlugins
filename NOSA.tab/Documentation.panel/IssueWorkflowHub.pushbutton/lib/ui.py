@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
-import csv
 import datetime
 
 import System.Windows
@@ -22,6 +21,7 @@ from nosa_utils.revit_helpers import element_id_from_int
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.export_io import open_csv
 _LOG = u'IssueWorkflowHub'
 _pc_logic  = load_module('iwh_pc_logic',  os.path.join(_here, 'logic_protocol_checker.py'))
 _ig_logic  = load_module('iwh_ig_logic',  os.path.join(_here, 'logic_issue_gate.py'))
@@ -202,8 +202,7 @@ class IssueWorkflowHubWindow(NOSAWindow):
         self.proceed_to_export = False
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # PC state
         self._pc_rows = ObservableCollection[PCResultRow]()
@@ -770,10 +769,7 @@ class IssueWorkflowHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            import io
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow([u'Change', u'Category', u'Name', u'ID', u'Detail'])
                 for r in self._rt_delta_rows:
                     w.writerow([r.ChangeType, r.Category, r.Name, r.Id, r.Detail])

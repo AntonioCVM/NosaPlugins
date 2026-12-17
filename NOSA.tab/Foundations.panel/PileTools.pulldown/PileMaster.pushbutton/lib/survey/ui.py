@@ -43,9 +43,7 @@ class SurveyExportWindow(NOSAWindow):
         self._ps_rows   = []
         self._ps_lv_map = {}
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._sv_init()
         self._ps_init()
@@ -352,8 +350,3 @@ class SurveyExportWindow(NOSAWindow):
     # Shared
     # ══════════════════════════════════════════════════════════════════
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

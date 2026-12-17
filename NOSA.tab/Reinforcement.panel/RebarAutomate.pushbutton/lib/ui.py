@@ -58,6 +58,8 @@ rebar_modify = load_module('rebar_modify', os.path.join(_HERE, 'rebar_modify.py'
 rebar_partitions = load_module('rebar_partitions', os.path.join(_HERE, 'rebar_partitions.py'))
 stair_rebar = load_module('stair_rebar', os.path.join(_HERE, 'stair_rebar.py'))
 stair_host = load_module('stair_host', os.path.join(_HERE, 'stair_host.py'))
+run_report = load_module('run_report', os.path.join(_HERE, 'run_report.py'))
+rebar_preflight = load_module('rebar_preflight', os.path.join(_HERE, 'rebar_preflight.py'))
 view_plan = load_module('view_plan', os.path.join(_HERE, 'view_plan.py'))
 varying_sets = load_module('varying_sets', os.path.join(_HERE, 'varying_sets.py'))
 rebar_views = load_module('rebar_views', os.path.join(_HERE, 'rebar_views.py'))
@@ -199,11 +201,30 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                           u'foundation slab, tick "Structural" and give it a concrete '
                           u'structural layer.')
             forms.alert(u'{} selected element(s) cannot host rebar and were skipped: {}. '.format(
-                len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)) + advice)
+                len(invalid), u', '.join(str(get_id_value(e.Id)) for e in invalid)) + advice +
+                u' They are selected in Revit when this closes.')
+            try:
+                uidoc.Selection.SetElementIds(List[DB.ElementId]([e.Id for e in invalid]))
+            except Exception:
+                log_swallowed(_LOG, u'_pick_valid_hosts: select the skipped hosts')
             elements = [e for e in elements if e not in invalid]
         if elements and not window._ensure_shared_params():
             return None
         return elements
+
+    @staticmethod
+    def _bar_types_ready(window, values):
+        """True when every bar size the form asks for has a bar type, or the user goes on without."""
+        try:
+            missing = rebar_preflight.missing_bar_diameters(
+                window.doc, values, re_engine.get_bar_type_by_diameter)
+        except Exception:
+            log_swallowed(_LOG, u'_bar_types_ready')
+            return True
+        if not missing:
+            return True
+        return bool(forms.alert(rebar_preflight.missing_message(missing), yes=True, no=True,
+                                title=u'NOSA — Bar types missing'))
 
     @staticmethod
     def _generate_columns(window, elements, values):
@@ -251,7 +272,8 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                 lambda: window._run_beam_reinforcement(elements, values))
             summary = dict(batch_result.summary)
             summary['errors'] = list(batch_result.errors)
-            summary['joints'] = window._resolve_joints(elements, summary['errors'])
+            summary['joints'] = (None if window._cancel_requested
+                                 else window._resolve_joints(elements, summary['errors']))
         except Exception as e:
             forms.alert(u'Beam reinforcement generation failed:\n{}'.format(e))
             return
@@ -375,6 +397,7 @@ class _ReinforcementEventHandler(IExternalEventHandler):
         uidoc = uiapp.ActiveUIDocument
         mode = ctx['mode']
         values = ctx['values']
+        window._run_active = True
         try:
             if not window._same_document(uiapp):
                 return
@@ -383,7 +406,16 @@ class _ReinforcementEventHandler(IExternalEventHandler):
             elements = self._pick_valid_hosts(window, uidoc, sel_filter, prompt, mode)
             if elements is None:
                 return
+            if elements and not self._bar_types_ready(window, values):
+                return
+            if elements:
+                window.Show()           # hidden for the pick: back, so the progress and Cancel are seen
 
+            try:
+                before = rebar_manage.host_bar_ids(window.doc, elements or [])
+            except Exception:
+                log_swallowed(_LOG, u'Execute: bars of the hosts before the run')
+                before = None
             if mode == 'columns':
                 self._generate_columns(window, elements, values)
             elif mode == 'beams':
@@ -394,8 +426,20 @@ class _ReinforcementEventHandler(IExternalEventHandler):
                 self._generate_stairs(window, elements, values)
             else:
                 self._generate_footings_floors(window, elements, values)
+            if before is not None:
+                try:                    # only the hosts that received bars in this run get a new reference geometry
+                    after = rebar_manage.host_bar_ids(window.doc, elements or [])
+                    done = set(rebar_manage.regenerated_hosts(before, after))
+                    window._record_host_prints([e for e in elements if get_id_value(e.Id) in done])
+                except Exception:
+                    log_swallowed(_LOG, u'Execute: note the hosts\' geometry after the run')
         finally:
-            window.Show()
+            window._run_active = False
+            window._progress_end()
+            try:
+                window.Show()
+            except Exception:       # the window was closed meanwhile
+                log_swallowed(_LOG, u'Execute: window.Show after the run')
 
     def GetName(self):
         return u'NOSA RebarAutomate — Reinforcement Generation'
@@ -470,6 +514,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         xaml = os.path.join(os.path.dirname(__file__), 'ui.xaml')
         NOSAWindow.__init__(self, xaml, 'rebar_automate')
         self.doc = doc
+        re_engine.clear_type_caches()
         self.uidoc = revit.uidoc
 
         # PHASE 3.5.7 item 4 — anchored on self so .NET's GC doesn't
@@ -501,8 +546,9 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self._refresh_content_status()
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
+        self.ChkAdvanced.IsChecked = cfg.get('advanced', True)
+        self._show_advanced(cfg.get('advanced', True))
 
         # Defaults + event wiring for every ComboBox, done in code —
         # see the Phase 3.6 note above for why this can never be a
@@ -511,6 +557,11 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self.CboCrosstieLayout.SelectedIndex = 0
         self.CboCrosstieLayout.SelectionChanged += self.ColumnPreview_Changed
         self.MainTabControl.SelectionChanged += self.MainTabControl_SelectionChanged
+        self.Closing += self._window_closing
+        self._cancel_requested = False
+        self._cancel_reported = False
+        self._run_active = False
+        self._plan_cache = {}
         self.CmbStandard.SelectionChanged += self.CmbStandard_SelectionChanged
 
         self._update_preview()
@@ -540,6 +591,11 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             return
         self._update_column_preview()
 
+    def _window_closing(self, sender, args):
+        if getattr(self, '_run_active', False):         # closing mid-run would leave the batch half done
+            args.Cancel = True
+            self._cancel_requested = True
+
     def MainTabControl_SelectionChanged(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
@@ -561,10 +617,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         # the ComboBox for a combo change) — the correct check here.
         if args.Source is not self.MainTabControl:
             return
-        self._update_column_preview()
-        self._update_beam_preview()
-        self._update_wall_preview()
-        self._update_stair_preview()
+        self._refresh_active_previews()
 
     # ── normativa (rebar standard) — PHASE F2 ───────────────────────────
 
@@ -667,8 +720,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         self.ra_standard = self._load_standard(code)
         self.ra_project['standard_code'] = code
         rebar_project.save(self.doc, self.ra_project)
-        self._update_preview()
-        self._update_column_preview()
+        self._refresh_active_previews()
 
     # ── project marking header — PHASE F3 ───────────────────────────────
 
@@ -1085,16 +1137,12 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
     def _all_previews_changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_preview()
-        self._update_column_preview()
-        self._update_beam_preview()
-        self._update_wall_preview()
-        self._update_stair_preview()
+        self._queue_previews()
 
     def Preview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_preview()
+        self._queue_previews()
 
     def _standard_default_cover_mm(self, element_kind):
         """
@@ -1205,12 +1253,43 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         except ValueError:
             return
 
-        self._draw_shapes(self.PreviewCanvas, self._mat_preview_shapes(
-            preview_host, preview_kind, cover, dia_x, dia_y, include_top, top_cover,
-            top_dia_x, top_dia_y, include_ubars, x_anchor_dia, bottom_hooks, top_hooks))
+        shapes = self._pile_cap_plan(preview_host, preview_kind, cover, dia_x, dia_y)
+        plan_shown = shapes is not None
+        if shapes is None:
+            shapes = self._mat_preview_shapes(
+                preview_host, preview_kind, cover, dia_x, dia_y, include_top, top_cover,
+                top_dia_x, top_dia_y, include_ubars, x_anchor_dia, bottom_hooks, top_hooks)
+        import fit_checks
+        notes = fit_checks.mesh_notes('footings_floors', {
+            'dia_x': dia_x, 'dia_y': dia_y, 'spacing': self._preview_number(self.TxtSpacing, 200.0),
+            'include_top_mat': include_top, 'top_dia_x': top_dia_x, 'top_dia_y': top_dia_y,
+            'top_spacing': self._preview_number(self.TxtTopSpacing, self._preview_number(self.TxtSpacing, 200.0))})
+        if plan_shown:
+            notes = [n for n in notes if n.startswith(u'Bottom')]       # the plan shows the bottom mat only
+        self._draw_shapes(self.PreviewCanvas, preview_shapes.mark_clashes(shapes, notes))
         self._update_adopted_solution_label(cover, dia_x, dia_y, include_top,
                                             top_cover, top_dia_x, top_dia_y,
                                             include_ubars)
+
+    def _pile_cap_plan(self, host, kind, cover, dia_x, dia_y):
+        """Plan shapes for a selected pile cap, None for anything else (or when the cap cannot be read)."""
+        if host is None or kind != u'foundation':
+            return None
+        hid = get_id_value(host.Id)
+        if hid not in self._plan_cache:         # one read per host: the redraws on every keystroke reuse it
+            plan = None
+            try:
+                if self._is_pile_cap(host):
+                    plan = footing_rebar.pile_cap_plan_mm(self.doc, host)
+            except Exception:
+                log_swallowed(_LOG, u'RebarAutomateWindow._pile_cap_plan')
+            self._plan_cache[hid] = plan
+        plan = self._plan_cache[hid]
+        if plan is None:
+            return None
+        return preview_shapes.pile_cap_plan_shapes(
+            plan['outline'], plan['piles'], plan['pile_size_mm'],
+            self._preview_number(self.TxtSpacing, 200.0), dia_x, dia_y, cover)
 
     def _preview_number(self, box, default):
         """Float from a text box for the previews; the default if empty or invalid."""
@@ -1293,7 +1372,7 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         def sy(y):
             return off_y + (y1 - y) * scale
 
-        colours = {'main': _PREVIEW_BAR_FILL, 'link': SolidColorBrush(Color.FromRgb(110, 110, 110)),
+        colours = {'main': _PREVIEW_BAR_FILL, 'clash': SolidColorBrush(Color.FromRgb(200, 30, 30)), 'link': SolidColorBrush(Color.FromRgb(110, 110, 110)),
                    'ubar': SolidColorBrush(Color.FromRgb(150, 75, 20)),
                    'starter': _PREVIEW_SECTION_STROKE, 'dowel': _PREVIEW_SECTION_STROKE,
                    'ghost': SolidColorBrush(Color.FromRgb(160, 160, 160))}
@@ -2742,7 +2821,9 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
         wrapper = re_engine.RebarWrapper(self.doc)
         created_rebars = []
 
-        for host in footings:
+        for n, host in enumerate(footings):
+            if not self._step(n, len(footings) + len(floors), u'Footing', errors):
+                break
             if is_ground_beam(host):
                 errors.append(u'Footing {}: a ground beam — reinforce it from the Beams tab.'.format(
                     get_id_value(host.Id)))
@@ -2753,12 +2834,14 @@ class RebarAutomateWindow(_tab_shell.ShellMixin, _tab_columns.ColumnsMixin, _tab
             except Exception as e:
                 errors.append(u'Footing {}: {}'.format(get_id_value(host.Id), e))
 
-        for host in floors:
+        for n, host in enumerate(floors):
+            if not self._step(len(footings) + n, len(footings) + len(floors), u'Floor', errors):
+                break
             try:
                 self._process_floor(host, values, wrapper, bar_types, errors, created_rebars)
             except Exception as e:
                 errors.append(u'Floor {}: {}'.format(get_id_value(host.Id), e))
-        if values.get('punching') and floors:
+        if values.get('punching') and floors and not self._cancel_requested:
             self._place_punching_studs(floors, values, errors)
 
         created = len(created_rebars)

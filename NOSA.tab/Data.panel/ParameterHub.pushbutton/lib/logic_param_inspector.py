@@ -9,6 +9,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.param_element_ops import set_param_from_string
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 
@@ -49,6 +50,18 @@ def _group_label(definition):
         return u''
 
 
+def _param_compare_key(param):
+    """Exact value used to decide whether elements agree (display text can round two values to the same string)."""
+    if param is None or not param.HasValue:
+        return ''
+    try:
+        if param.StorageType == DB.StorageType.Double:
+            return '{:.9g}'.format(param.AsDouble())
+    except Exception:
+        log_swallowed(_LOG, u'_param_compare_key')
+    return _param_value_str(param)
+
+
 def _param_value_str(param):
     """Return a human-readable string for a parameter's current value."""
     if param is None or not param.HasValue:
@@ -60,7 +73,7 @@ def _param_value_str(param):
         if st == DB.StorageType.Integer:
             return str(param.AsInteger())
         if st == DB.StorageType.Double:
-            return '{:.4f}'.format(param.AsDouble())
+            return param.AsValueString() or '{:.4f}'.format(param.AsDouble())
         if st == DB.StorageType.ElementId:
             eid = param.AsElementId()
             return str(get_id_value(eid))
@@ -116,7 +129,7 @@ def collect_params(doc, elements):
     rows = []
     for name, info in sorted(param_map.items(), key=lambda x: (x[1]['group'], x[0])):
         values = [_param_value_str(p) for p in info['by_elem']]
-        consistent = len(set(v for v in values if v is not None)) <= 1
+        consistent = len(set(_param_compare_key(p) for p in info['by_elem'])) <= 1
         rows.append({
             'name':       name,
             'group':      info['group'],
@@ -150,7 +163,9 @@ def set_param_value(doc, params, new_value_str):
                 elif st == DB.StorageType.Integer:
                     param.Set(int(new_value_str))
                 elif st == DB.StorageType.Double:
-                    param.Set(float(new_value_str))
+                    if not set_param_from_string(param, new_value_str):
+                        fail += 1
+                        continue
                 elif st == DB.StorageType.ElementId:
                     param.Set(element_id_from_int(new_value_str))
                 ok += 1

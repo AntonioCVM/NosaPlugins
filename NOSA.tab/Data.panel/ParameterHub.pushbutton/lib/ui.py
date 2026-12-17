@@ -14,7 +14,7 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import get_id_value as _gid
+from nosa_utils.revit_helpers import get_id_value as _gid, element_name
 from nosa_utils.compat import ensure_text
 from nosa_utils.telemetry import log_error
 
@@ -28,6 +28,7 @@ except ImportError:
 
 _here      = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
+from nosa_utils.export_io import open_csv
 _pi_logic  = load_module('ph_pi_logic',  os.path.join(_here, 'logic_param_inspector.py'))
 _be_logic  = load_module('ph_be_logic',  os.path.join(_here, 'logic_bulk_param_editor.py'))
 
@@ -179,8 +180,7 @@ class ParameterHubWindow(NOSAWindow):
         self.doc = doc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._pi_init(cfg)
         self._be_init(cfg)
@@ -292,7 +292,7 @@ class ParameterHubWindow(NOSAWindow):
             return
         source  = self._pi_elements[0]
         targets = self._pi_elements[1:]
-        name    = getattr(source, 'Name', str(source.Id))
+        name    = (element_name(source) or str(source.Id))
         if not forms.alert(
             u'Copy all writable parameters from:\n{}\n\nTo {} elements?'.format(
                 name, len(targets)),
@@ -308,9 +308,7 @@ class ParameterHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 header = ['Group', 'Parameter', 'Type', 'R/W', 'Consistent?']
                 for i in range(len(self._pi_elements)):
                     header.append('Element {}'.format(i + 1))
@@ -766,8 +764,3 @@ class ParameterHubWindow(NOSAWindow):
     # Shared
     # ══════════════════════════════════════════════════════════════════
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

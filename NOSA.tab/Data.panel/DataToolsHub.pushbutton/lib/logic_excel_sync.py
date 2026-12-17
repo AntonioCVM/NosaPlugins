@@ -8,6 +8,8 @@ if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.param_element_ops import double_to_user_text, set_param_from_string, param_edit_is_unchanged
+from nosa_utils.number_format import parse_int_text
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 _LOG = u'DataToolsHub'
 
@@ -142,15 +144,23 @@ def apply_mapping(doc, matched_rows, mapping):
                         failed += 1
                         continue
                     st = p.StorageType
-                    if st == DB.StorageType.String:
+                    if st == DB.StorageType.ElementId or (not val and st != DB.StorageType.String):
+                        skipped += 1
+                    elif st == DB.StorageType.String:
                         p.Set(val)
                         ok += 1
                     elif st == DB.StorageType.Integer:
-                        p.Set(int(float(val)))
-                        ok += 1
+                        number = parse_int_text(val)
+                        if number is None:
+                            failed += 1
+                        else:
+                            p.Set(number)
+                            ok += 1
                     elif st == DB.StorageType.Double:
-                        p.Set(float(val))
-                        ok += 1
+                        if param_edit_is_unchanged(p, val) or set_param_from_string(p, val):
+                            ok += 1
+                        else:
+                            failed += 1
                     else:
                         failed += 1
                 except Exception:
@@ -205,10 +215,12 @@ def export_to_csv(doc, param_names, match_by, output_path):
                         st = p.StorageType
                         if st == DB.StorageType.String:
                             row[pname] = p.AsString() or ''
+                        elif not p.HasValue:
+                            row[pname] = ''
                         elif st == DB.StorageType.Integer:
                             row[pname] = str(p.AsInteger())
                         elif st == DB.StorageType.Double:
-                            row[pname] = str(p.AsDouble())
+                            row[pname] = double_to_user_text(p)
                         else:
                             row[pname] = ''
                 except Exception:

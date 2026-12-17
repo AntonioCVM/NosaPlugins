@@ -21,7 +21,7 @@ if _lib not in sys.path:
 
 from nosa_utils.revit_helpers import get_id_value, element_name
 
-_FT_TO_MM = 304.8
+from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
 
 
 def _bbox_elevation_range_mm(el):

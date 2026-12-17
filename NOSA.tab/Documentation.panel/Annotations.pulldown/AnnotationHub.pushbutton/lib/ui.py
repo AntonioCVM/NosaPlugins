@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+try:
+    unicode
+except NameError:
+    unicode = str  # CPython 3 compat
+
 import os
 import sys
 import System.Windows
@@ -6,6 +11,7 @@ import System.Windows
 from Autodesk.Revit import DB
 from pyrevit import forms
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.revit_helpers import element_name
 _LOG = u'annotationhub'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__),
@@ -28,7 +34,7 @@ DimensionLogic = _dw_logic.DimensionLogic
 class _ViewItem(object):
     def __init__(self, element):
         self.Element   = element
-        self.Name      = getattr(element, 'Name', None) or u'—'
+        self.Name      = element_name(element) or u'—'
         self.IsChecked = False
 
 
@@ -40,11 +46,67 @@ class AnnotationHubWindow(NOSAWindow):
         self.doc = doc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._dw_init()
         self._ga_init()
+        self._restore_settings(cfg)
+        self.Closing += self._on_closing
+
+    _CHECK_KEYS = (
+        ('dw_straight', 'DW_ChkStraight'), ('dw_curved', 'DW_ChkCurved'), ('dw_grids', 'DW_ChkGrids'),
+        ('ga_mod1', 'GA_ChkMod1'), ('ga_mod2', 'GA_ChkMod2'),
+        ('ga_mod3', 'GA_ChkMod3'), ('ga_mod4', 'GA_ChkMod4'),
+    )
+
+    @staticmethod
+    def _finite_number_text(text):
+        try:
+            value = float(unicode(text).strip())
+        except (ValueError, TypeError):
+            return None
+        if value != value or value in (float('inf'), float('-inf')):
+            return None
+        return unicode(text).strip()
+
+    def _restore_settings(self, cfg):
+        try:
+            for key, ctrl in self._CHECK_KEYS:
+                if key in cfg:
+                    getattr(self, ctrl).IsChecked = bool(cfg[key])
+            offset = self._finite_number_text(cfg.get('dw_offset', u''))
+            if offset:
+                self.DW_TxtOffset.Text = offset
+            tolerance = self._finite_number_text(cfg.get('ga_tolerance', u''))
+            if tolerance:
+                self.GA_TxtTolerance.Text = tolerance
+            wanted = cfg.get('dw_dim_type')
+            if wanted:
+                for i, t in enumerate(self.DW_ComboDimTypes.ItemsSource or []):
+                    if (element_name(t) or u'') == wanted:
+                        self.DW_ComboDimTypes.SelectedIndex = i
+                        break
+        except Exception:
+            log_swallowed(_LOG, u'_restore_settings')
+
+    def _save_settings(self):
+        try:
+            cfg = self.LoadConfig()
+            for key, ctrl in self._CHECK_KEYS:
+                cfg[key] = bool(getattr(self, ctrl).IsChecked)
+            for key, ctrl in (('dw_offset', self.DW_TxtOffset), ('ga_tolerance', self.GA_TxtTolerance)):
+                text = self._finite_number_text(ctrl.Text)
+                if text:
+                    cfg[key] = text
+            item = self.DW_ComboDimTypes.SelectedItem
+            if item is not None:
+                cfg['dw_dim_type'] = element_name(item) or u''
+            self.SaveConfig(cfg)
+        except Exception:
+            log_swallowed(_LOG, u'_save_settings')
+
+    def _on_closing(self, sender, args):
+        self._save_settings()
 
     # ──────────────────────────────────────────────────────────────────
     # WALL DIMENSIONS helpers
@@ -162,10 +224,28 @@ class AnnotationHubWindow(NOSAWindow):
 
     def _ga_init(self):
         self._ga_view = self.doc.ActiveView
-        self.GA_TxtViewName.Text  = u'View: {}'.format(getattr(self._ga_view, 'Name', None) or u'—')
+        self.GA_TxtViewName.Text  = u'View: {}'.format(element_name(self._ga_view) or u'—')
         grids = _ga_logic.get_grids(self.doc)
         self.GA_TxtGridCount.Text = u'{} H-grids + {} V-grids'.format(
             len(grids['h']), len(grids['v']))
+
+    def _ga_view_usable(self):
+        try:
+            v = self._ga_view
+            return v is not None and not v.IsTemplate and v.ViewType in (
+                DB.ViewType.FloorPlan, DB.ViewType.CeilingPlan, DB.ViewType.EngineeringPlan,
+                DB.ViewType.AreaPlan, DB.ViewType.Section, DB.ViewType.Elevation, DB.ViewType.Detail)
+        except Exception:
+            log_swallowed(_LOG, u'_ga_view_usable')
+            return False
+
+    def _ga_first_errors(self, results):
+        notes = []
+        for key in ('mod1', 'mod2', 'mod3', 'mod4'):
+            r = results.get(key)
+            if r and r.get('errors'):
+                notes.append(u'{}: {}'.format(key.upper().replace(u'MOD', u'M'), r['errors'][0]))
+        return notes
 
     def _ga_options(self, dry_run=False):
         try:
@@ -187,6 +267,7 @@ class AnnotationHubWindow(NOSAWindow):
         self.GA_StatusPanel.Visibility = vis
         self.GA_ProgBar.Visibility     = Vis.Visible if running else Vis.Collapsed
         self.GA_TxtStatus.Text         = text or u''
+        self.SetLoading(bool(running), text)
 
     def _ga_show_count(self, tb, count):
         if count and count > 0:
@@ -199,6 +280,10 @@ class AnnotationHubWindow(NOSAWindow):
         opts = self._ga_options(dry_run=True)
         if not any([opts['mod1'], opts['mod2'], opts['mod3'], opts['mod4']]):
             forms.alert(u'Enable at least one module.')
+            return
+
+        if not self._ga_view_usable():
+            forms.alert(u'Open a plan, section or elevation view first: dimensions cannot be created on this view.')
             return
 
         self._ga_show_status(u'Analysing model…', running=True)
@@ -228,6 +313,9 @@ class AnnotationHubWindow(NOSAWindow):
             u'Preview: ~{} dimensions across {} H-grids + {} V-grids. '
             u'Press CREATE DIMENSIONS to apply.'.format(
                 total, results['grids_h'], results['grids_v']))
+        notes = self._ga_first_errors(results)
+        if notes:
+            self.GA_TxtResult.Text += u'\n' + u'\n'.join(notes)
 
     def GA_Run_Click(self, sender, args):
         opts = self._ga_options(dry_run=False)
@@ -235,12 +323,16 @@ class AnnotationHubWindow(NOSAWindow):
             forms.alert(u'Enable at least one module.')
             return
 
+        if not self._ga_view_usable():
+            forms.alert(u'Open a plan, section or elevation view first: dimensions cannot be created on this view.')
+            return
+
         mods = [u'M{}'.format(i) for i, k in enumerate(
             ['mod1','mod2','mod3','mod4'], 1) if opts[k]]
         if not forms.alert(
             u'Automatic dimensions will be created on view:\n«{}»\n\n'
             u'Active modules: {}\n\nContinue?'.format(
-                getattr(self._ga_view, 'Name', None) or u'—', u', '.join(mods)),
+                element_name(self._ga_view) or u'—', u', '.join(mods)),
             yes=True, no=True
         ):
             return
@@ -273,16 +365,14 @@ class AnnotationHubWindow(NOSAWindow):
                 label, r['created'], r['skipped']))
 
         self.GA_TxtResult.Text = u'{} dimensions created, {} skipped.'.format(total_c, total_s)
+        notes = self._ga_first_errors(results)
+        if total_c == 0 and not notes:
+            notes = [u'Nothing found in this view: check the view template (hidden categories) and the crop region.']
         forms.alert(
-            u'{} dimensions created.\n{}'.format(total_c, u'\n'.join(lines)),
+            u'{} dimensions created.\n{}'.format(total_c, u'\n'.join(lines + notes)),
             title=u'GA Auto-Dimension — Result')
 
     # ──────────────────────────────────────────────────────────────────
     # Shared
     # ──────────────────────────────────────────────────────────────────
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

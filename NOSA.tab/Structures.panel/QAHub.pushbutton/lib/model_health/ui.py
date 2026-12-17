@@ -25,6 +25,7 @@ _LOG = u'ModelHealthHub/ui'
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _hs_logic  = load_module('mhh_hs_logic',  os.path.join(_here, 'logic_health_score.py'))
 _wt_logic  = load_module('mhh_wt_logic',  os.path.join(_here, 'logic_warnings_triage.py'))
 _sc_logic  = load_module('mhh_sc_logic',  os.path.join(_here, 'logic_model_sync.py'))
@@ -143,8 +144,7 @@ class ModelHealthHubWindow(NOSAWindow):
         self.doc = doc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._hs_init(cfg)
         self._wt_init()
@@ -363,9 +363,7 @@ class ModelHealthHubWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Check', 'Issues', 'Severity', 'Weight', 'Detail'])
                 for r in self._hs_rows:
                     w.writerow([r.Label, r.Count, r.Severity, r.Weight, r.Detail])
@@ -510,6 +508,17 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not row or not row.Action:
             return
         try:
+            planned = _wt_logic.preview_auto_fix(self.doc, row._raw)
+            if not planned:
+                forms.alert(u'Nothing to change for this warning: the elements are no longer in the state it describes.',
+                            title=u'NOSA — Auto-fix warning')
+                return
+            shown = planned[:15]
+            if len(planned) > 15:
+                shown.append(u'... and {} more'.format(len(planned) - 15))
+            if not forms.alert(u'This will change the model:\n\n{}\n\nContinue? (Ctrl+Z undoes it.)'.format(
+                    u'\n'.join(shown)), title=u'NOSA — Auto-fix warning', yes=True, no=True):
+                return
             ok, msg = _wt_logic.auto_fix_warning(self.doc, row._raw)
             forms.alert(msg, title=u'NOSA — Auto-fix warning', warn_icon=not ok)
         except Exception as e:
@@ -589,9 +598,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['#', 'Severity', 'Description', 'Elements', 'Count', 'Action'])
                 for r in self._wt_all_rows:
                     w.writerow([r.Index, r.Severity, r.Description,
@@ -672,9 +679,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Status', 'Mark', 'Calc section', 'Revit section',
                             'Calc L (m)', 'Revit L (m)', 'Calc level', 'Revit level', 'Revit ID'])
                 for r in self._sc_rows:
@@ -755,9 +760,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
             return
         try:
             keys = ['severity', 'etype', 'mark', 'level', 'id', 'issue']
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow([u'Severity', u'Type', u'Mark', u'Level', u'ID', u'Issue'])
                 for r in self._ah_rows:
                     w.writerow([r.get(k, '') for k in keys])
@@ -892,9 +895,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
         path = forms.save_file(file_ext='csv')
         if not path: return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Severity', 'Category', 'Level', 'Name', 'Check'])
                 for r in self._cc_rows:
                     w.writerow([r.Severity, r.Category, r.Level, r.Name, r.Check])
@@ -1125,7 +1126,7 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
                 import subprocess
                 subprocess.Popen(['start', out_path], shell=True)
                 forms.alert(
-                    u'Chrome not found — report saved as HTML:\n{}\n\n'
+                    u'No PDF was created (Chrome or Edge missing, timed out, or HTML chosen) — report saved as HTML:\n{}\n\n'
                     u'Open in a browser and use File > Print to save as PDF.'.format(out_path))
         except Exception as e:
             forms.alert(u'PDF export error:\n{}'.format(e))
@@ -1374,8 +1375,3 @@ td{{padding:9px 14px;border-bottom:1px solid #eee;font-size:12px}}
     # Shared
     # ══════════════════════════════════════════════════════════════════
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

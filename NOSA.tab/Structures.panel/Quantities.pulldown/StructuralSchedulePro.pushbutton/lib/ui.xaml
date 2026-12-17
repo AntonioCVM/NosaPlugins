@@ -219,7 +219,7 @@
                                     <CheckBox Name="SP_ChkColumns"     Content="Structural Columns" IsChecked="True"/>
                                     <CheckBox Name="SP_ChkBeams"       Content="Beams / Framing"    IsChecked="True"/>
                                     <CheckBox Name="SP_ChkFoundations" Content="Foundations"        IsChecked="True"/>
-                                    <CheckBox Name="SP_ChkWalls"       Content="Walls"              IsChecked="False"/>
+                                    <CheckBox Name="SP_ChkWalls"       Content="Structural walls"       IsChecked="False"/>
                                     <CheckBox Name="SP_ChkFloors"      Content="Floors"             IsChecked="False"/>
                                 </StackPanel>
                             </Border>
@@ -521,7 +521,7 @@
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="Est. Wt."   Binding="{Binding est_str}"    Width="85">
+                                <DataGridTextColumn Header="Est. concrete wt."   Binding="{Binding est_str}"    Width="85">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="HorizontalAlignment" Value="Right"/>
@@ -585,7 +585,7 @@
                                            Foreground="White" FontWeight="Bold"/>
                             </StackPanel>
                             <StackPanel Grid.Column="6" Orientation="Horizontal">
-                                <TextBlock Text="Est. Wt.: " FontSize="11" Foreground="White" Opacity="0.75"/>
+                                <TextBlock Text="Est. concrete wt.: " FontSize="11" Foreground="White" Opacity="0.75"/>
                                 <TextBlock Name="BOM_TxtTotalEst" Text="—" FontSize="11"
                                            Foreground="White" FontWeight="Bold"/>
                             </StackPanel>
@@ -594,6 +594,20 @@
                 </Grid>
             </Grid>
 
+        </Grid>
+
+        <Grid Name="LoadingPanel" Visibility="Collapsed" Background="#CCFAFAFA"
+              Grid.RowSpan="100" Grid.ColumnSpan="100" Panel.ZIndex="100">
+            <Border Background="{DynamicResource PanelColor}" BorderBrush="{DynamicResource BorderColor}"
+                    BorderThickness="1" CornerRadius="8" Padding="24,16"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel MinWidth="200">
+                    <TextBlock Name="TxtLoadingMsg" FontWeight="SemiBold" HorizontalAlignment="Center"
+                               Foreground="{DynamicResource TextColor}"/>
+                    <ProgressBar Name="ProcessBar" Height="10" Margin="0,12,0,0" IsIndeterminate="True"
+                                 Foreground="{DynamicResource AccentColor}"/>
+                </StackPanel>
+            </Border>
         </Grid>
     </Grid>
 </Window>

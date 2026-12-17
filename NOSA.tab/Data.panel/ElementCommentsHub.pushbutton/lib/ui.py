@@ -66,8 +66,7 @@ class ElementCommentsHubWindow(NOSAWindow):
         self.ListCategories.ItemsSource = self._cat_items
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self.AutoInit()
         self._restore_auto_state()
@@ -249,8 +248,3 @@ class ElementCommentsHubWindow(NOSAWindow):
 
     # ── shared ────────────────────────────────────────────────────────────
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

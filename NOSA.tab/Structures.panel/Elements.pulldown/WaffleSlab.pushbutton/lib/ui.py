@@ -38,8 +38,7 @@ class WaffleSlabWindow(NOSAWindow):
             cfg.get('radio_macizado_factor', _logic.DEFAULT_CONFIG['radio_macizado_factor']))
 
         saved = self.LoadConfig()
-        self.ApplyTheme(saved.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = saved.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self.LogLine(u'Waffle Slab ready — enter parameters and click Create.')
 
@@ -164,6 +163,15 @@ class WaffleSlabWindow(NOSAWindow):
             return
 
         self.LogLine(u'Area defined with {} curves'.format(len(boundary)))
+
+        self.Hide()
+        try:
+            chosen = _logic.choose_zone_config(self.doc, params, boundary)
+        finally:
+            self.Show()
+        if not chosen:
+            self.LogLine(u'Cancelled at the solid-zone choice.')
+            return
 
         try:
             if not _logic.show_preview(self.doc, params, boundary, _preview.WafflePreviewWindow):

@@ -15,6 +15,7 @@ from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.export_io import open_csv
 _LOG = u'ModelHealthHub/model_sync'
 FT2M = _uc10.FT_TO_M
 LENGTH_TOL_M = 0.10   # ±100 mm tolerance on length comparison
@@ -213,9 +214,7 @@ def export_csv(results, path):
             'calc_len', 'revit_len',
             'calc_level', 'revit_level',
             'revit_id']
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(headers)
         for r in results:
             w.writerow([r.get(k, '') for k in keys])

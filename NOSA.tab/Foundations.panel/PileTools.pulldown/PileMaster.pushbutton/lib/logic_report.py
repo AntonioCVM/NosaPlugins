@@ -12,6 +12,7 @@ from nosa_utils.collectors import collect_levels
 from nosa_utils import unit_conversion as _uc10
 from nosa_utils import analytical as _analytical
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.export_io import open_csv
 _LOG = u'pilemaster'
 FT2MM  = _uc10.FT_TO_MM
 FT2M   = _uc10.FT_TO_M
@@ -296,7 +297,7 @@ def collect_report(doc, options):
 
 def get_levels(doc):
     levels = collect_levels(doc)
-    return [(getattr(lv, 'Name', None) or str(lv.Id), get_id_value(lv.Id)) for lv in levels]
+    return [(element_name(lv) or str(lv.Id), get_id_value(lv.Id)) for lv in levels]
 
 
 # ── export ────────────────────────────────────────────────────────────────────
@@ -328,9 +329,7 @@ def export_xlsx(rows, path, project_name=''):
 
 
 def export_csv(rows, path):
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(_HEADERS)
         for i, r in enumerate(rows, 1):
             w.writerow([i, r.mark_str, r.family_str, r.type_str, r.level_str,

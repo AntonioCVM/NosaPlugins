@@ -172,6 +172,9 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Standard" Style="{StaticResource RA_FieldLabel}" Margin="0,0,8,0" Opacity="0.7"/>
                     <ComboBox Name="CmbStandard" Width="170" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                    <CheckBox Name="ChkAdvanced" Content="Advanced options" Click="Advanced_Toggled" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,16,0" Foreground="{DynamicResource TextColor}"
+                              ToolTip="Untick to hide the Advanced sections and fold the detailing rules; the values stay as they are."/>
                     <CheckBox Name="ChkDarkMode" Content="Dark mode" Click="Theme_Toggled" VerticalAlignment="Center"
                               Foreground="{DynamicResource TextColor}"/>
                 </StackPanel>
@@ -1966,6 +1969,23 @@
                             <Button Name="BtnResetVisibility" Content="Reset view" Click="ResetVisibility_Click" Margin="4,0,0,0"
                                     ToolTip="End the temporary hide / isolate of the active view."/>
                         </UniformGrid>
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Partitions:" VerticalAlignment="Center" Foreground="{DynamicResource TextColor}"/>
+                            <TextBox Grid.Column="1" Name="TxtVisPartitions" Text=""
+                                     ToolTip="One or more partitions of the bars, separated by ; or a comma, e.g. S1; Pile Cap 1. S1* finds every partition starting with S1."/>
+                        </Grid>
+                        <UniformGrid Columns="3" Margin="0,8,0,0">
+                            <Button Name="BtnHideMarks" Content="Hide marks" Click="HideMarks_Click" Margin="0,0,4,0"
+                                    ToolTip="Hide the bars with the marks typed above in the active view (temporary)."/>
+                            <Button Name="BtnIsolatePartitions" Content="Isolate partitions" Click="IsolatePartitions_Click" Margin="4,0,4,0"
+                                    ToolTip="Show only the bars of these partitions in the active view (temporary)."/>
+                            <Button Name="BtnHidePartitions" Content="Hide partitions" Click="HidePartitions_Click" Margin="4,0,0,0"
+                                    ToolTip="Hide the bars of these partitions in the active view (temporary)."/>
+                        </UniformGrid>
                         <Button Name="BtnToggleSolids" Content="Show / hide rebar as solids (3D view)"
                                 Click="ToggleSolids_Click" HorizontalAlignment="Stretch" Margin="0,12,0,0"
                                 ToolTip="In the active 3D view: show the selected bars (or all bars in the view) as unobscured solids, or back to wires."/>
@@ -1977,6 +1997,50 @@
                         <TextBlock Text="Select one reinforced member: its bars are copied to every member of the same type and size that has none. Then Partitions... schedules them once with No. of mbrs." Style="{StaticResource RA_Hint}"/>
                         <Button Name="BtnCopyIdentical" Content="Copy bars to identical members..."
                                 Click="CopyIdentical_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Select bars by what they lack or carry" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Untagged: the NOSA bars shown in the active view that no tag or multi-rebar annotation points at. By parameter: Name = value or Name != value, with * at the end for a prefix." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnSelectUntagged" Content="Select bars without a tag (active view)"
+                                Click="SelectUntagged_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        <TextBox Name="TxtParamFilter" Text="" Margin="0,8,0,0"/>
+                        <CheckBox Name="ChkParamWholeModel" Content="Whole model, not only the active view" Margin="0,6,0,0"/>
+                        <Button Name="BtnSelectByParameter" Content="Select bars by parameter"
+                                Click="SelectByParameter_Click" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Cages as assemblies" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Group the NOSA bars of each selected element into one Revit assembly (a cage), so it can be scheduled, dimensioned and issued as a unit from Revit's assembly views. Bars already in an assembly are left alone." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnMakeCages" Content="Make a cage of each selected element"
+                                Click="MakeCages_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Steel against the calculation" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Read a CSV of the required steel (member id or Mark; top, bottom, any or one layer such as bottom_x; total As in mm2) and compare it with the area of the longitudinal bars placed: the members that fall short are listed first." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnCheckRequired" Content="Check against a calculation (CSV)..."
+                                Click="CheckRequired_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Hosts edited after reinforcing" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Finds the members whose shape, size or position changed since their bars were generated, and selects them: delete their bars and generate again, only for those." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnFindChangedHosts" Content="Find hosts edited since generating"
+                                Click="FindChangedHosts_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="Resolve beam and column clashes" Style="{StaticResource RA_SectionTitle}"/>
+                        <TextBlock Text="Select reinforced beams: top and bottom bars that hit a column's bars at the joint are listed, and the shifts that meet every check can be applied. The rest stay for review." Style="{StaticResource RA_Hint}"/>
+                        <Button Name="BtnResolveClashes" Content="Resolve clashes of the selected beams..."
+                                Click="ResolveClashes_Click" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
                 <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
@@ -1996,10 +2060,12 @@
                                        Foreground="{DynamicResource TextColor}"/>
                             <ComboBox Grid.Column="3" Name="CmbIssueStatus"/>
                         </Grid>
-                        <UniformGrid Columns="3" Margin="0,8,0,0">
+                        <UniformGrid Columns="4" Margin="0,8,0,0">
                             <Button Name="BtnIssueDrawing" Content="Issue drawing" Click="IssueDrawing_Click" Margin="0,0,4,0"/>
-                            <Button Name="BtnReopenDrawing" Content="Reopen for revision" Click="ReopenDrawing_Click" Margin="4,0,4,0"
+                            <Button Name="BtnReopenDrawing" Content="Reopen" Click="ReopenDrawing_Click" Margin="4,0,4,0"
                                     ToolTip="Unfreeze the drawing's bars to change them; the next issue lists what changed."/>
+                            <Button Name="BtnCompareRevisions" Content="Compare" Click="CompareRevisions_Click" Margin="4,0,4,0"
+                                    ToolTip="Two issues of the drawing side by side: what changed by mark and the bars, metres and kg of each size."/>
                             <Button Name="BtnRefreshDrawings" Content="Refresh" Click="RefreshDrawings_Click" Margin="4,0,0,0"/>
                         </UniformGrid>
                         <TextBlock Text="Revision history" FontSize="11" Opacity="0.65" Margin="0,10,0,4"
@@ -2015,7 +2081,7 @@
         </TabItem>
         </TabControl>
 
-        <Grid Grid.Row="2" Name="LoadingPanel" Visibility="Collapsed"
+        <Grid Grid.Row="0" Grid.RowSpan="4" Name="LoadingPanel" Visibility="Collapsed"
               Background="#CCFAFAFA" Panel.ZIndex="100">
             <Border Style="{DynamicResource Card}" Padding="24,16"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -2026,6 +2092,8 @@
                                  Foreground="{DynamicResource AccentColor}"/>
                     <TextBlock Name="TxtStatus" Text="" HorizontalAlignment="Center"
                                FontSize="11" Opacity="0.6" Margin="0,6,0,0"/>
+                    <Button Name="BtnCancelRun" Content="Cancel after this element" Click="CancelRun_Click" Visibility="Collapsed"
+                            Style="{StaticResource RA_LinkButton}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
                 </StackPanel>
             </Border>
         </Grid>
@@ -2050,9 +2118,14 @@
                         ToolTip="Buildability of the selection from the reinforcement QA (SMDSC 4th ed. 4.4 / 4.6): A+ ready to issue, A minor points, B to review, C not buildable as drawn.">
                     <TextBlock Name="TxtQAGrade" Text="QA" Foreground="White" FontWeight="Bold" FontSize="12"/>
                 </Border>
-                <Button Grid.Column="3" Name="BtnNextStep" Content="Create drawings  ▸" Height="38" Padding="16,0"
-                        Margin="0,0,10,0" Visibility="Collapsed"
-                        ToolTip="Next step: the reinforcement drawings of the selection."/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <Button Name="BtnReport" Content="Report" Height="38" Padding="16,0"
+                            Margin="0,0,10,0" Visibility="Collapsed"
+                            ToolTip="Open the last run as a report: the issues grouped, each element a link to the model."/>
+                    <Button Name="BtnNextStep" Content="Create drawings  ▸" Height="38" Padding="16,0"
+                            Margin="0,0,10,0" Visibility="Collapsed"
+                            ToolTip="Next step: the reinforcement drawings of the selection."/>
+                </StackPanel>
                 <Button Grid.Column="4" Name="BtnGenerate" Content="GENERATE" Style="{DynamicResource ActionButton}"
                         Height="38" Width="190" FontSize="14" FontWeight="Bold" Padding="16,0"
                         ToolTip="Generate the reinforcement of the selected elements with this tab's values."/>

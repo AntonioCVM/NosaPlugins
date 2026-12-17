@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import io
 """Material Manager Logic — audit and clean up Revit materials."""
 import sys, os, csv
 from Autodesk.Revit import DB
@@ -9,8 +8,9 @@ _LOG = u'materialmanager'
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
-from nosa_utils.revit_helpers import get_id_value, get_element_type_name
+from nosa_utils.revit_helpers import get_id_value, get_element_type_name, element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 
 
 # ── material asset helpers ────────────────────────────────────────────────────
@@ -22,7 +22,7 @@ def _safe_name(el):
     Material (confirmed live); getattr() catches that internally and falls
     back, regardless of the underlying cause.
     """
-    return getattr(el, 'Name', None) or u'—'
+    return element_name(el) or u'—'
 
 
 def _mat_class(mat):
@@ -133,9 +133,7 @@ def delete_materials(doc, material_ids):
 
 
 def export_csv(rows, path):
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['Name', 'Class', 'Category', 'Use Count', 'Status'])
         for r in rows:
             w.writerow([
@@ -542,9 +540,7 @@ def assign_material_to_types(doc, element_ids, material_id, diagnostics=None):
 
 
 def export_element_materials_csv(rows, path):
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['Element ID', 'Category', 'Level', 'Type', 'Material', 'Missing', 'Proposed'])
         for r in rows:
             w.writerow([
@@ -641,7 +637,6 @@ def replace_material(doc, from_id, to_id, category_label=None, level_name=None):
                         continue
                     seen_types.add(get_id_value(el_type.Id))
                     if _replace_in_type(doc, el_type, from_id, to_id):
-                        from nosa_utils.revit_helpers import element_name
                         report['types'].append(u'{}: {}'.format(_cat_name(el), element_name(el_type)))
                 except Exception as e:
                     if len(report['errors']) < 5:

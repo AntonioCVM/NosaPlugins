@@ -12,6 +12,7 @@ if _lib not in sys.path:
 from nosa_utils.base_window import NOSAWindow
 
 from nosa_utils.bootstrap import load_module
+from nosa_utils.export_io import open_csv
 _spm_logic = load_module('spm_logic', os.path.join(os.path.dirname(__file__), 'logic_shared_param.py'))
 
 
@@ -38,9 +39,7 @@ class SharedParamManagerWindow(NOSAWindow):
         self._rows = ObservableCollection[SPM_Row]()
         self.GridResults.ItemsSource = self._rows
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._refresh_file_label()
         self._run_audit()
@@ -125,9 +124,7 @@ class SharedParamManagerWindow(NOSAWindow):
         if not path:
             return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Name', 'GUID', 'Group', 'Data Type', 'Bound', 'Status', 'Categories'])
                 for d in self._all_rows:
                     w.writerow([d['name'], d['guid'], d['group'], d['data_type'],
@@ -139,8 +136,3 @@ class SharedParamManagerWindow(NOSAWindow):
 
     # ── shared ────────────────────────────────────────────────────────────
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

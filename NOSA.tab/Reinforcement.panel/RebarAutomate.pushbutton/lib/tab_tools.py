@@ -96,9 +96,12 @@ class ToolsMixin(object):
         ctx = {'standard': self.ra_standard, 'mark_prefix': partition}
         with nosa_tx.revit_transaction(u'NOSA — Renumber Partition'):
             summary = rebar_marking.renumber_partition(self.doc, ctx)
-        forms.alert(u'{} bar mark(s) given to {} Rebar element(s); {} varying set(s).'.format(
-            summary.get('total_positions', 0), summary.get('total_bars', 0),
-            summary.get('varying_sets', 0)), title=u'RebarAutomate — Renumber Partition')
+        locked = summary.get('locked_by_others', 0)
+        forms.alert(u'{} bar mark(s) given to {} Rebar element(s); {} varying set(s).{}'.format(
+            summary.get('total_positions', 0), summary.get('total_bars', 0), summary.get('varying_sets', 0),
+            u'\n{} bar(s) are being edited by another user: they kept their marks, and the new marks avoid them. '
+            u'Renumber again when they are released.'.format(locked) if locked else u''),
+            title=u'RebarAutomate — Renumber Partition')
 
     def Partitions_Click(self, sender, args):
         if not getattr(self, '_is_loaded', False):
@@ -359,19 +362,21 @@ class ToolsMixin(object):
     def _manage_status(self, msg):
         self.TxtManageStatus.Text = msg
 
-    def _frozen_selection(self):
-        """Generating on issued hosts would double their bars: say so and stop."""
+    def _frozen_selection(self, hosts=None, moving=False):
+        """Generating on issued hosts would double their bars (moving them would change an issued drawing): say so and stop."""
         try:
-            hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+            if hosts is None:
+                hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
             frozen = rebar_manage.frozen_hosts(self.doc, [h for h in hosts if h is not None])
         except Exception:
             return False
         if not frozen:
             return False
-        forms.alert(u'{} selected element(s) carry issued (Finalized) bars: {}.\nReopen their drawing for revision '
-                    u'in Check & manage, delete the old bars, then generate again.'.format(
-                        len(frozen), u', '.join(str(get_id_value(h.Id)) for h in frozen[:8])),
-                    title=u'RebarAutomate — Issued bars')
+        what = (u'Moving their bars would change an issued drawing.\nReopen the drawing for revision in Check & manage first.'
+                if moving else u'Reopen their drawing for revision in Check & manage, delete the old bars, then generate again.')
+        forms.alert(u'{} element(s) carry issued (Finalized) bars: {}.\n{}'.format(
+            len(frozen), u', '.join(str(get_id_value(h.Id)) for h in frozen[:8]), what),
+            title=u'RebarAutomate — Issued bars')
         return True
 
     def _layer_key(self):
@@ -393,11 +398,16 @@ class ToolsMixin(object):
             self._manage_status(u'No bars of {} in "{}".'.format(what, element_name(view)))
             return
         ids = List[DB.ElementId]([b.Id for b in bars])
-        with nosa_tx.revit_transaction(u'NOSA — Bars by layer or mark'):
-            if action == 'isolate':
-                view.IsolateElementsTemporary(ids)
-            else:
-                view.HideElementsTemporary(ids)
+        try:
+            with nosa_tx.revit_transaction(u'NOSA — Bars by layer or mark'):
+                if action == 'isolate':
+                    view.IsolateElementsTemporary(ids)
+                else:
+                    view.HideElementsTemporary(ids)
+        except Exception:
+            self._manage_status(u'"{}" does not allow a temporary hide or isolate (view template or view type).'.format(
+                element_name(view)))
+            return
         self._manage_status(u'{} bar element(s) of {} {} in "{}" (temporary).'.format(
             len(bars), what, u'isolated' if action == 'isolate' else u'hidden', element_name(view)))
 
@@ -443,6 +453,40 @@ class ToolsMixin(object):
             self._in_revit(lambda: self._temporary('isolate', self._view_bars(marks=marks)[1],
                                                    u'mark(s) ' + u', '.join(marks)))
 
+    def HideMarks_Click(self, sender, args):
+        if not getattr(self, '_is_loaded', False):
+            return
+        marks = self._marks()
+        if marks:
+            self._in_revit(lambda: self._temporary('hide', self._view_bars(marks=marks)[1],
+                                                   u'mark(s) ' + u', '.join(marks)))
+
+    def _partitions(self):
+        wanted = rebar_manage.parse_partitions(self.TxtVisPartitions.Text)
+        if not wanted:
+            names = rebar_manage.partitions_of(self._view_bars()[1])
+            self._manage_status(u'Type one or more partitions first, e.g. S1 or S1*.{}'.format(
+                u' In this view: ' + u', '.join(names[:12]) + u'.' if names else u''))
+        return wanted
+
+    def IsolatePartitions_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(lambda: self._by_partitions('isolate'))
+
+    def HidePartitions_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(lambda: self._by_partitions('hide'))
+
+    def _by_partitions(self, action):
+        wanted = self._partitions()
+        if wanted:
+            view_bars = self._view_bars()[1]
+            bars = rebar_manage.bars_in_partitions(view_bars, wanted)
+            if not bars and any(u' ' in w for w in wanted):          # S1 C2 typed with spaces
+                wanted = rebar_manage.parse_marks(self.TxtVisPartitions.Text)
+                bars = rebar_manage.bars_in_partitions(view_bars, wanted)
+            self._temporary(action, bars, u'partition(s) ' + u', '.join(wanted))
+
     def ResetVisibility_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
             self._in_revit(self._reset_visibility)
@@ -452,6 +496,184 @@ class ToolsMixin(object):
         with nosa_tx.revit_transaction(u'NOSA — Reset temporary view'):
             view.DisableTemporaryViewMode(DB.TemporaryViewMode.TemporaryHideIsolate)
         self._manage_status(u'"{}" shows every bar again.'.format(element_name(view)))
+
+    def ResolveClashes_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._resolve_clashes)
+
+    def _resolve_clashes(self):
+        import joint_apply
+        beams = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+        beams = [b for b in beams if b is not None and b.Category is not None
+                 and b.Category.BuiltInCategory == DB.BuiltInCategory.OST_StructuralFraming]
+        if not beams:
+            self._manage_status(u'Select the reinforced beams to check first.')
+            return
+        if self._frozen_selection(beams, moving=True):
+            return
+        rows, unreadable = [], 0
+        for beam in beams:
+            try:
+                rows.extend(joint_apply.analyse(self.doc, beam))
+            except Exception:
+                unreadable += 1
+        note = u' {} beam(s) could not be checked.'.format(unreadable) if unreadable else u''
+        if not rows:
+            self._manage_status(u'No beam bars of the {} selected beam(s) clash with column bars.{}'.format(len(beams), note))
+            return
+        if not any(r.get('rule') == u'R1' for r in rows):
+            forms.alert(rebar_manage.clash_summary(rows) + u'\n\nNone can be shifted automatically: review them by hand.',
+                        title=u'RebarAutomate — Resolve beam and column clashes')
+            self._manage_status(u'{} clash(es) need review by hand; nothing to apply.{}'.format(len(rows), note))
+            return
+        if not forms.alert(rebar_manage.clash_summary(rows) + u'\n\nApply the shifts? The others stay for you to review.',
+                           title=u'RebarAutomate — Resolve beam and column clashes', yes=True, no=True):
+            self._manage_status(u'{} clash(es) found; nothing changed.'.format(len(rows)))
+            return
+        errors, log = [], []
+        with nosa_tx.revit_transaction(u'NOSA — Resolve beam and column clashes'):
+            counts = joint_apply.resolve(self.doc, beams, errors, log)
+        failures = [e for e in errors if u'not applied' in e or u'check failed' in e]
+        self._manage_status(u'{} shifted, {} left for review, {} failed.{}{}'.format(
+            counts['R1'], counts['R3'], counts['failed'], u' ' + failures[-1] if failures else u'', note))
+
+    def SelectUntagged_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._select_untagged)
+
+    def _select_untagged(self):
+        view = self.doc.ActiveView
+        if view.ViewType in (DB.ViewType.Schedule, DB.ViewType.DrawingSheet, DB.ViewType.Legend,
+                             DB.ViewType.ProjectBrowser, DB.ViewType.SystemBrowser,
+                             DB.ViewType.Internal, DB.ViewType.Report):
+            self._manage_status(u'Open a plan, section or 3D view first: "{}" shows no bars.'.format(element_name(view)))
+            return
+        bars = rebar_manage.untagged_bars(self.doc, view)
+        if not bars:
+            self.uidoc.Selection.SetElementIds(List[DB.ElementId]())
+            self._manage_status(u'Every NOSA bar shown in "{}" has a tag.'.format(element_name(view)))
+            return
+        self._select_bars(bars, u'"{}" without a tag'.format(element_name(view)))
+
+    def SelectByParameter_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._select_by_parameter)
+
+    def _select_by_parameter(self):
+        parsed = rebar_manage.parse_parameter_filter(self.TxtParamFilter.Text)
+        if parsed is None:
+            self._manage_status(u'Type a filter such as Partition = S1* or NOSA_Rebar_Layer != stirrup.')
+            return
+        name, negate, value = parsed
+        whole = bool(self.ChkParamWholeModel.IsChecked)
+        bars = rebar_manage.bars_with_parameter(
+            rebar_manage.model_rebars(self.doc, None if whole else self.doc.ActiveView), name, negate, value)
+        self._select_bars(bars, u'{} {} {}'.format(name, u'!=' if negate else u'=', value))
+
+    def MakeCages_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._make_cages)
+
+    def _make_cages(self):
+        hosts = [self.doc.GetElement(i) for i in self.uidoc.Selection.GetElementIds()]
+        from Autodesk.Revit.DB.Structure import Rebar
+        hosts = [h for h in hosts if h is not None and not isinstance(h, Rebar)]
+        if not hosts:
+            self._manage_status(u'Select the reinforced elements to group into cages first.')
+            return
+        with nosa_tx.revit_transaction(u'NOSA — Make cages'):
+            result = rebar_manage.assemble_cages(self.doc, hosts)
+        made, skipped = result['made'], result['skipped']
+        unnamed = []
+        if made:
+            try:
+                with nosa_tx.revit_transaction(u'NOSA — Name cages'):
+                    unnamed = rebar_manage.name_cages(self.doc, made)
+            except Exception:
+                unnamed = [m[2] for m in made]                      # the cages exist; only their names are lost
+        why = u' Not made: {}.'.format(u'; '.join(u'{} ({})'.format(h, r) for h, r in skipped[:4])) if skipped else u''
+        if unnamed:
+            why += u' {} cage(s) kept the name Revit gave them.'.format(len(unnamed))
+        self._manage_status(u'{} cage(s) made with {} bar(s): {}.{}'.format(
+            len(made), sum(m[3] for m in made), u', '.join(m[2] for m in made[:6]) or u'none', why))
+
+    def CheckRequired_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._check_required)
+
+    def _check_required(self):
+        import io
+        path = forms.pick_file(file_ext='csv', title=u'Required steel (CSV: member; layer; As mm2)')
+        if not path:
+            return
+        try:
+            try:
+                with io.open(path, encoding='utf-8-sig') as f:
+                    text = f.read()
+            except UnicodeDecodeError:                      # a CSV saved by Excel in the Windows code page
+                with io.open(path, encoding='cp1252') as f:
+                    text = f.read()
+        except (IOError, OSError) as e:
+            self._manage_status(u'The file could not be read: {}.'.format(e))
+            return
+        required, problems = rebar_manage.parse_required(text)
+        if not required:
+            self._manage_status(u'No requirements read from the file.{}'.format(
+                u' ' + problems[0] if problems else u''))
+            return
+        provided = rebar_manage.provided_steel(self.doc, sorted(set(r[0] for r in required)))
+        results = rebar_manage.check_required(required, provided)
+        from pyrevit import script
+        text = rebar_manage.required_markdown(results)
+        if problems:
+            text += u'\n\nNot read:\n\n' + u'\n'.join(u'- ' + rebar_manage._md(p) for p in problems[:20])
+        script.get_output().print_md(text)
+        short = len([r for r in results if r['status'] != u'OK'])
+        self._manage_status(u'{} of {} requirement(s) not met; the table is in the output window.{}'.format(
+            short, len(results), u' {} line(s) could not be read.'.format(len(problems)) if problems else u''))
+
+    def FindChangedHosts_Click(self, sender, args):
+        if getattr(self, '_is_loaded', False):
+            self._in_revit(self._find_changed_hosts)
+
+    def _record_host_prints(self, hosts):
+        """The geometry of these hosts noted, to tell later whether they were edited after being reinforced."""
+        every = dict(rebar_project.load(self.doc).get('host_prints') or {})
+        stored = dict(every.get(self._prints_key()) or {})
+        for host in hosts:
+            print_ = rebar_manage.host_print(host)
+            if print_ is not None:
+                stored[str(get_id_value(host.Id))] = print_
+            else:
+                stored.pop(str(get_id_value(host.Id)), None)
+        every[self._prints_key()] = stored
+        rebar_project.save(self.doc, {'host_prints': every})
+
+    def _prints_key(self):
+        """The model's own id, so documents that share a title or file name keep separate prints."""
+        try:
+            return self.doc.ProjectInformation.UniqueId
+        except Exception:
+            return self.doc.Title
+
+    def _find_changed_hosts(self):
+        from System.Collections.Generic import List
+        hosts = rebar_manage.reinforced_hosts(self.doc)
+        current = dict((str(k), p) for k, p in ((k, rebar_manage.host_print(h)) for k, h in hosts.items())
+                       if p is not None)
+        stored = (rebar_project.load(self.doc).get('host_prints') or {}).get(self._prints_key()) or {}
+        result = rebar_manage.compare_prints(stored, current)
+        if result['new']:                    # reinforced before prints were kept: noted now, compared next time
+            self._record_host_prints([hosts[int(k)] for k in result['new']])
+        if not result['changed']:
+            self._manage_status(u'{} reinforced host(s) unchanged since their bars were generated{}.'.format(
+                result['same'], u'; {} noted for next time'.format(len(result['new'])) if result['new'] else u''))
+            return
+        ids = [hosts[int(k)].Id for k in result['changed']]
+        self.uidoc.Selection.SetElementIds(List[DB.ElementId](ids))
+        self._manage_status(u'{} host(s) edited since their bars were generated, now selected: {}. Delete their bars '
+                            u'and generate again to follow the change.'.format(
+                                len(ids), u', '.join(result['changed'][:8])))
 
     def CopyIdentical_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):
@@ -484,6 +706,27 @@ class ToolsMixin(object):
             msg += u'\n' + u'\n'.join(report['errors'][:6])
         self._manage_status(msg)
         self._refresh_batch_list()
+        if report['targets'] and forms.alert(
+                u'Create the views, tags and sheets of the {} copied member(s) too?'.format(len(report['targets'])),
+                title=u'RebarAutomate — Copy to identical members', yes=True, no=True):
+            self._draw_copied(report['targets'])
+
+    def _draw_copied(self, targets):
+        """The copied members selected and drawn with the Create Views settings: their views, tags and sheets."""
+        import drawing_registry
+        from System.Collections.Generic import List
+        kinds = sorted(set(rebar_views.host_kind(t) for t in targets if rebar_views.host_kind(t)))
+        if self.ChkViewsSheets.IsChecked == True and drawing_registry.own_views(self.doc, kinds):
+            if not forms.alert(u'Drawings of this kind already exist. Drawing the copies updates (or regenerates) '
+                               u'them, and the views of members that are not among the copies may be replaced. '
+                               u'Continue?', title=u'RebarAutomate — Copy to identical members', yes=True, no=True):
+                return
+        previous = list(self.uidoc.Selection.GetElementIds())
+        try:
+            self.uidoc.Selection.SetElementIds(List[DB.ElementId]([t.Id for t in targets]))
+            self._create_views()
+        finally:
+            self.uidoc.Selection.SetElementIds(List[DB.ElementId](previous))
 
     def _refresh_drawings(self):
         current = self._issue_drawing()
@@ -535,6 +778,29 @@ class ToolsMixin(object):
         self._manage_status(u'{} issued as revision {} ({}): {} mark(s) frozen, {} schedule sheet(s) updated.{}'.format(
             drawing, entry['revision'], status, len(entry['bars']), entry['sheets'],
             u' Changes: ' + u'; '.join(entry['changes']) if entry['changes'] else u''))
+
+    def CompareRevisions_Click(self, sender, args):
+        if not getattr(self, '_is_loaded', False):
+            return
+        drawing = self._issue_drawing()
+        issues = (rebar_project.load(self.doc).get('issues') or {}).get(drawing, []) if drawing else []
+        revisions = rebar_manage.revisions_of(issues)
+        if len(revisions) < 2:
+            self._manage_status(u'Compare needs two issues of the drawing: issue it again after revising.')
+            return
+        if len(revisions) == 2:
+            chosen = revisions
+        else:
+            chosen = forms.SelectFromList.show(revisions, multiselect=True, title=u'RebarAutomate — Compare revisions',
+                                               button_name=u'Compare')
+            if not chosen or len(chosen) != 2:
+                return
+        chosen = sorted(chosen, key=revisions.index)
+        comparison = rebar_manage.compare_revisions(issues, chosen[0], chosen[1])
+        from pyrevit import script
+        script.get_output().print_md(rebar_manage.comparison_markdown(drawing, comparison))
+        self._manage_status(u'{}: revision {} compared with {} in the output window.'.format(
+            drawing, chosen[0], chosen[1]))
 
     def ReopenDrawing_Click(self, sender, args):
         if getattr(self, '_is_loaded', False):

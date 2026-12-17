@@ -8,6 +8,7 @@ _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils import transactions as nosa_tx
 _LOG = u'annotationsuite.logic_grid_bubbles'
 
 

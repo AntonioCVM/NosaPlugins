@@ -44,7 +44,7 @@ class CenterBeamToColumnWindow(NOSAWindow):
         cfg = _logic.DEFAULT_CONFIG.copy()
         cfg.update(self.LoadConfig())
         self._cfg = cfg
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self.TxtMaxDistance.Text = u"{}".format(cfg.get('max_distance_mm', 1000))
 
         has_beams = bool(self._sel['beams'] or self._sel['ground_beams'])

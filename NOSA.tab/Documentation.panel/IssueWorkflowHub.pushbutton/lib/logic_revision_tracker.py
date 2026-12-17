@@ -8,7 +8,7 @@ Section 3: Structural Snapshot Diff (preserved from v1.0)
 """
 import os, datetime
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
@@ -332,7 +332,7 @@ def _element_snapshot(el, cat_name):
         log_swallowed(_LOG, u'_element_snapshot')
     return {
         'id':       get_id_value(el.Id),
-        'name':     getattr(el, 'Name', ''),
+        'name':     element_name(el),
         'category': cat_name,
         'type':     el.Name if hasattr(el, 'Name') else '',
         'location': loc,

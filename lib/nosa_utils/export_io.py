@@ -18,6 +18,7 @@ Dialog-based flow (remembers the last output folder across all plugins):
 """
 import io
 import csv
+import contextlib
 import os
 import datetime
 from nosa_utils.json_io import read_json, write_json
@@ -84,13 +85,32 @@ def save_text(text, default_name=u'nosa_note', extension='txt'):
     return path
 
 
+try:
+    unicode
+except NameError:
+    unicode = str  # CPython 3 compat
+
+
 def _cell(v):
     if v is None:
         return u''
+    if isinstance(v, unicode):
+        return v
     try:
-        return str(v)
+        return unicode(v)
     except Exception:
-        return u''
+        try:
+            return str(v).decode('utf-8', 'replace')
+        except Exception:
+            return u''
+
+
+@contextlib.contextmanager
+def open_csv(path):
+    """Open path for writing UTF-8 CSV with a single BOM; yields a csv writer."""
+    with io.open(path, 'w', encoding='utf-8', newline='') as f:
+        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
+        yield csv.writer(f)
 
 
 def write_csv(path, headers, rows):
@@ -103,9 +123,7 @@ def write_csv(path, headers, rows):
     headers : list[str]   — column names (first row)
     rows    : list[list]  — data rows; each inner list maps to a header column
     """
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(headers)
         for row in rows:
             w.writerow([_cell(v) for v in row])

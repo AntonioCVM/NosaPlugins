@@ -10,11 +10,11 @@ if _lib not in sys.path:
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils.revit_helpers import get_id_value
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.paths import configs_dir
 _LOG = u'IssueWorkflowHub'
 
 _LOG_KEY = u'sheet_issues'
-_CONFIGS = os.path.join(
-    os.getenv('APPDATA', ''), 'pyRevit', 'Extensions', 'NOSA.extension', 'NOSA_Configs')
+_CONFIGS = configs_dir()
 
 
 def _log_path():

@@ -6,7 +6,7 @@ Detects missing materials, volume outliers, zero-volume elements.
 """
 import math
 from Autodesk.Revit import DB
-from nosa_utils.revit_helpers import get_id_value, level_name
+from nosa_utils.revit_helpers import get_id_value, level_name, element_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import unit_conversion as _uc10
 _LOG = u'StructuralQA/quantification_qa'
@@ -38,8 +38,6 @@ def _rebar_bic():
 
 STEEL_DENSITY_KGM3  = 7850.0
 REBAR_DENSITY_KGM3  = 7850.0
-_FT3_TO_M3          = 0.0283168
-_FT2_TO_M2          = 0.0929030
 _FT_TO_M            = _uc10.FT_TO_M
 
 
@@ -107,43 +105,8 @@ def _rebar_quantity(el):
     return 1
 
 
-def _volume_m3(el):
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.HOST_VOLUME_COMPUTED)
-        if p and p.AsDouble() > 0:
-            return p.AsDouble() * _FT3_TO_M3
-    except Exception:
-        log_swallowed(_LOG, u'_volume_m3')
-    # Geometric fallback: parameter missing or zero — sum solid volumes directly
-    try:
-        from nosa_utils.solids import total_volume
-        v = total_volume(el)
-        if v > 0:
-            return v * _FT3_TO_M3
-    except Exception:
-        log_swallowed(_LOG, u'_volume_m3#2')
-    return 0.0
-
-
-def _area_m2(el):
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.HOST_AREA_COMPUTED)
-        if p and p.AsDouble() > 0:
-            return p.AsDouble() * _FT2_TO_M2
-    except Exception:
-        log_swallowed(_LOG, u'_area_m2')
-    return 0.0
-
-
-def _has_material(el):
-    try:
-        p = el.get_Parameter(DB.BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)
-        if p and p.AsElementId() != DB.ElementId.InvalidElementId:
-            return True
-        mids = list(el.GetMaterialIds(False)) if hasattr(el, 'GetMaterialIds') else []
-        return bool(mids)
-    except Exception:
-        return False
+from nosa_utils.quantity_engine import (volume_m3 as _volume_m3, area_m2 as _area_m2,
+                                        is_steel as _is_steel, is_structural_wall)
 
 
 def _is_existing_phase(doc, el):
@@ -164,13 +127,11 @@ def _is_existing_phase(doc, el):
 def _is_pile_family(el):
     """True for pile families; pile caps ('Pile Cap', 'encepado') are not piles."""
     try:
-        name = el.Symbol.Family.Name.lower()
+        name = element_name(el.Symbol.Family)
     except Exception:
         return False
-    if 'cap' in name or 'encepado' in name:
-        return False
-    return ('pile' in name or 'pilote' in name or 'pilotis' in name
-            or 'micropil' in name)
+    from nosa_utils.pile_classify import is_pile_name
+    return is_pile_name(name)
 
 
 def _get_family_name(el):
@@ -207,9 +168,8 @@ def _get_element_material_name(doc, el):
 
 
 def _element_is_steel(doc, el):
-    """Return True if element has a material with 'steel' / 'acero' in name."""
-    name = _get_element_material_name(doc, el).lower()
-    return 'steel' in name or 'acero' in name
+    """Same steel rule as the Structural Schedule BOM (nosa_utils.quantity_engine)."""
+    return _is_steel(doc, el)
 
 
 # ─────────────────────────────────────────────────
@@ -243,14 +203,15 @@ def collect_concrete_quantities_v2(doc, selected_cats=None, selected_levels=None
                 level = _level_name(doc, el)
                 if selected_levels and level not in selected_levels:
                     continue
+                if cat_name == 'Walls' and not is_structural_wall(el):
+                    continue  # architectural partitions are not quantified (same as the BOM)
                 mat_name = _get_element_material_name(doc, el)
-                low = mat_name.lower()
-                if 'steel' in low or 'acero' in low:
-                    continue  # reported in the steel table
+                if cat_name in (u'Structural Columns', u'Structural Framing') and _is_steel(doc, el):
+                    continue  # reported in the steel table (only these two categories are collected there)
 
                 rows.append({
                     'id':            get_id_value(el.Id),
-                    'name':          getattr(el, 'Name', str(el.Id)),
+                    'name':          (element_name(el) or str(el.Id)),
                     'category':      cat_name,
                     'level':         level,
                     'material_name': mat_name,
@@ -291,7 +252,7 @@ def collect_steel_quantities(doc, excluded_families=None, exclude_existing_phase
                 weight   = round(vol_m3 * STEEL_DENSITY_KGM3, 1)
                 rows.append({
                     'id':            el_id,
-                    'name':          getattr(el, 'Name', str(el.Id)),
+                    'name':          (element_name(el) or str(el.Id)),
                     'category':      cat_name,
                     'level':         level,
                     'material_name': mat_name,

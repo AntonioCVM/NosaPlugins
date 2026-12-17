@@ -7,6 +7,7 @@ import os
 import sys
 
 from Autodesk.Revit import DB
+from nosa_utils import sheet_protocol as _sp
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'viewutilities'
 
@@ -47,14 +48,7 @@ def get_all_views(doc):
     return sorted(result, key=lambda x: (x['type'], x['name'].lower()))
 
 
-def _param_str(el, name):
-    try:
-        p = el.LookupParameter(name)
-        if p and p.HasValue:
-            return (p.AsString() or p.AsValueString() or u'').strip()
-    except Exception:
-        log_swallowed(_LOG, u'_param_str')
-    return u''
+_param_str = _sp.param_str
 
 
 def analyse_view(doc, view_id_int):

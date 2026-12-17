@@ -136,10 +136,9 @@ def launch_nosa_window_modeless(window_class, *args, **kwargs):
     return win
 
 
-_CONFIGS_ROOT = os.path.join(
-    os.getenv('APPDATA', ''),
-    'pyRevit', 'Extensions', 'NOSA.extension', 'NOSA_Configs'
-)
+from nosa_utils.paths import configs_dir
+
+_CONFIGS_ROOT = configs_dir()
 
 _MIN_RESTORED_SIZE = 300.0
 
@@ -453,6 +452,15 @@ class NOSAWindow(WPFWindow):
     # Loading / progress
     # ------------------------------------------------------------------
 
+    def _tint_loading_panel(self):
+        """Overlay background follows the theme: the XAML hard-codes a light veil."""
+        try:
+            from System.Windows.Media import Color as MediaColor, SolidColorBrush
+            c = ThemeManager.get_colors(bool(getattr(self, 'dark_mode', False)))['bg']
+            self.LoadingPanel.Background = SolidColorBrush(MediaColor.FromArgb(0xCC, c.R, c.G, c.B))
+        except Exception:
+            log_swallowed(_LOG, u'_tint_loading_panel')
+
     def SetLoading(self, is_loading, message=None):
         """
         Toggle a loading overlay named 'LoadingPanel' (Visibility) and an
@@ -462,6 +470,8 @@ class NOSAWindow(WPFWindow):
         message = message or t(u'loading.default')
         vis = System.Windows.Visibility
         state = vis.Visible if is_loading else vis.Collapsed
+        if is_loading:
+            self._tint_loading_panel()
         try:
             self.LoadingPanel.Visibility = state
         except Exception:
@@ -472,9 +482,20 @@ class NOSAWindow(WPFWindow):
             log_swallowed(_LOG, u'SetLoading')
         if message:
             try:
-                self.TxtStatus.Text = message
+                (self.TxtLoadingMsg if hasattr(self, 'TxtLoadingMsg') else self.TxtStatus).Text = message
             except Exception:
                 log_swallowed(_LOG, u'SetLoading')
+        if is_loading:
+            self._paint_now()
+
+    def _paint_now(self):
+        """Let WPF draw what was just changed: the work that follows blocks the UI thread."""
+        try:
+            import System
+            from System.Windows.Threading import DispatcherPriority
+            self.Dispatcher.Invoke(System.Action(lambda: None), DispatcherPriority.Render)
+        except Exception:
+            log_swallowed(_LOG, u'_paint_now')
 
     def SetProgress(self, current, total, message=None):
         """

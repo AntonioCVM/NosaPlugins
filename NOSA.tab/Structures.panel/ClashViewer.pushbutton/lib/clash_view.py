@@ -10,7 +10,7 @@ from nosa_utils.telemetry import log_swallowed
 from nosa_utils.transactions import nosa_transaction
 
 _LOG = u'ClashViewer.view'
-_MM_TO_FT = 1.0 / 304.8
+from nosa_utils.unit_conversion import MM_TO_FT as _MM_TO_FT
 _MAX_DIMMED = 20000
 
 DEFAULT_COLOUR_1 = u'#FF0000'

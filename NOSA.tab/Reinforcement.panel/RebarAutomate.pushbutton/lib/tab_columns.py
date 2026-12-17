@@ -47,7 +47,7 @@ class ColumnsMixin(object):
     def ColumnPreview_Changed(self, sender, args):
         if not getattr(self, '_is_loaded', False):
             return
-        self._update_column_preview()
+        self._queue_previews()
 
     def _update_column_preview(self):
         columns = self._selected_columns()
@@ -1048,7 +1048,9 @@ class ColumnsMixin(object):
         wrapper = re_engine.RebarWrapper(self.doc)
         created_rebars = []
 
-        for host in columns:
+        for n, host in enumerate(columns):
+            if not self._step(n, len(columns), u'Column', errors):
+                break
             try:
                 self._process_column(host, values, wrapper, bar_types, errors, created_rebars)
             except Exception as e:

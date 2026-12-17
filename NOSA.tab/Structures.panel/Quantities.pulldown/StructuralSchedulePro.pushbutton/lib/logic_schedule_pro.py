@@ -1,15 +1,17 @@
 import sys
 # -*- coding: utf-8 -*-
 """Structural Schedule Pro — Logic"""
-import io, csv, datetime, os
+import datetime, os
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'structuralschedulepro'
 
 _lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', '..', 'lib'))
 if _lib not in sys.path:
     sys.path.insert(0, _lib)
-from nosa_utils.revit_helpers import get_id_value, level_id_of
+from nosa_utils.revit_helpers import get_id_value, level_id_of, element_name
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.structural_filters import is_structural_wall
+from nosa_utils.export_io import open_csv
 
 FT2M = _uc10.FT_TO_M
 
@@ -122,8 +124,10 @@ def collect_schedule(doc, categories, extra_params=None):
 
         for el in elements:
             try:
+                if cat_key == 'walls' and not is_structural_wall(el):
+                    continue
                 mark  = _param_str(el, BuiltInParameter.ALL_MODEL_MARK) or u'—'
-                tname = getattr(el, 'Name', u'—') or u'—'
+                tname = (element_name(el) or u'—') or u'—'
                 level = _level_name(doc, el)
                 len_m = _length_m(el)
                 mat   = _material(el)
@@ -149,33 +153,44 @@ def collect_schedule(doc, categories, extra_params=None):
     return rows
 
 
+def _html_escape(text):
+    return (u'{}'.format(text)).replace(u'&', u'&amp;').replace(u'<', u'&lt;').replace(u'>', u'&gt;')
+
+
+def _subtotal_row(key, count, length):
+    return {
+        'mark': u'\u2014 {} \u2014'.format(key),
+        'etype': u'Count: {}'.format(count),
+        'level': u'', 'length_m': u'{:.2f}'.format(length) if length else u'', 'material': u'', 'category': u'',
+        'id': 0, 'is_subtotal': True,
+    }
+
+
+def _length_value(row):
+    try:
+        return float(row.get('length_m'))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def subtotals(rows, group_by):
+    """Rows sorted by the chosen group, each group closed by a count and total length."""
     if not rows or group_by not in ('level', 'category', 'material'):
         return rows
+    ordered = sorted(rows, key=lambda r: (r.get(group_by, u'\u2014'), r.get('level', u''), r.get('category', u''), r.get('mark', u'')))
     result = []
-    current_group = None
-    group_count   = 0
-    for row in rows:
-        key = row.get(group_by, u'—')
+    current_group, group_count, group_length = None, 0, 0.0
+    for row in ordered:
+        key = row.get(group_by, u'\u2014')
         if key != current_group:
             if current_group is not None:
-                result.append({
-                    'mark': u'— {} —'.format(current_group),
-                    'etype': u'Count: {}'.format(group_count),
-                    'level': u'', 'length_m': u'', 'material': u'', 'category': u'',
-                    'id': 0, 'is_subtotal': True,
-                })
-            current_group = key
-            group_count   = 0
+                result.append(_subtotal_row(current_group, group_count, group_length))
+            current_group, group_count, group_length = key, 0, 0.0
         result.append(row)
         group_count += 1
+        group_length += _length_value(row)
     if current_group is not None:
-        result.append({
-            'mark': u'— {} —'.format(current_group),
-            'etype': u'Count: {}'.format(group_count),
-            'level': u'', 'length_m': u'', 'material': u'', 'category': u'',
-            'id': 0, 'is_subtotal': True,
-        })
+        result.append(_subtotal_row(current_group, group_count, group_length))
     return result
 
 
@@ -198,7 +213,7 @@ def export_pdf(rows, path, project_name='', extra_params=None):
     for row in rows:
         if row.get('is_subtotal'):
             cells = u''.join(
-                u'<td colspan="{}"><strong>{}</strong></td>'.format(len(cols), row.get('mark', ''))
+                u'<td colspan="{}"><strong>{}</strong></td>'.format(len(cols), _html_escape(row.get('mark', u'')))
             )
             tbody += u'<tr class="subtotal">{}</tr>\n'.format(cells)
         else:
@@ -208,7 +223,7 @@ def export_pdf(rows, path, project_name='', extra_params=None):
     thead = u''.join(u'<th>{}</th>'.format(c) for c in cols)
 
     total_elements = sum(1 for r in rows if not r.get('is_subtotal'))
-    total_length   = sum(float(r.get('length_m') or 0) for r in rows if not r.get('is_subtotal'))
+    total_length   = sum(_length_value(r) for r in rows if not r.get('is_subtotal'))
 
     html = u"""<!DOCTYPE html>
 <html>
@@ -241,29 +256,8 @@ def export_pdf(rows, path, project_name='', extra_params=None):
         thead=thead, tbody=tbody
     )
 
-    # Write HTML to a temp file, then try to print to PDF
-    import os, subprocess, tempfile
-    html_path = path.replace('.pdf', '.html') if path.lower().endswith('.pdf') else path + '.html'
-    with io.open(html_path, 'w', encoding='utf-8') as f:
-        f.write(html)
-
-    # Try printing to PDF via Chrome (silent) — gracefully falls back
-    chrome_candidates = [
-        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-        r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
-    ]
-    for chrome in chrome_candidates:
-        if os.path.exists(chrome):
-            try:
-                subprocess.Popen([
-                    chrome, '--headless', '--disable-gpu',
-                    '--print-to-pdf=' + path,
-                    'file:///' + html_path.replace('\\', '/')
-                ])
-                return path, True   # PDF generated
-            except Exception:
-                log_swallowed(_LOG, u'export_pdf')
-    return html_path, False  # fell back to HTML
+    from nosa_utils.html_pdf import html_to_pdf
+    return html_to_pdf(html, path)
 
 
 def export_csv(rows, path, project_name='', extra_params=None):
@@ -274,9 +268,7 @@ def export_csv(rows, path, project_name='', extra_params=None):
     for pname in extra_params:
         cols.append(pname)
         keys.append('ep_' + pname)
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(['NOSA STRUCTURAL SCHEDULE PRO'])
         w.writerow([project_name, '', '', '', '', now])
         w.writerow([])

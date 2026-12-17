@@ -20,7 +20,7 @@ if _lib not in sys.path:
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'rebarautomate'
 
-_FT_TO_MM = 304.8
+from nosa_utils.unit_conversion import FT_TO_MM as _FT_TO_MM
 _LENGTH_TOLERANCE_MM = 5.0
 _ROW_BAND_MM = 500.0
 

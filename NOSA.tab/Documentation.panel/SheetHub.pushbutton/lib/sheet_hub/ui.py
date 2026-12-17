@@ -19,7 +19,7 @@ from System.Windows import FontWeights
 from nosa_utils.base_window import NOSAWindow
 from nosa_utils.json_io import read_json
 from nosa_utils import sheet_protocol as _sp
-from nosa_utils.revit_helpers import coerce_element_id, get_id_value
+from nosa_utils.revit_helpers import coerce_element_id, get_id_value, element_name
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 _HERE      = os.path.dirname(__file__)
@@ -362,8 +362,8 @@ class SheetHubWindow(NOSAWindow):
         try:
             _hub_logics()
             cfg = self.LoadConfig()
-            self.ApplyTheme(cfg.get('dark_mode', False))
-            self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+            self.ApplyTheme(self.dark_mode)
+            self.ChkDarkMode.IsChecked = bool(self.dark_mode)
             self.ChkAllowRenumber.IsChecked = cfg.get('allow_renumber', False)
             self._sn_populate_combos(cfg)
             self._sn_update_preview()
@@ -498,15 +498,41 @@ class SheetHubWindow(NOSAWindow):
         return row.has_field_changes() or (
             row.ProposedNumber and row.ProposedNumber != row.CurrentNumber)
 
+    def _sheet_filter_text(self):
+        if not hasattr(self, 'TxtSheetsFilter'):
+            return u''
+        return (self.TxtSheetsFilter.Text or u'').strip().lower()
+
+    def _row_passes_text_filter(self, row):
+        needle = self._sheet_filter_text()
+        if not needle:
+            return True
+        el = row._element
+        try:
+            number = el.SheetNumber if el is not None else u''
+        except Exception:
+            number = u''
+        name = element_name(el) if el is not None else u''
+        hay = u'{} {} {} {}'.format(number or u'', name or u'', row.CurrentNumber or u'', row.F9 or u'')
+        return needle in hay.lower()
+
+    def _visible_rows(self):
+        return list(self._sheets_rows)
+
+    def _exportable_sheets(self):
+        ids = set(r._sheet_id for r in self._visible_rows())
+        return [d for d in self._sheets_data if d.get('id') in ids]
+
     def _rebind_sheets_grid(self):
         self._sheets_rows.Clear()
         for row in self._all_sheet_rows:
-            if self._row_passes_changes_filter(row) and self._row_passes_package_filter(row):
+            if (self._row_passes_changes_filter(row) and self._row_passes_package_filter(row)
+                    and self._row_passes_text_filter(row)):
                 self._sheets_rows.Add(row)
         self.SheetsGrid.Items.Refresh()
 
     def _selected_row_count(self):
-        return sum(1 for r in self._all_sheet_rows if r.Selected)
+        return sum(1 for r in self._visible_rows() if r.Selected)
 
     def _update_duplicate_panel(self):
         Vis = System.Windows.Visibility
@@ -524,15 +550,15 @@ class SheetHubWindow(NOSAWindow):
         self.BtnSheetsCsv.IsEnabled = has
         self.BtnSheetsHtml.IsEnabled = has
         self.BtnSheetsSuggest.IsEnabled = has
-        apply_ready = any(self._row_apply_ready(r) for r in self._all_sheet_rows)
+        apply_ready = any(self._row_apply_ready(r) for r in self._visible_rows())
         self.BtnSheetsApply.IsEnabled = apply_ready and has
         approve_ready = self._sheets_suggested and any(
-            r.Selected and r.Status not in ('error', 'approved') for r in self._all_sheet_rows)
+            r.Selected and r.Status not in ('error', 'approved') for r in self._visible_rows())
         if hasattr(self, 'BtnSheetsApprove'):
             self.BtnSheetsApprove.IsEnabled = approve_ready
         if hasattr(self, 'BtnSheetsApproveAll'):
             self.BtnSheetsApproveAll.IsEnabled = self._sheets_suggested and any(
-                r.Status == 'change' for r in self._all_sheet_rows)
+                r.Status == 'change' for r in self._visible_rows())
         self._update_duplicate_panel()
 
     def _update_sheets_status_text(self, review, approved, err, ok=0):
@@ -575,7 +601,7 @@ class SheetHubWindow(NOSAWindow):
             self.BtnSheetsApprove.IsEnabled = False
         if hasattr(self, 'BtnSheetsApproveAll'):
             self.BtnSheetsApproveAll.IsEnabled = False
-        self._sheets_data = di.collect_sheets(self.doc, filter_text)
+        self._sheets_data = di.collect_sheets(self.doc, u'')
         for s in self._sheets_data:
             cur = sn.read_current_for_sheet(self.doc, s, cfg)
             row = UnifiedSheetRow(s, cur)
@@ -586,8 +612,10 @@ class SheetHubWindow(NOSAWindow):
         self._update_sheets_status_text(review, approved, err, ok)
 
     def SheetsFilter_Changed(self, sender, args):
-        txt = self.TxtSheetsFilter.Text.strip() if hasattr(self, 'TxtSheetsFilter') else u''
-        self._sheets_load(txt)
+        if not self._all_sheet_rows:
+            return
+        self._rebind_sheets_grid()
+        self._update_sheets_toolbar()
 
     def SheetsGrid_Interaction(self, sender, args):
         self._update_sheets_toolbar()
@@ -682,7 +710,7 @@ class SheetHubWindow(NOSAWindow):
             self.TxtSheetsStatus.Text = u'Run Suggest from Protocol first.'
             return
         n = 0
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Selected and row.Status not in ('error', 'approved'):
                 row.Approved = True
                 n += 1
@@ -696,7 +724,7 @@ class SheetHubWindow(NOSAWindow):
             self.TxtSheetsStatus.Text = u'Run Suggest from Protocol first.'
             return
         n = 0
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Status == 'change':
                 row.Selected = True
                 row.Approved = True
@@ -765,7 +793,7 @@ class SheetHubWindow(NOSAWindow):
         from pyrevit import forms
         _, sn, _ = _hub_logics()
         cfg = self._merge_namer_config(self.LoadConfig())
-        rows = [r for r in self._all_sheet_rows if self._row_apply_ready(r)]
+        rows = [r for r in self._visible_rows() if self._row_apply_ready(r)]
         if not rows:
             self.TxtSheetsStatus.Text = (
                 u'No rows ready — tick rows with edited values, then apply.')
@@ -899,7 +927,7 @@ class SheetHubWindow(NOSAWindow):
             return
         try:
             di, _, _ = _hub_logics()
-            di.export_csv(self._sheets_data, path)
+            di.export_csv(self._exportable_sheets(), path)
             forms.alert(u'CSV exported:\n{}'.format(path))
         except Exception as e:
             forms.alert(u'Export failed: {}'.format(e))
@@ -911,7 +939,7 @@ class SheetHubWindow(NOSAWindow):
             return
         try:
             di, _, _ = _hub_logics()
-            di.export_html(self._sheets_data, path, di.get_project_name(self.doc))
+            di.export_html(self._exportable_sheets(), path, di.get_project_name(self.doc))
             import os as _os
             _os.startfile(path)
         except Exception as e:
@@ -1077,7 +1105,7 @@ class SheetHubWindow(NOSAWindow):
             self.TxtSheetsStatus.Text = u'Enter or select a package value.'
             return
         n = 0
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Selected:
                 row.Package = pkg
                 row.Approved = False
@@ -1113,7 +1141,7 @@ class SheetHubWindow(NOSAWindow):
     def SheetsDuplicate_Click(self, sender, args):
         from pyrevit import forms
         sources = []
-        for row in self._all_sheet_rows:
+        for row in self._visible_rows():
             if row.Selected:
                 el = row._element or self._get_sheet_element(row._sheet_id)
                 if el is not None:
@@ -1159,8 +1187,3 @@ class SheetHubWindow(NOSAWindow):
     def Close_Click(self, sender, args):
         self.Close()
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

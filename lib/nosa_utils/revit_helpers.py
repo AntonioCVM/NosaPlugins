@@ -175,6 +175,16 @@ def get_parameter_value(element, param_name, default=None):
     return default
 
 
+def _as_text(value):
+    if value is None:
+        return u''
+    try:
+        from nosa_utils.compat import ensure_text
+        return ensure_text(value)
+    except Exception:
+        return u'{}'.format(value)
+
+
 def set_parameter_value(element, param_name, value):
     """
     Safely set parameter value on element.
@@ -203,7 +213,7 @@ def set_parameter_value(element, param_name, value):
         
         # Set based on storage type
         if param.StorageType == StorageType.String:
-            param.Set(str(value) if value is not None else "")
+            param.Set(_as_text(value))
         elif param.StorageType == StorageType.Double:
             param.Set(float(value))
         elif param.StorageType == StorageType.Integer:

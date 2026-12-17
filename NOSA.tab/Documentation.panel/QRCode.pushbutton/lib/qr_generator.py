@@ -6,10 +6,9 @@ System.Drawing is needed and the same code runs on IronPython and CPython.
 """
 import math
 import os
-import re
 import tempfile
 
-from nosa_utils import qr_encoder
+from nosa_utils import qr_encoder, qr_vector
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'qrcode'
 
@@ -53,17 +52,6 @@ def layout(matrix, size_mm=24, dpi=1200):
             'logo': (corner, corner, side), 'logo_diameter': logo_diameter}
 
 
-_LINK_ID = re.compile(r'([?&])e=[^&#]*(&|$)')
-
-
-def strip_link_id(url):
-    """The URL without its `e=` query parameter (SharePoint link id); unchanged when it has none."""
-    def drop(match):
-        return match.group(1) if match.group(2) == u'&' else u''
-    stripped = _LINK_ID.sub(drop, url, count=1)
-    return stripped.rstrip(u'?&') if stripped != url else url
-
-
 def module_count(text, ecc=u'M'):
     """Modules per side of the symbol that `text` needs."""
     return len(qr_encoder.encode(text, ecc))
@@ -77,6 +65,37 @@ def _nearest(value):
 def generate_nosa_qr(text, size_mm=24, dpi=1200, ecc=u'M'):
     """Write the QR code to a new temporary PNG and return its path (release it with discard)."""
     shapes = layout(qr_encoder.encode(text, ecc), size_mm, dpi)
+    folder = tempfile.mkdtemp(prefix=_TEMP_PREFIX)
+    path = os.path.join(folder, QR_FILE_NAME)
+    try:
+        _render(shapes, path, dpi)
+    except Exception:
+        discard(path)
+        raise
+    return path
+
+
+def generate_vector_preview(geometry, dpi=1200):
+    """PNG of a qr_vector geometry, drawn like the shapes that go into the titleblock; release it with discard."""
+    size_mm = geometry['size_mm']
+    canvas = max(480, _nearest(size_mm / 25.4 * dpi * 2))
+    target = max(240, _nearest(size_mm / 25.4 * dpi))
+    pad = max(8, canvas // 40)
+    scale = (canvas - 2 * pad) / float(size_mm)
+    middle = canvas / 2.0
+
+    def px(x, y):
+        return (middle + x * scale, middle - y * scale)
+
+    circles = [px(x, y) + (r * scale, BLACK) for x, y, r in geometry['dots']]
+    for x, y, outer, inner in geometry['rings']:
+        circles.append(px(x, y) + (outer * scale, ORANGE))
+        circles.append(px(x, y) + (inner * scale, WHITE))
+    circles.extend(px(x, y) + (r * scale, BLACK) for x, y, r in geometry['eyes'])
+    polygons = []
+    if geometry['logo']:
+        polygons.append(([px(x, y) for x, y in qr_vector.outline(geometry)], ORANGE))
+    shapes = {'canvas': canvas, 'target': target, 'circles': circles, 'polygons': polygons}
     folder = tempfile.mkdtemp(prefix=_TEMP_PREFIX)
     path = os.path.join(folder, QR_FILE_NAME)
     try:
@@ -121,7 +140,10 @@ def _render(shapes, path, dpi):
         context.DrawRectangle(brushes[WHITE], None, Rect(0, 0, canvas, canvas))
         for x, y, radius, colour in shapes['circles']:
             context.DrawEllipse(brushes[colour], None, Point(x, y), radius, radius)
-        _draw_logo(context, shapes, brushes)
+        for points, colour in shapes.get('polygons', ()):
+            _fill_polygon(context, brushes[colour], points)
+        if shapes.get('logo'):
+            _draw_logo(context, shapes, brushes)
     finally:
         context.Close()
     large = RenderTargetBitmap(canvas, canvas, 96, 96, PixelFormats.Pbgra32)

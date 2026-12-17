@@ -86,6 +86,19 @@ def encode(text, ecc=u'M', mask=None):
     return _Symbol(version, ecc, codewords, mask).modules
 
 
+def encode_layout(text, ecc=u'M'):
+    """The symbol plus which codeword and block each module belongs to, to judge what damage it survives."""
+    if not text:
+        raise ValueError(u'There is no text to encode.')
+    if ecc not in _FORMAT_BITS:
+        raise ValueError(u'Unknown error correction level: {}'.format(ecc))
+    mode, bits, count = _segment(text)
+    version = _smallest_version(mode, len(bits), count, ecc)
+    symbol = _Symbol(version, ecc, _data_codewords(mode, bits, count, version, ecc), None)
+    return {'modules': symbol.modules, 'codeword_at': symbol.codeword_at, 'block_of': symbol.block_of,
+            'blocks': symbol.blocks_count, 'ec_per_block': symbol.ecc_length, 'version': version, 'ecc': ecc}
+
+
 def _append(bits, value, length):
     for i in range(length - 1, -1, -1):
         bits.append((value >> i) & 1)
@@ -196,6 +209,8 @@ class _Symbol(object):
         self.size = version * 4 + 17
         self.modules = [[False] * self.size for _ in range(self.size)]
         self._function = [[False] * self.size for _ in range(self.size)]
+        self.codeword_at = [[None] * self.size for _ in range(self.size)]
+        self.block_of = []
         self._draw_function_patterns()
         self._draw_codewords(self._interleave(data))
         if mask is None:
@@ -303,6 +318,9 @@ class _Symbol(object):
             for j, block in enumerate(blocks):
                 if i != short_length - ecc_length or j >= short_blocks:
                     result.append(block[i])
+                    self.block_of.append(j)
+        self.ecc_length = ecc_length
+        self.blocks_count = blocks_count
         return result
 
     def _draw_codewords(self, data):
@@ -318,6 +336,7 @@ class _Symbol(object):
                 for x in (right, right - 1):
                     if not self._function[y][x] and i < total:
                         self.modules[y][x] = bool((data[i >> 3] >> (7 - (i & 7))) & 1)
+                        self.codeword_at[y][x] = i >> 3
                         i += 1
 
     def _apply_mask(self, mask):
@@ -384,3 +403,32 @@ def _finder_like(history):
         return 0
     return ((1 if history[0] >= n * 4 and history[6] >= n else 0)
             + (1 if history[6] >= n * 4 and history[0] >= n else 0))
+
+
+_SHARE_HOSTS = (u'sharepoint.com', u'onedrive.live.com', u'1drv.ms', u'sharepoint.us')
+_KEEP_PARAMS = (u'id', u'file', u'source', u'action', u'e', u'cid', u'sourcedoc', u'share')
+
+
+def clean_share_url(url):
+    """Drop tracking parameters from SharePoint/OneDrive links only: (url, shortened). Other URLs are untouched."""
+    try:
+        try:
+            from urllib.parse import urlparse, urlunparse
+        except ImportError:
+            from urlparse import urlparse, urlunparse  # noqa: F821
+        parsed = urlparse(url)
+        host = (parsed.hostname or u'').lower()
+        if not parsed.scheme or not any(host == h or host.endswith(u'.' + h) for h in _SHARE_HOSTS):
+            return url, False
+        if not parsed.query:
+            return url, False
+        # keep the raw pieces: decoding and re-encoding corrupts accents on IronPython 2.7
+        kept = [piece for piece in parsed.query.split(u'&')
+                if piece.split(u'=', 1)[0].lower() in _KEEP_PARAMS]
+        cleaned = urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params,
+                              u'&'.join(kept), u''))
+        if len(cleaned) < len(url):
+            return cleaned, True
+    except Exception:  # nosa-lint: disable=NOSA006 - a URL that cannot be parsed is encoded as typed
+        pass
+    return url, False

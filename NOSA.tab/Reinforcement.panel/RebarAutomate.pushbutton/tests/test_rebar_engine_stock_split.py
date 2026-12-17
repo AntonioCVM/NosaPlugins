@@ -196,6 +196,9 @@ def test_hook_type_by_angle_only_returns_hooks_of_the_bar_style():
             return self
         def ToElements(self):
             return hooks
+        def GetElementCount(self):
+            return len(hooks)
+    rebar_engine.clear_type_caches()
     saved = (rebar_engine.DB.__dict__.get('FilteredElementCollector'),
              rebar_engine.DBS.__dict__.get('RebarHookType'), rebar_engine.DBS.__dict__.get('RebarStyle'))
     rebar_engine.DB.FilteredElementCollector = _Collector
@@ -208,6 +211,7 @@ def test_hook_type_by_angle_only_returns_hooks_of_the_bar_style():
         hooks.pop(2)
         assert rebar_engine.get_hook_type_by_angle(None, 135.0) is None   # never a mismatched style
     finally:
+        rebar_engine.clear_type_caches()
         for owner, name, value in ((rebar_engine.DB, 'FilteredElementCollector', saved[0]),
                                    (rebar_engine.DBS, 'RebarHookType', saved[1]),
                                    (rebar_engine.DBS, 'RebarStyle', saved[2])):

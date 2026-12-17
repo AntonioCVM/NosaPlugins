@@ -65,7 +65,7 @@ class CreatePilecapWindow(NOSAWindow):
         self.CboShape.SelectedIndex = 0
 
         cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._apply_shape_labels()
         self._refresh_preview()

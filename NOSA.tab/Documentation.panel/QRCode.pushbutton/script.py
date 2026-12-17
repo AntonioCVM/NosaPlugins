@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 __title__ = "QR\nCode"
-__version__ = '1.2'
+__version__ = '1.5'
 __doc__ = """Generate branded NOSA QR codes and place them in titleblock families.
 
-Creates 24 x 24 mm PNG images at 1200 dpi with 2x supersampling:
-circular data modules, orange finder eyes, NOSA logo in centre.
-Error correction level M (15 %) + automatic URL cleaning for optimal density.
+Draws a 23 x 23 mm vector code (filled regions, sharp in DWG) in the 24 mm slot:
+round data modules, orange finder rings, NOSA logo in the centre.
+Error correction level M (L for longer links) + automatic URL cleaning.
 
 After generating, click "Place in Titleblocks" to update every unique
 titleblock family in the project – all sheets refresh automatically."""
@@ -30,9 +30,3 @@ _ui = load_module('qrcode_ui', os.path.join(_lib, 'ui.py'))
 _doc   = getattr(revit, 'doc',   None)
 _uidoc = getattr(revit, 'uidoc', None)
 launch_nosa_window(_ui.QRCodeWindow, _doc, _uidoc)
-
-try:
-    import nosa_utils.usage as _ut
-    _ut.record('qrcode')
-except Exception:  # nosa-lint: disable=NOSA006 - usage stats must never break the tool
-    pass

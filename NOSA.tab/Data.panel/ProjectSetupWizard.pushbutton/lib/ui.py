@@ -23,9 +23,7 @@ class ProjectSetupWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'project_setup')
         self.doc = doc
         self._prefill()
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
     def _prefill(self):
         """Fill project info fields with current values."""
@@ -107,8 +105,3 @@ class ProjectSetupWindow(NOSAWindow):
         win.Owner = self
         win.ShowDialog()
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

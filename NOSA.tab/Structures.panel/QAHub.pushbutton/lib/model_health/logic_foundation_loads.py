@@ -4,12 +4,12 @@
 Extracts analytical model reactions at foundation support points and
 aggregates them into per-foundation governing load envelopes.
 """
-import math, io, csv
 from Autodesk.Revit import DB
 from nosa_utils.revit_helpers import get_id_value, level_name
 from nosa_utils.telemetry import log_swallowed
 from nosa_utils import analytical as _analytical
 from nosa_utils import unit_conversion as _uc10
+from nosa_utils.export_io import open_csv
 _LOG = u'ModelHealthHub/foundation_loads'
 FT2M  = _uc10.FT_TO_M
 
@@ -107,7 +107,7 @@ def export_pdf_report(rows, path, project_name=''):
     Tries Chrome headless for PDF; falls back to HTML.
     Returns (out_path, is_pdf).
     """
-    import io as _io, os, subprocess, datetime
+    import datetime
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
 
     # Stats
@@ -180,26 +180,8 @@ def export_pdf_report(rows, path, project_name=''):
         tbody=tbody
     )
 
-    html_path = path.replace('.pdf', '.html') if path.lower().endswith('.pdf') else path + '.html'
-    with _io.open(html_path, 'w', encoding='utf-8') as f:
-        f.write(html)
-
-    chrome_candidates = [
-        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
-        r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
-    ]
-    for chrome in chrome_candidates:
-        if os.path.exists(chrome):
-            try:
-                subprocess.Popen([
-                    chrome, '--headless', '--disable-gpu',
-                    '--print-to-pdf=' + path,
-                    'file:///' + html_path.replace('\\', '/')
-                ])
-                return path, True
-            except Exception:
-                log_swallowed(_LOG, u'export_pdf_report')
-    return html_path, False
+    from nosa_utils.html_pdf import html_to_pdf
+    return html_to_pdf(html, path)
 
 
 def export_csv(rows, path):
@@ -207,9 +189,7 @@ def export_csv(rows, path):
                'N (kN)', 'Vx (kN)', 'Vy (kN)', 'Mx (kN·m)', 'My (kN·m)', 'Nodes']
     keys    = ['id', 'mark', 'etype', 'level', 'loc',
                'N_kN', 'Vx_kN', 'Vy_kN', 'Mx_kNm', 'My_kNm', 'nodes']
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow(headers)
         for r in rows:
             w.writerow([r.get(k, '') for k in keys])

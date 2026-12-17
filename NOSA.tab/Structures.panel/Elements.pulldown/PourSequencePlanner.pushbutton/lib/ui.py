@@ -23,9 +23,7 @@ class PourSequencePlannerWindow(NOSAWindow):
         self.doc = doc
         self._load_levels()
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
         self.TxtPhase.Text = _logic._DEFAULT_PHASES[0]
 
     def _load_levels(self):
@@ -73,8 +71,3 @@ class PourSequencePlannerWindow(NOSAWindow):
         finally:
             self.SetLoading(False)
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

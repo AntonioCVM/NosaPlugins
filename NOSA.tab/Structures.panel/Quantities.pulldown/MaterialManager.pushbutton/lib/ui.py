@@ -91,8 +91,7 @@ class MaterialManagerWindow(NOSAWindow):
 
         self._fill_replace_box()
 
-        cfg = self.LoadConfig()
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', self.dark_mode)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # Wired here, not in XAML: the initial tab selection fires during
         # LoadComponent, before the sidebar controls exist.
@@ -201,14 +200,18 @@ class MaterialManagerWindow(NOSAWindow):
     # ── delete unused ─────────────────────────────────────────────────────────
 
     def Delete_Click(self, sender, args):
-        unused = [r for r in self._all_rows if r.IsUnused]
+        selected = list(self.GridMaterials.SelectedItems)
+        if selected and not any(r.IsUnused for r in selected):
+            forms.alert("The selected material(s) are in use, so nothing was deleted.")
+            return
+        unused = [r for r in selected if r.IsUnused] if selected else [r for r in self._rows if r.IsUnused]
         if not unused:
-            forms.alert("No unused materials found.")
+            forms.alert("No unused materials in the selection or in the filtered list.")
             return
 
-        names = '\n'.join('  • ' + r.Name for r in unused[:10])
-        if len(unused) > 10:
-            names += '\n  ... and {} more'.format(len(unused) - 10)
+        names = '\n'.join('  • ' + r.Name for r in unused[:40])
+        if len(unused) > 40:
+            names += '\n  ... and {} more'.format(len(unused) - 40)
 
         if not forms.alert(
             "Permanently delete {} unused material(s)?\n\n{}".format(len(unused), names),

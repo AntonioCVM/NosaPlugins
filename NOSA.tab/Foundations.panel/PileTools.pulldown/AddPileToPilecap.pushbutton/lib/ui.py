@@ -22,7 +22,7 @@ if _lib not in sys.path:
 
 from nosa_utils import unit_conversion, ui_helpers
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.logging import Logger
 
 _logger = Logger(level='DEBUG')
@@ -123,8 +123,7 @@ class AddPileToPilecapWindow(NOSAWindow):
         self.TxtEmbedment.Text  = str(last['embedment_mm'])
         self.TxtClearance.Text  = str(last['clearance_mm'])
 
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._load_pile_types(last.get('pile_type'))
         self.LogLine(u'Configure piles, select a foundation slab, then create.')
@@ -489,7 +488,7 @@ class AddPileToPilecapWindow(NOSAWindow):
         if not level:
             from Autodesk.Revit import DB
             levels = list(DB.FilteredElementCollector(self.doc).OfClass(DB.Level))
-            names = [getattr(n, 'Name', None) or str(n.Id) for n in levels]
+            names = [element_name(n) or str(n.Id) for n in levels]
             pick = forms.SelectFromList.show(names, title=u'Select level for piles')
             if pick is None:
                 return

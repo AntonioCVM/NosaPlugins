@@ -3,9 +3,10 @@
 
 from Autodesk.Revit import DB
 
-from nosa_utils.revit_helpers import get_id_value
+from nosa_utils.revit_helpers import get_id_value, element_name
 from nosa_utils.revit_helpers import element_id_from_int
 from nosa_utils.telemetry import log_swallowed
+from nosa_utils.number_format import format_user_number, parse_user_number
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
 
 try:
@@ -126,18 +127,27 @@ def lookup_param_named(el, name):
     return None
 
 
+def double_to_user_text(param):
+    """A Double parameter as a plain number in its display unit (the inverse of user_double_to_internal)."""
+    value = param.AsDouble()
+    try:
+        uid = param.GetUnitTypeId()
+        uu = getattr(DB, 'UnitUtils', None)
+        if uid is not None and uu is not None:
+            value = uu.ConvertFromInternalUnits(value, uid)
+    except Exception:
+        log_swallowed(_LOG, u'double_to_user_text')
+    return format_user_number(value)
+
+
 def user_double_to_internal(param, txt):
     """
     Interpret user-entered numeric string as display units → internal Revit units.
     Falls back to raw float(parse) like legacy scripts if conversion unavailable.
     """
     t = (txt if txt is not None else u'') or u''
-    t = unicode(t).strip().replace(u',', u'.')
-    if not t:
-        return None
-    try:
-        display_val = float(t)
-    except Exception:
+    display_val = parse_user_number(unicode(t))
+    if display_val is None:
         return None
     try:
         uid = param.GetUnitTypeId()
@@ -279,7 +289,7 @@ def preview_apply_strings(tuples, max_rows=12):
             if el is not None:
                 eid = unicode(get_id_value(el.Id))
                 try:
-                    nm = getattr(el, 'Name', None)
+                    nm = element_name(el)
                     if nm is not None:
                         lbl = unicode(nm)
                 except Exception:

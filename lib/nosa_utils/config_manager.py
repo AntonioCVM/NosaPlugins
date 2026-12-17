@@ -5,6 +5,7 @@ Centralized configuration management for NOSA scripts.
 """
 
 import os
+from nosa_utils.paths import configs_dir
 from nosa_utils.json_io import read_json, write_json
 from nosa_utils.telemetry import log_swallowed
 _LOG = u'nosa_utils.config_manager'
@@ -19,10 +20,7 @@ class ConfigManager:
     Handles loading, saving, and validation of configuration files.
     """
     
-    DEFAULT_CONFIG_DIR = os.path.join(
-        os.getenv('APPDATA', ''),
-        'pyRevit', 'Extensions', 'NOSA.extension', 'NOSA_Configs'
-    )
+    DEFAULT_CONFIG_DIR = configs_dir()
     
     def __init__(self, config_name, config_dir=None):
         """

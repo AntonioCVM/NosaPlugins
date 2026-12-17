@@ -6,6 +6,7 @@ import shutil
 import sys
 import traceback
 
+import System
 import System.Windows
 import System.Windows.Media as Media
 import System.Windows.Input as Input
@@ -24,51 +25,12 @@ if _ext_lib not in sys.path:
     sys.path.insert(0, _ext_lib)
 
 import qr_generator   # noqa: E402
-from nosa_utils import qr_encoder
+from nosa_utils import qr_encoder, qr_vector
 from nosa_utils.base_window import NOSAWindow
 
 
 def _clean_url(url):
-    """
-    Clean a URL for QR encoding without any external service or redirect.
-
-    For SharePoint/OneDrive sharing links the query string often contains
-    long authentication tokens that inflate the QR version.  We strip every
-    parameter except 'id' (document path), keeping the base URL intact.
-    This is a purely local, offline operation – no network call needed.
-
-    Returns (cleaned_url, True) if the URL was shortened, else (url, False).
-    """
-    try:
-        try:
-            from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
-        except ImportError:
-            from urlparse import urlparse, parse_qs, urlunparse  # noqa: F821
-            from urllib import urlencode                         # noqa: F821
-
-        parsed = urlparse(url)
-        if not parsed.scheme:
-            return url, False
-
-        qs = parse_qs(parsed.query, keep_blank_values=True)
-        if not qs:
-            return url, False   # no query string, already clean
-
-        # Parameters worth keeping (SharePoint direct-link ids)
-        KEEP = {'id', 'file', 'source', 'action', 'e', 'cid'}
-        qs_clean = {k: v for k, v in qs.items() if k.lower() in KEEP}
-
-        cleaned = urlunparse((
-            parsed.scheme, parsed.netloc, parsed.path,
-            parsed.params,
-            urlencode(qs_clean, doseq=True),
-            ''
-        ))
-        if len(cleaned) < len(url):
-            return cleaned, True
-    except Exception:
-        log_swallowed(_LOG, u'_clean_url')
-    return url, False
+    return qr_encoder.clean_share_url(url)
 
 
 def _load_tb_logic():
@@ -117,17 +79,17 @@ class QRCodeWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'qr_code')
         self._doc      = doc    # Revit Document (may be None outside Revit context)
         self._result   = None   # temporary PNG of the last generated code
+        self._vector   = None   # qr_vector geometry of the last code when it is a vector code
+        self._busy     = False  # titleblock update running: keep the PNG and the controls untouched
         self.Closed   += self._discard_result
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
     # ------------------------------------------------------------------
     # Cleanup and errors
     # ------------------------------------------------------------------
 
     def _discard_result(self, sender=None, args=None):
-        if self._result:
+        if self._result and not self._busy:
             qr_generator.discard(self._result)
             self._result = None
 
@@ -144,14 +106,18 @@ class QRCodeWindow(NOSAWindow):
     # ------------------------------------------------------------------
 
     def TxtUrl_KeyDown(self, sender, args):
+        if self._busy:
+            return
         if args.Key == Input.Key.Return:
             self._do_generate()
 
     def Generate_Click(self, sender, args):
+        if self._busy:
+            return
         self._do_generate()
 
     def Save_Click(self, sender, args):
-        if self._result is None:
+        if self._busy or self._result is None:
             return
 
         import Microsoft.Win32 as Win32
@@ -188,23 +154,32 @@ class QRCodeWindow(NOSAWindow):
         self.BtnSave.IsEnabled = False
         self.BtnPlaceTB.IsEnabled = False
         self._discard_result()
+        self._vector = None
         self.PreviewImage.Source       = None
         self.PreviewImage.Visibility   = System.Windows.Visibility.Collapsed
         self.RectChecker.Visibility    = System.Windows.Visibility.Collapsed
         self.TxtPlaceholder.Visibility = System.Windows.Visibility.Visible
 
+        self.SetLoading(True, u'Generating the QR code\u2026')
         try:
             # Clean the URL locally (strip SharePoint tracking params)
             url, was_shortened = _clean_url(url)
-            if self.ChkStripE.IsChecked:
-                without_id = qr_generator.strip_link_id(url)
-                if without_id != url:
-                    url, was_shortened = without_id, True
             if was_shortened:
                 self.TxtUrl.Text = url
 
-            modules = qr_generator.module_count(url)
-            self._result = qr_generator.generate_nosa_qr(url)
+            vector_plan = None
+            if self.ChkVector.IsChecked:
+                vector_plan = qr_vector.plan(url)
+                if not vector_plan.ok:
+                    self._set_status(vector_plan.message, error=True)
+                    return
+                modules = vector_plan.modules
+                self._result = qr_generator.generate_vector_preview(vector_plan.geometry)
+                self._vector = vector_plan.geometry
+            else:
+                modules = qr_generator.module_count(url)
+                self._result = qr_generator.generate_nosa_qr(url)
+                self._vector = None
 
             bmp = _path_to_wpf_bitmap(self._result)
             self.PreviewImage.Source     = bmp
@@ -217,11 +192,13 @@ class QRCodeWindow(NOSAWindow):
                 self.BtnPlaceTB.IsEnabled = True
 
             short_note = u'  \u2022  URL cleaned (extra parameters removed)' if was_shortened else u''
-            self._set_status(
-                u'\u2713  Ready  \u2022  24\u00d724 mm  \u2022  1200 dpi  \u2022  {0}\u00d7{0} modules'.format(modules)
-                + short_note,
-                ok=True
-            )
+            if vector_plan is not None:
+                logo_mm = vector_plan.geometry['logo_width_mm']
+                kind = (u'vector  \u2022  {0}\u00d7{0} modules  \u2022  {1} correction  \u2022  '.format(modules, vector_plan.ecc)
+                        + (u'logo {:.1f} mm'.format(logo_mm) if logo_mm else u'no logo (the centre is kept for scanning)'))
+            else:
+                kind = u'1200 dpi  \u2022  {0}\u00d7{0} modules'.format(modules)
+            self._set_status(u'\u2713  Ready  \u2022  24\u00d724 mm  \u2022  ' + kind + short_note, ok=True)
 
         except qr_encoder.QRDataTooLong as e:
             self._set_status(u'{} Please use a shorter link.'.format(e), error=True)
@@ -230,6 +207,7 @@ class QRCodeWindow(NOSAWindow):
             self._set_status(u'The QR code could not be generated: {} '
                              u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
+            self.SetLoading(False)
             self.BtnGenerate.IsEnabled = True
 
     def PlaceTitleblocks_Click(self, sender, args):
@@ -237,12 +215,14 @@ class QRCodeWindow(NOSAWindow):
         if self._result is None or self._doc is None:
             return
 
+        self._busy = True
         self.BtnPlaceTB.IsEnabled = False
         self._set_tb_status(u'Updating titleblock families\u2026', ok=False)
+        self.SetLoading(True, u'Updating titleblock families\u2026')
 
         try:
             tb_logic = _load_tb_logic()
-            results  = tb_logic.run(self._doc, self._result)
+            results  = tb_logic.run(self._doc, self._result, self._tb_progress, vector=self._vector)
 
             ok_count   = sum(1 for _, s, _ in results if s == 'ok')
             skip_count = sum(1 for _, s, _ in results if s == 'skip')
@@ -269,11 +249,26 @@ class QRCodeWindow(NOSAWindow):
             self._set_tb_status(u'The titleblocks could not be updated: {} '
                                 u'(details in nosa_errors.log).'.format(e), error=True)
         finally:
+            self._busy = False
+            self.ProcessBar.IsIndeterminate = True
+            self.SetLoading(False)
             self.BtnPlaceTB.IsEnabled = True
 
     # ------------------------------------------------------------------
     # Status helpers
     # ------------------------------------------------------------------
+
+    def _tb_progress(self, done, total, name):
+        try:
+            self.TxtLoadingMsg.Text = u'Updating titleblock {} of {}: {}'.format(done + 1, total, name)
+            self.ProcessBar.IsIndeterminate = False
+            self.ProcessBar.Minimum = 0
+            self.ProcessBar.Maximum = max(1, total)
+            self.ProcessBar.Value = done
+            import System.Windows.Threading as _swt
+            self.Dispatcher.Invoke(System.Action(lambda: None), _swt.DispatcherPriority.Background)
+        except Exception:
+            log_swallowed(_LOG, u'_tb_progress')
 
     def _set_tb_status(self, msg, ok=False, error=False):
         self.TxtTBStatus.Text = msg
@@ -297,8 +292,3 @@ class QRCodeWindow(NOSAWindow):
         else:
             self.TxtStatus.Foreground = Media.Brushes.Gray
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

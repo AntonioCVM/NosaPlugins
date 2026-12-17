@@ -12,7 +12,7 @@ _ext_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '
 if _ext_lib not in sys.path:
     sys.path.insert(0, _ext_lib)
 from nosa_utils.base_window import NOSAWindow
-from nosa_utils.revit_helpers import element_id_from_int
+from nosa_utils.revit_helpers import element_id_from_int, element_name
 
 # Import Logic Modules (absolute — lib_path injected by script.py)
 from logic_coords    import CoordinateLogic
@@ -103,15 +103,16 @@ class PileMasterWindow(NOSAWindow):
         self._restore_live_state()
     
     def OnWindowLoaded(self, sender, args):
-        """Called when window is fully loaded and visible."""
+        """Called when window is fully loaded and visible (WPF can raise Loaded again; run once)."""
+        if getattr(self, '_loaded_once', False):
+            return
+        self._loaded_once = True
         # Track current tab (0=Coords … 4=Schedule)
         self.current_tab = 0
         self._schedule_items = []
         self.update_nav_selection()
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # Initial load
         self.load_numbering_data()
@@ -303,7 +304,7 @@ class PileMasterWindow(NOSAWindow):
         self.scope_box_items = ObservableCollection[object]()
         
         for sb in sbs:
-            self.scope_box_items.Add(ScopeBoxItem(sb, getattr(sb, 'Name', None) or str(sb.Id)))
+            self.scope_box_items.Add(ScopeBoxItem(sb, element_name(sb) or str(sb.Id)))
             
         self.lbScopeBoxes.ItemsSource = self.scope_box_items
     
@@ -495,6 +496,13 @@ class PileMasterWindow(NOSAWindow):
     # ── Report tab ────────────────────────────────────────────────────────────
 
     def GenerateReport_Click(self, sender, args):
+        self.SetLoading(True, u'Collecting piles\u2026')
+        try:
+            self._generate_report(sender, args)
+        finally:
+            self.SetLoading(False)
+
+    def _generate_report(self, sender, args):
         lv_sel = self.CboReportLevel.SelectedItem
         lv_id  = self._report_level_map.get(lv_sel) if lv_sel and lv_sel != u'— All levels —' else None
 
@@ -506,6 +514,7 @@ class PileMasterWindow(NOSAWindow):
         try:
             raw_rows = collect_report(self.doc, opts)
         except Exception as e:
+            self.SetLoading(False)
             forms.alert(u'Error collecting piles:\n{}'.format(e))
             return
 
@@ -607,10 +616,5 @@ class PileMasterWindow(NOSAWindow):
         except Exception as e:
             forms.alert(u'Could not open schedule:\n{}'.format(e))
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)
 
 

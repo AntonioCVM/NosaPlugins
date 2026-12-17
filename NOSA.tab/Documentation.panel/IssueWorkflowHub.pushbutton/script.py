@@ -17,12 +17,11 @@ from nosa_utils.bootstrap import load_module
 _ui = load_module('issueworkflowhub_ui',
                       os.path.join(os.path.dirname(__file__), 'lib', 'ui.py'))
 
-win = _ui.IssueWorkflowHubWindow(revit.doc)
-win.ShowDialog()
+win = launch_nosa_window(_ui.IssueWorkflowHubWindow, revit.doc)
 
 # Issue Gate's Export button closes the hub and hands off to the maintained
 # exporter, SheetExportHub (the retired ExportSheets.nobutton is no longer used).
-if getattr(win, 'proceed_to_export', False):
+if win is not None and getattr(win, 'proceed_to_export', False):
     _exp_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
                                             'SheetExportHub.pushbutton', 'lib'))
     if os.path.isfile(os.path.join(_exp_lib, 'ui.py')):

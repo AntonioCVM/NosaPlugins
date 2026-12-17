@@ -20,6 +20,7 @@ from nosa_utils.revit_helpers import element_id_from_int
 _here = os.path.dirname(os.path.abspath(__file__))
 from nosa_utils.bootstrap import load_module
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 _tg_logic = load_module('vtm_tg_logic', os.path.join(_here, 'logic_template_guard.py'))
 _ct_logic_mod = load_module('vtm_ct_logic', os.path.join(_here, 'logic_copy_templates.py'))
 
@@ -53,9 +54,7 @@ class ViewTemplateManagerWindow(NOSAWindow):
         NOSAWindow.__init__(self, xaml, 'view_template_manager')
         self.doc = doc
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._tg_init()
         self._ct_init()
@@ -176,9 +175,7 @@ class ViewTemplateManagerWindow(NOSAWindow):
         path = forms.save_file(file_ext='csv')
         if not path: return
         try:
-            with io.open(path, 'w', encoding='utf-8', newline='') as f:
-                f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-                w = csv.writer(f)
+            with open_csv(path) as w:
                 w.writerow(['Severity','Rule','Sheet','View','Type','Detail'])
                 for r in self._tg_rows:
                     w.writerow([r.Severity, r.Label, r.Sheet, r.ViewName, r.ViewType, r.Detail])
@@ -306,8 +303,3 @@ class ViewTemplateManagerWindow(NOSAWindow):
     # Shared
     # ──────────────────────────────────────────────────────────────────
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

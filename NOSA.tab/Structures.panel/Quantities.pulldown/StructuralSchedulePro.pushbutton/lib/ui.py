@@ -64,9 +64,7 @@ class ScheduleProWindow(NOSAWindow):
         except Exception:
             log_swallowed(_LOG, u'ScheduleProWindow.__init__')
 
-        cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         self._bom_init()
 
@@ -120,6 +118,13 @@ class ScheduleProWindow(NOSAWindow):
         return None
 
     def SP_Run_Click(self, sender, args):
+        self.SetLoading(True, u'Collecting elements\u2026')
+        try:
+            self._sp_run(sender, args)
+        finally:
+            self.SetLoading(False)
+
+    def _sp_run(self, sender, args):
         Vis = System.Windows.Visibility
         self.SP_ProgBar.Visibility = Vis.Visible
         self.SP_BtnRun.IsEnabled   = False
@@ -137,6 +142,7 @@ class ScheduleProWindow(NOSAWindow):
             self.SP_ProgBar.Visibility = Vis.Collapsed
             self.SP_BtnRun.IsEnabled   = True
             self.SP_TxtStatus.Text     = u'Error: {}'.format(e)
+            self.SetLoading(False)
             forms.alert(u'Schedule error:\n{}'.format(e))
             return
 
@@ -189,7 +195,7 @@ class ScheduleProWindow(NOSAWindow):
                 import subprocess
                 subprocess.Popen(['start', out_path], shell=True)
                 forms.alert(
-                    u'Chrome not found — schedule saved as HTML:\n{}\n\n'
+                    u'No PDF was created (Chrome or Edge missing, timed out, or HTML chosen) — schedule saved as HTML:\n{}\n\n'
                     u'Open in a browser and use File > Print to save as PDF.'.format(out_path))
         except Exception as e:
             forms.alert(u'PDF export error:\n{}'.format(e))
@@ -212,6 +218,13 @@ class ScheduleProWindow(NOSAWindow):
         self.BOM_CboPhase.SelectedIndex = 0
 
     def BOM_Generate_Click(self, sender, args):
+        self.SetLoading(True, u'Collecting data\u2026')
+        try:
+            self._bom_generate(sender, args)
+        finally:
+            self.SetLoading(False)
+
+    def _bom_generate(self, sender, args):
         Vis = System.Windows.Visibility
         self.BOM_ProgBar.Visibility    = Vis.Visible
         self.BOM_TxtProgress.Text      = u'Collecting data…'
@@ -329,8 +342,3 @@ class ScheduleProWindow(NOSAWindow):
     # Shared
     # ══════════════════════════════════════════════════════════════════
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

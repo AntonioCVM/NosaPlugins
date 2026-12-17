@@ -11,6 +11,7 @@ if _lib not in sys.path:
 from nosa_utils.revit_helpers import coerce_element_id, get_id_value
 from nosa_utils import sheet_protocol as _sp
 from nosa_utils import transactions as nosa_tx  # T8.1: no Revit failure dialogs
+from nosa_utils.export_io import open_csv
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -383,14 +384,7 @@ _BIP_MAP = {
 }
 
 
-def _param_str(el, pname):
-    try:
-        p = el.LookupParameter(pname)
-        if p:
-            return (p.AsString() or p.AsValueString() or '').strip()
-    except Exception:
-        log_swallowed(_LOG, u'_param_str')
-    return ''
+_param_str = _sp.param_str
 
 
 def get_sheet_param_names(doc):
@@ -635,9 +629,7 @@ def export_csv_sheets(sheets, path):
         return
     _FIELDS  = ['number', 'name'] + NOSA_PARAMS
     _HEADERS = {'number': 'Number', 'name': 'Name'}
-    with io.open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(u'\ufeff')  # one BOM: 'utf-8-sig' repeats it on every write in IronPython
-        w = csv.writer(f)
+    with open_csv(path) as w:
         w.writerow([_HEADERS.get(k, k) for k in _FIELDS])
         for s in sheets:
             w.writerow([s.get(k, '') for k in _FIELDS])

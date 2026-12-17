@@ -112,8 +112,7 @@ class ViewUtilitiesWindow(NOSAWindow):
         self.uidoc = uidoc
 
         cfg = self.LoadConfig()
-        self.ApplyTheme(cfg.get('dark_mode', False))
-        self.ChkDarkMode.IsChecked = cfg.get('dark_mode', False)
+        self.ChkDarkMode.IsChecked = bool(self.dark_mode)
 
         # ---- AV: Align View Titles ----
         self.av_logic          = _align_logic.AlignLogic(doc)
@@ -508,8 +507,3 @@ class ViewUtilitiesWindow(NOSAWindow):
     # Shared
     # ══════════════════════════════════════════════════════════════════
 
-    def Theme_Toggled(self, sender, args):
-        NOSAWindow.Theme_Toggled(self, sender, args)
-        cfg = self.LoadConfig()
-        cfg['dark_mode'] = self.dark_mode
-        self.SaveConfig(cfg)

@@ -63,6 +63,18 @@ def tab_for(counts):
     return best
 
 
+# tab -> the preview redraws it shows (the slab form moves between the first two)
+PREVIEWS = {'TabSlabs': ('_update_preview',), 'TabBases': ('_update_preview',),
+            'TabColumns': ('_update_column_preview',), 'TabBeams': ('_update_beam_preview',),
+            'TabWalls': ('_update_wall_preview',), 'TabStairs': ('_update_stair_preview',)}
+PREVIEW_DELAY_MS = 150
+
+
+def previews_for_tab(tab):
+    """The preview redraws worth running while this tab is in front (none for the tabs without a preview)."""
+    return PREVIEWS.get(tab, ())
+
+
 def first_line(text):
     """The first non-empty line of a run log, for the action bar."""
     for line in (text or u'').splitlines():
@@ -70,6 +82,12 @@ def first_line(text):
         if line:
             return line
     return u''
+
+
+def tab_for_log(log_name, active):
+    """The tab whose run log this is: the active one when it uses it (Slabs and Bases share one), else the first."""
+    tabs = [tab for tab, _handler, log in ELEMENT_TABS if log == log_name]
+    return active if active in tabs else (tabs[0] if tabs else None)
 
 
 def looks_failed(text):
@@ -141,6 +159,7 @@ class ShellMixin(object):
             getattr(self, name).TextChanged += self._limits_changed
         self.BtnGenerate.Click += self._generate_active
         self.BtnNextStep.Click += self._next_step
+        self.BtnReport.Click += self._open_report
         self.BtnRefreshSelection.Click += self._refresh_selection_click
         self.MainTabControl.SelectionChanged += self._shell_tab_changed
         for log in sorted(set(log for _tab, _handler, log in ELEMENT_TABS)):
@@ -217,13 +236,24 @@ class ShellMixin(object):
         if not getattr(self, '_is_loaded', False):
             return
         name = self._active_tab()
-        if self._frozen_selection():
+        if self._frozen_selection() or getattr(self, '_run_active', False):
             return
         for tab, handler, _log in ELEMENT_TABS:
             if tab == name:
-                self._last_run_tab = tab
                 getattr(self, handler)(sender, args)
                 return
+
+    def _open_report(self, sender, args):
+        """The last run's log as a report in the pyRevit output window: issues grouped, elements linked."""
+        logs = dict((tab, log) for tab, _handler, log in ELEMENT_TABS)
+        name = logs.get(getattr(self, '_last_run_tab', None))
+        if not name or first_line(getattr(self, name).Text) in (u'', u'No run yet.'):
+            return                              # nothing has run yet
+        from pyrevit import script
+        from nosa_utils.revit_helpers import element_id_from_int
+        output = script.get_output()
+        report = run_report.group_log(getattr(self, name).Text)
+        output.print_md(run_report.markdown(report, lambda i: output.linkify(element_id_from_int(i))))
 
     def _next_step(self, sender, args):
         self._select_tab('TabDrawings')
@@ -236,6 +266,9 @@ class ShellMixin(object):
         if not line or line == u'No run yet.':
             return
         self.TxtActionStatus.Text = line
+        self._last_run_tab = tab_for_log(sender.Name, self._active_tab())
+        from System.Windows import Visibility as _Vis
+        self.BtnReport.Visibility = _Vis.Visible
         failed = looks_failed(line)
         self._set_fill(self.DotStatus, WARN_COLOUR if failed else OK_COLOUR)
         if not failed:
@@ -295,6 +328,7 @@ class ShellMixin(object):
                 log_swallowed(_LOG, u'ShellMixin._refresh_selection_click: {}'.format(name))
 
     def _refresh_selection(self):
+        self._plan_cache = {}
         counts, marks = {}, []
         try:
             footings, floors = self._selected_hosts()
@@ -441,6 +475,89 @@ class ShellMixin(object):
             block.Foreground = BrushConverter().ConvertFromString(colour)
 
     # ── fields: inline check and defaults ──────────────────────────────
+
+    def _queue_previews(self):
+        """Redraw the front tab's preview once typing pauses: every keystroke used to redraw all five."""
+        timer = getattr(self, '_preview_timer', None)
+        if timer is None:
+            from System import TimeSpan
+            from System.Windows.Threading import DispatcherTimer
+            timer = DispatcherTimer()
+            timer.Interval = TimeSpan.FromMilliseconds(PREVIEW_DELAY_MS)
+            timer.Tick += self._preview_tick
+            self._preview_timer = timer
+        timer.Stop()
+        timer.Start()
+
+    def _preview_tick(self, sender, args):
+        self._preview_timer.Stop()
+        self._refresh_active_previews()
+
+    def _refresh_active_previews(self):
+        if not getattr(self, '_is_loaded', False):
+            return
+        for name in previews_for_tab(self._active_tab()):
+            getattr(self, name)()
+
+    def _progress_begin(self):
+        self._cancel_requested = False
+        self._cancel_reported = False
+        try:
+            from System.Windows import Visibility
+            self.BtnCancelRun.Visibility = Visibility.Visible
+            self.BtnCancelRun.IsEnabled = True
+            self.BtnCancelRun.Content = u'Cancel after this element'
+        except Exception:
+            log_swallowed(_LOG, u'_progress_begin')
+
+    def _progress_end(self):
+        self._cancel_requested = False
+        try:
+            from System.Windows import Visibility
+            self.BtnCancelRun.Visibility = Visibility.Collapsed
+        except Exception:
+            log_swallowed(_LOG, u'_progress_end')
+
+    def _step(self, index, total, label, errors=None):
+        """Shows 'label n of total' on the progress bar; False when the user asked to stop before this one."""
+        if index == 0:
+            self._progress_begin()
+        self.SetProgress(index, total, u'{} {} of {}'.format(label, index + 1, total))   # also delivers a Cancel click
+        if getattr(self, '_cancel_requested', False):
+            if errors is not None and not self._cancel_reported:
+                self._cancel_reported = True
+                errors.append(u'Cancelled: {} of {} {} done.'.format(index, total, label.lower()))
+            return False
+        return True
+
+    def CancelRun_Click(self, sender, args):
+        self._cancel_requested = True
+        try:
+            self.BtnCancelRun.IsEnabled = False
+            self.BtnCancelRun.Content = u'Stopping…'
+        except Exception:
+            log_swallowed(_LOG, u'CancelRun_Click')
+
+    def _show_advanced(self, on):
+        """Advanced on: the sections as designed. Off: the Advanced sections hidden, the detailing rules folded."""
+        from System.Windows import Visibility
+        from System.Windows.Controls import Expander
+        for c in self._descendants(self):
+            if not isinstance(c, Expander) or c.Header == u'Run log':
+                continue
+            if c.Header == u'Advanced':
+                c.Visibility = Visibility.Visible if on else Visibility.Collapsed
+            else:
+                c.IsExpanded = bool(on)
+
+    def Advanced_Toggled(self, sender, args):
+        if not getattr(self, '_is_loaded', False):
+            return
+        on = self.ChkAdvanced.IsChecked == True
+        self._show_advanced(on)
+        cfg = self.LoadConfig()
+        cfg['advanced'] = on
+        self.SaveConfig(cfg)
 
     @staticmethod
     def _descendants(node):
